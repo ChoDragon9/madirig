@@ -31,8 +31,9 @@ export const PROBLEMS: Record<string, ProblemDoc> = {
   FEET_NOT_LEVEL: { kind: 'info', title: '두 발 높이가 다름', meaning: '기본 자세에서 두 발바닥의 높이가 달라요. 3/4 옆모습 그림에서는 먼 쪽 발이 높게 그려지는 것이 보통이에요.', fix: '옆에서 보는 게임이면 "발 높이 맞춤" 안을 고르세요.' },
   OFF_BALANCE: { kind: 'rig', title: '무게중심이 발 밖에 있음', meaning: '기본 자세에서 몸의 무게중심이 두 발 사이에 있지 않아요.', fix: '고관절 소켓이나 다리 배율을 확인하세요.' },
   LIMIT_VIOLATION: { kind: 'rig', title: '관절이 범위를 넘어 꺾임', meaning: '미리보기 동작에서 가동 범위를 넘은 관절이 있어요.', fix: '동작이나 범위를 고치세요.' },
-  EYE_CHECK_PENDING: { kind: 'input', title: '눈으로 확인하지 않음', meaning: '손 좌우, 앞뒤 머리 같은 뜻 판단은 계산으로 못 해요. 답이 없어서 "확인 안 됨"으로 남겼어요.', fix: 'questions.json의 그림을 보고 answers.json의 checks에 답을 적으세요.' },
-  EYE_CHECK_FAILED: { kind: 'parts', title: '눈 확인에서 문제가 나옴', meaning: '비서가 그림을 보고 문제가 있다고 답했어요 (예: 손이 뒤집힘).', fix: '리그에서 뒤집어 때우지 말고 수정 가이드대로 그 파츠를 다시 받으세요.' },
+  EYE_CHECK_PENDING: { kind: 'input', title: '눈으로 확인하지 않음', meaning: '손이 오른손인지 왼손인지, 앞뒤 머리 같은 뜻 판단은 계산으로 못 해요. 답이 없어서 "확인 안 됨"으로 남겼어요.', fix: 'questions.json의 그림을 보고 answers.json의 checks에 답을 적으세요.' },
+  HAND_WRONG_SIDE: { kind: 'parts', title: '손 파츠가 반대쪽 손으로 그려짐', meaning: '앞쪽 팔(캐릭터의 오른팔)에는 오른손, 뒤쪽 팔에는 왼손이 붙어야 하는데, 손 파츠가 반대쪽 손으로 그려져 있어요. 붙이면 손바닥과 손등이 뒤집혀 보여요. 윤곽은 같아서 계산으로는 가릴 수 없고 눈 확인 답으로 잡아요.', fix: '수정 가이드대로 그 손을 맞는 쪽 손으로 다시 받으세요. 리그에서 뒤집지 않아요.' },
+  EYE_CHECK_FAILED: { kind: 'parts', title: '눈 확인에서 문제가 나옴', meaning: '비서가 그림을 보고 문제가 있다고 답했어요 (예: 손이 반대쪽 손으로 그려짐).', fix: '리그에서 뒤집어 때우지 말고 수정 가이드대로 그 파츠를 다시 받으세요.' },
   PARTS_LIMIT: { kind: 'parts', title: '그림 한계', meaning: '어떤 관절이 모든 시도에서 같은 항목으로 떨어졌어요. 리깅이 아니라 파츠 그림의 문제예요.', fix: 'fix-guide 폴더의 수정 가이드를 보세요.' },
 };
 

@@ -124,7 +124,8 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
   // 답: 소품에 이름을 붙이고 눈 확인에 답한다.
   const t = JSON.parse(await readFile(res.answer_template, 'utf8')) as { parts: Record<string, string>; checks: Record<string, string> };
   for (const [id, name] of Object.entries(t.parts)) if (/^prop_/.test(name)) t.parts[id] = 'stick';
-  t.checks = { hands: 'ok', hair: 'ok', view: 'ok' };
+  t.checks = { hair: 'ok', view: 'ok' };
+  for (const [id, name] of Object.entries(t.parts)) { if (name === 'hand_R') t.checks[`hand_${id}_is`] = 'right'; if (name === 'hand_L') t.checks[`hand_${id}_is`] = 'left'; }
   const answers = join(dir, 'answers.json');
   await writeFile(answers, JSON.stringify(t));
   const second = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40 });
@@ -132,17 +133,54 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
   assert.notEqual(second.code, EXIT.ERROR);
   const report = JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')) as RunReport;
   assert.ok(report.parts.some(p => p.name === 'stick'));
-  assert.ok(!report.eye.pending.includes('hands'));
+  assert.ok(!report.eye.pending.some(q => q.startsWith('hand_')), JSON.stringify(report.eye.pending));
+  assert.ok(await exists(join(dir, 'debug', 'hands.webp')), '손을 크게 보는 그림이 있어야 한다');
 });
 
-test('눈 확인에서 손이 뒤집혔다고 답하면 리그에서 때우지 않고 다시 받으라고 한다', async () => {
+test('손 눈 확인: 답이 없으면 손마다 오른손인지 왼손인지 묻는 질문이 남는다', async () => {
+  const r = await run({});
+  const hands = r.report!.parts.filter(p => p.role === 'hand');
+  assert.equal(hands.length, 2);
+  for (const h of hands) assert.ok(r.report!.eye.pending.includes(`hand_${h.id}_is`), `hand_${h.id}_is`);
+  const q = JSON.parse(await readFile(join(r.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; show: string; options?: string[] }> };
+  const hq = q.questions.find(x => x.id === `hand_${hands[0].id}_is`)!;
+  assert.equal(hq.show, 'debug/hands.webp');
+  assert.deepEqual(hq.options, ['right', 'left', 'unsure']);
+  assert.ok(await exists(join(r.dir, 'debug', 'hands.webp')));
+});
+
+test('손 눈 확인: 두 손이 모두 왼손이라고 답하면 합격시키지 않고 앞쪽 팔의 손을 다시 받으라고 한다', async () => {
   const first = await run({});
+  const hands = first.report!.parts.filter(p => p.role === 'hand');
+  const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
+  for (const h of hands) checks[`hand_${h.id}_is`] = 'left';
   const answers = join(first.dir, 'answers.json');
-  await writeFile(answers, JSON.stringify({ checks: { hands: 'flipped', hair: 'ok', view: 'ok' } }));
+  await writeFile(answers, JSON.stringify({ checks }));
   const r = await run({}, { answers });
   assert.equal(r.code, EXIT.BELOW);
+  assert.ok(r.report!.candidates.every(c => !c.pass), '손이 틀린 채로 합격하면 안 된다');
   assert.ok(r.report!.problems.some(p => p.code === 'EYE_CHECK_FAILED'));
-  assert.ok(r.report!.fix_guide?.items.some(i => i.code === 'EYE_CHECK_FAILED'));
+  const items = r.report!.fix_guide?.items ?? [];
+  assert.equal(items.filter(i => i.code === 'HAND_WRONG_SIDE').length, 1);
+  assert.equal(items.find(i => i.code === 'HAND_WRONG_SIDE')!.part, 'hand_R');
+  const md = await readFile(join(r.dir, r.report!.fix_guide!.file), 'utf8');
+  assert.match(md, /오른손으로 다시 그려/);
+  assert.ok(await exists(join(r.dir, 'fix-guide', '지금', 'hand_R.png')));
+});
+
+test('손 눈 확인: 두 손이 서로 반대쪽 손이라고 답하면 바꿔 붙이고 문제로 치지 않는다', async () => {
+  const first = await run({});
+  const hands = first.report!.parts.filter(p => p.role === 'hand');
+  const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
+  for (const h of hands) checks[`hand_${h.id}_is`] = h.name === 'hand_R' ? 'left' : 'right';
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ checks }));
+  const r = await run({}, { answers });
+  assert.equal(r.code, EXIT.OK);
+  assert.equal(r.report!.eye.hands_swapped, true);
+  assert.equal(r.report!.eye.failed.length, 0);
+  const before = hands.find(h => h.name === 'hand_R')!.id;
+  assert.equal(r.report!.parts.find(p => p.id === before)!.name, 'hand_L');
 });
 
 test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고 그 폴더로 다시 돌릴 수 있다', async () => {

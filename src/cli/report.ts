@@ -66,7 +66,7 @@ export interface RunReport {
   problems: ReportProblem[];
   parts_limits: SolveResult['partsLimits'];
   fix_guide: GuideResult | null;
-  eye: { pending: string[]; failed: string[]; no_ask: boolean };
+  eye: { pending: string[]; failed: string[]; no_ask: boolean; hands_swapped: boolean };
   search: { combinations: number; attempts: number; refine_limit_note: string };
   show: string[];
   timings_ms: Record<string, number>;
@@ -76,7 +76,7 @@ export interface RunReport {
 interface BuildArgs {
   dir: string; name: string; version: string; input: string; sha: string; sheet: { w: number; h: number }; refPath?: string;
   names: NamingResult; split: SplitResult; place: PlaceResult; solved: SolveResult; questions: Question[]; pending: string[]; eyeFailed: string[];
-  guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean;
+  guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean; handsSwapped: boolean;
 }
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
@@ -116,6 +116,7 @@ export function buildReport(a: BuildArgs): RunReport {
     ...(a.preview ? { preview: `candidates/${id}/preview.webp`, poses: `candidates/${id}/poses.webp`, seams: `candidates/${id}/seams.webp` } : {}),
   });
   const show = a.preview ? ['compare.webp', 'candidates/1/poses.webp', 'candidates/1/seams.webp', 'debug/numbered.webp'] : ['debug/numbered.webp'];
+  if (a.names.parts.some(p => p.role === 'hand')) show.push('debug/hands.webp');
   if (a.guide) show.push(a.guide.file);
 
   const failedJoints = best.joints.filter(j => !j.pass).map(j => jointKo(j.joint));
@@ -142,7 +143,7 @@ export function buildReport(a: BuildArgs): RunReport {
       global: r.global.map(g => ({ key: g.key, label: g.label, value: g.value, pass: g.pass, kind: g.kind })),
     })),
     best: 1, problems, parts_limits: a.solved.partsLimits, fix_guide: a.guide,
-    eye: { pending: a.pending, failed: a.eyeFailed, no_ask: a.noAsk },
+    eye: { pending: a.pending, failed: a.eyeFailed, no_ask: a.noAsk, hands_swapped: a.handsSwapped },
     search: { combinations: a.solved.considered, attempts: a.solved.attempts.length, refine_limit_note: '관절마다 후보를 모두 검수하고, 합격한 후보가 없으면 가장 나은 후보 둘레를 옮겨 가며 다시 검수해요. 기록은 attempts.jsonl에 있어요.' },
     show, timings_ms: a.timings, next,
   };
@@ -215,7 +216,8 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
 
   L.push('## 눈으로 확인할 것', '');
   if (r.eye.failed.length) { L.push('문제가 있다고 답한 것:', ''); for (const f of r.eye.failed) L.push(`- ${f}`); L.push(''); }
-  if (r.eye.pending.length) L.push(`답이 없는 확인이 ${r.eye.pending.length}건 있어요 (${r.eye.pending.join(', ')}). \`questions.json\`의 질문과 그림을 보고 \`answers.template.json\`을 고쳐 \`--answers\`로 넘겨 주세요. 뜻 판단(손 좌우, 앞뒤 머리, 시점)은 계산으로 하지 않아요.`, '');
+  if (r.eye.hands_swapped) L.push('두 손 파츠가 서로 반대쪽 손이라고 답해서, 이름을 바꿔 맞는 팔에 붙였어요.', '');
+  if (r.eye.pending.length) L.push(`답이 없는 확인이 ${r.eye.pending.length}건 있어요 (${r.eye.pending.join(', ')}). \`questions.json\`의 질문과 그림을 보고 \`answers.template.json\`을 고쳐 \`--answers\`로 넘겨 주세요. 뜻 판단(손이 오른손인지 왼손인지, 앞뒤 머리, 시점)은 계산으로 하지 않아요. 손은 \`debug/hands.webp\`에서 크게 보고 답해 주세요.`, '');
   else if (!r.eye.failed.length) L.push('눈 확인 질문에 모두 답했고 문제가 없어요.', '');
 
   L.push('## 파츠', '', '| 번호 | 이름 | 확신도 | 근거 |', '|---|---|---|---|');

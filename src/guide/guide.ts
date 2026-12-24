@@ -19,7 +19,11 @@ export interface GuideArgs {
   dir: string; name: string; solved: SolveResult; solver: Solver; analysis: Analysis; refPath?: string;
   eyeFailed: string[]; answers: Answers; key: [number, number, number] | null;
   layerConflicts: Array<{ part: string; anchor: string; front: number; behind: number; chosen: 'front' | 'behind'; behindMask: Uint8Array }>;
+  /** 눈 확인에서 반대쪽 손으로 그려졌다고 답한 손 파츠. */
+  handWrong: HandWrong[];
 }
+
+export interface HandWrong { part: string; id: number; is: 'right' | 'left' }
 
 type Kind = 'shape' | 'width' | 'color';
 const KIND_OF: Record<string, Kind> = { gap: 'shape', exposed: 'shape', cover: 'shape', contour: 'shape', width: 'width', color: 'color' };
@@ -99,7 +103,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     g.codes.add(lim.code); g.lims.push(lim); groups.set(k, g);
   }
   const asym = solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
-  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym) return null;
+  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
   await mkdir(join(gdir, '지금'), { recursive: true });
@@ -273,24 +277,28 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     });
   }
 
-  // 눈 확인에서 나온 문제.
-  if (a.answers.checks?.hands === 'flipped') {
-    const files: string[] = [];
-    for (const p of ['hand_R', 'hand_L', 'arm_R', 'arm_L']) { const f = await putPart(p.startsWith('hand') ? '지금' : '참조', p); if (f) files.push(f); }
-    if (refRel) files.push(refRel);
+  // 눈 확인에서 나온 문제: 반대쪽 손으로 그려진 손 파츠.
+  for (const h of a.handWrong) {
+    const side = h.part.endsWith('_R') ? 'R' : 'L';
+    const armName = `arm_${side}`, otherHand = `hand_${side === 'R' ? 'L' : 'R'}`;
+    const armKo = side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)';
+    const want = side === 'R' ? '오른손' : '왼손', isKo = h.is === 'left' ? '왼손' : '오른손';
+    const now = await putPart('지금', h.part), arm = await putPart('참조', armName), oth = await putPart('참조', otherHand);
     items.push({
-      n: items.length + 1, part: 'hand_R', other: 'arm_R', joint: 'wrist_R', code: 'EYE_CHECK_FAILED', title: '손이 뒤집혀 그려졌다고 답했어요 (엄지 위치나 손바닥 방향이 팔과 안 맞음)',
-      where: '두 손 파츠(`hand_R`, `hand_L`). hand_R은 화면 앞쪽 팔에, hand_L은 뒤쪽 팔에 붙어요.',
-      why: '눈 확인에서 손이 뒤집혔다고 답했어요. 좌우를 바꿔 붙이는 것으로는 안 맞는 경우라, 리그에서 그림을 뒤집어 때우지 않고 다시 받아요.',
-      files, save: 'hand_R.png, hand_L.png',
+      n: items.length + 1, part: h.part, other: armName, joint: `wrist_${side}`, code: 'HAND_WRONG_SIDE', title: `${isKo}으로 그려져 있는데 ${armKo}에 붙는 손이라 ${want}이어야 해요`,
+      where: `${partKo(h.part)} 파츠(\`${h.part}\`, 번호 ${h.id}). ${armKo} 끝에 붙어요.`,
+      why: `눈 확인에서 이 파츠가 ${isKo}이라고 답했어요. ${armKo}에는 ${want}이 붙어야 해서, 지금은 손이 뒤집혀 보여요 (손등이 보일 자리에 손바닥이 보이거나 엄지가 반대쪽에 있어요). 두 손을 바꿔 붙여도 안 맞는 경우라 리그에서 그림을 뒤집어 때우지 않았어요.`,
+      files: [now, arm, oth, refRel].filter((x): x is string => !!x), save: `${h.part}.png`,
       prompt: [
-        '첨부한 hand_R.png와 hand_L.png는 지금 쓰는 두 손 파츠이고, arm_R.png와 arm_L.png는 그 손이 붙는 팔 파츠입니다.' + (refRel ? ' 전신 그림은 조립된 모습의 기준입니다.' : ''),
-        '캐릭터는 화면 오른쪽을 보는 3/4 옆모습입니다. 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 크기로 두 손을 각각 다시 그려 주세요.',
+        `첨부한 ${h.part}.png는 지금 쓰는 손 파츠입니다. ${isKo}으로 그려져 있는데, 이 손은 캐릭터의 ${side === 'R' ? '오른팔' : '왼팔'}(${armName}.png) 끝에 붙는 ${want}이어야 합니다.${oth ? ` ${otherHand}.png는 반대쪽 손이라 그대로 둡니다.` : ''}`,
+        `${h.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 크기로 이 손 하나만 ${want}으로 다시 그려 주세요.`,
         '',
-        '- hand_R은 화면 앞쪽(보는 사람에게 가까운 쪽) 팔의 손입니다. 팔 끝에 붙였을 때 엄지 위치와 손바닥 방향이 그 팔에 자연스럽게 이어져야 합니다.',
-        '- hand_L은 화면 뒤쪽(먼 쪽) 팔의 손입니다. 마찬가지로 그 팔에 맞는 방향이어야 합니다.',
-        '- 손목 쪽 끝은 팔 끝과 같은 폭으로, 둥근 반원으로 마무리해 주세요.',
-        '- 손 하나에 그림 한 장씩, 따로 그려 주세요.',
+        `- 손 모양(편 손인지 주먹인지)과 손목이 놓인 방향은 ${h.part}.png와 같게 둡니다.`,
+        `- ${want}이어야 합니다. 손가락을 위로 세웠다고 할 때, 손바닥이 보이는 그림이면 엄지가 ${side === 'R' ? '오른쪽' : '왼쪽'}에, 손등이 보이는 그림이면 엄지가 ${side === 'R' ? '왼쪽' : '오른쪽'}에 옵니다.`,
+        refRel
+          ? `- 전신 그림에서 캐릭터의 ${side === 'R' ? '오른팔' : '왼팔'} 끝에 달린 손을 보고, 손등이 보이는지 손바닥이 보이는지와 엄지의 방향을 그대로 따라 주세요.`
+          : `- 캐릭터는 화면 오른쪽을 보는 3/4 옆모습이고 팔을 내린 자세입니다. ${side === 'R' ? '앞쪽 팔의 손은 보는 사람에게 손등이 보이고' : '뒤쪽 팔의 손은 보는 사람에게 손바닥 쪽이 보이고'}, 엄지는 캐릭터가 보는 쪽(화면 오른쪽)을 향합니다.`,
+        '- 손목 쪽 끝은 팔 끝과 같은 폭으로, 둥근 반원으로 마무리합니다.',
         '', outSpec,
       ].join('\n'),
     });
@@ -317,7 +325,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     if (it.marked) L.push(`![${it.part} 표시](${it.marked})`, '');
     L.push('```text', it.prompt, '```', '');
   }
-  const loose = a.eyeFailed.filter(f => !(a.answers.checks?.hands === 'flipped' && f.startsWith('손이')));
+  const loose = a.eyeFailed.filter(f => !/^\d+번 손 파츠/.test(f));
   if (loose.length) {
     L.push('## 눈 확인에서 나온 그 밖의 문제', '');
     for (const f of loose) L.push(`- ${f}`);

@@ -1,5 +1,6 @@
 // 사람이나 비서가 보는 확인용 그림.
-import { Raster, cloneRaster, downscale, drawBadge, strokeLine, RGBA } from '../core/raster.js';
+import { Raster, cloneRaster, downscale, drawBadge, strokeLine, newRaster, blit, drawText, RGBA } from '../core/raster.js';
+import { resizeRaster } from './image.js';
 import { SplitResult } from '../core/split.js';
 
 /** 시트 위에 파츠 번호를 붙인 그림. labels가 있으면 번호 옆에 이름도 쓴다 (영문만). */
@@ -51,4 +52,25 @@ export function referenceOverlay(ref: Raster, parts: Array<{ piece: SplitResult[
     out.data.set(over.data.subarray(y * ref.w * 4, (y + 1) * ref.w * 4), (y * out.w + ref.w) * 4);
   }
   return downscale(out, Math.max(1, Math.ceil(out.w / (maxWidth * 2))));
+}
+
+/**
+ * 손을 크게 보는 그림: 왼쪽에 손 파츠를 하나씩 크게, 오른쪽에 기준 그림.
+ * 손이 오른손인지 왼손인지, 손등인지 손바닥인지는 작은 미리보기로는 안 보여서 따로 만든다.
+ */
+export async function handsSheet(hands: Array<{ piece: SplitResult['parts'][number]; label: string }>, ref?: Raster): Promise<Raster> {
+  const cellW = 560, cellH = 440, H = cellH * hands.length;
+  let refBig: Raster | null = null;
+  if (ref) { const k = H / ref.h; refBig = await resizeRaster(ref, Math.max(8, Math.round(ref.w * k)), H); }
+  const out = newRaster(cellW + (refBig ? refBig.w + 8 : 0), H, [52, 55, 70, 255]);
+  for (let i = 0; i < hands.length; i++) {
+    const img = hands[i].piece.image;
+    const k = Math.min((cellW - 40) / img.w, (cellH - 80) / img.h);
+    const big = await resizeRaster(img, Math.max(8, Math.round(img.w * k)), Math.max(8, Math.round(img.h * k)));
+    blit(out, big, Math.round((cellW - big.w) / 2), Math.round(i * cellH + 56 + (cellH - 80 - big.h) / 2));
+    drawText(out, hands[i].label, 16, i * cellH + 16, 3, [255, 255, 255, 255]);
+    if (i > 0) strokeLine(out, 0, i * cellH, cellW, i * cellH, 2, [90, 94, 112, 255]);
+  }
+  if (refBig) blit(out, refBig, cellW + 8, 0);
+  return out;
 }

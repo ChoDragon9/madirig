@@ -35,7 +35,7 @@ node bin/madirig.js run <파츠 이미지> --ref <조립된 전신 그림> --out
 {"status":"ok","out":"out/lumino","best":1,
  "candidates":[{"id":1,"score":99.2,"pass":true,"rig":"out/lumino/candidates/1/rig.json"}, ...],
  "show":["out/lumino/compare.webp", ...],"report":"out/lumino/REPORT.md",
- "fix_guide":"out/lumino/fix-guide/lumino_다시_그림_요청.md","pending_checks":["hands", ...],"problems":["LAYER_CONFLICT", ...]}
+ "fix_guide":"out/lumino/fix-guide/lumino_다시_그림_요청.md","pending_checks":["hand_8_is", ...],"problems":["LAYER_CONFLICT", ...]}
 ```
 
 종료 코드는 0 합격한 안이 있음, 2 안은 냈지만 합격선 미달, 3 비서의 답이 필요함, 1 오류예요.
@@ -55,6 +55,7 @@ out/<이름>/
     score.json         관절별 검수 값과 고른 자리
   parts/               나눈 파츠 그림과 parts.json
   debug/numbered.webp  번호 붙인 시트
+  debug/hands.webp     손 파츠를 크게, 기준 그림과 나란히 (손 눈 확인용)
   debug/reference.webp 기준 그림에서 찾은 파츠 자리 (기준 그림이 있을 때)
   attempts.jsonl       관절마다 시도한 자리와 점수
   questions.json       비서에게 묻는 질문
@@ -71,7 +72,8 @@ out/<이름>/
 - **3안:** 합격 여부와 점수 순으로, 서로 다른 것만 골라요 (관절 자리 깊이, 파츠 배율, 두 발 높이 맞춤 여부가 달라요). 무엇이 다른지 한 줄로 적어 줘요.
 - **그림 한계:** 모든 시도에서 떨어진 항목은 리깅이 아니라 그림 문제로 분류해서 수정 가이드로 보내요.
 
-뜻 판단(손 좌우, 앞뒤 머리, 시점이 섞였는지)은 계산으로 하지 않고 비서에게 물어요. 답이 없으면 "확인 안 됨"으로 남겨요.
+뜻 판단(손이 오른손인지 왼손인지, 앞뒤 머리, 시점이 섞였는지)은 계산으로 하지 않고 비서에게 물어요. 답이 없으면 "확인 안 됨"으로 남겨요.
+손은 파츠마다 따로 묻고, 크게 보는 그림(`debug/hands.webp`)을 같이 내요. 손등과 손바닥은 윤곽이 같아서 계산으로는 가릴 수 없고, 반대쪽 손으로 그려진 손은 눈 확인 답으로만 잡혀요.
 
 ## 명령
 
@@ -107,6 +109,7 @@ Spine 내보내기는 아직 없어요.
 
 ## 아직 안 되는 것, 확인 못 한 것
 
+- 손이 반대쪽 손으로 그려진 것(손바닥과 손등이 뒤집힘)은 계산으로 못 잡아요. 비서가 `debug/hands.webp`를 보고 답해야 잡혀요.
 - 사람형, 오른쪽을 보는 3/4 옆모습 파츠만 다뤄요. 정면 파츠, 네발짐승, 표정 교체는 없어요.
 - 2048px 시트에 맞춰 다듬었어요. 같은 시트를 절반(1024px)으로 줄이면 기준 그림에서 손을 잘못 찾아 결과가 나빠졌어요.
 - 기준 그림에서 팔은 자세가 달라 찾지 않아요. 뒷머리처럼 거의 가려진 파츠는 어림으로 놓고 보고서에 적어요.

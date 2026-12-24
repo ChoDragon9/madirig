@@ -27,18 +27,35 @@ madirig는 계산을 하고, 눈으로 봐야 하는 판단은 비서에게 물�
 {
   "parts":  { "4": "hat", "12": "staff", "13": "lantern" },
   "attach": { "hat": "head", "staff": "hand_R", "lantern": "staff" },
-  "checks": { "hands": "ok", "hair": "ok", "view": "ok", "place_hair_back": "ok" },
+  "checks": { "hand_8_is": "left", "hand_9_is": "right", "hair": "ok", "view": "ok", "place_hair_back": "ok" },
   "nudge":  { "hair_back": { "dx": 0, "dy": -10, "scale": 1 } }
 }
 ```
 
 - `parts`: 번호 그림의 번호에 이름을 붙여요. 몸 파츠 이름은 `head, torso, arm_R, arm_L, hand_R, hand_L, leg_R, leg_L, hair_front, hair_back`. R은 화면 앞쪽(가까운 쪽), L은 뒤쪽이에요. 그 밖의 이름은 소품이에요.
 - `attach`: 소품이 붙는 곳. 비워 두면 기준 그림에서 찾아요.
-- `checks`: `hands`는 `ok | swapped | flipped | unsure`, `hair`는 `ok | swapped | unsure`, `view`는 `ok | mixed | unsure`, `place_<파츠>`는 `ok | wrong | unsure`.
-  - `swapped`는 도구가 이름을 바꿔 붙여요. `flipped`와 `mixed`는 그림 문제라 수정 가이드가 나와요.
+- `checks`: `hand_<번호>_is`는 `right | left | unsure`, `hair`는 `ok | swapped | unsure`, `view`는 `ok | mixed | unsure`, `place_<파츠>`는 `ok | wrong | unsure`.
+  - `hand_<번호>_is`는 그 번호의 손 파츠가 오른손인지 왼손인지예요. 앞쪽 팔(`hand_R`, 캐릭터의 오른팔)에는 오른손, 뒤쪽 팔(`hand_L`)에는 왼손이 붙어야 해요. 두 손이 서로 반대면 도구가 바꿔 붙이고, 같은 쪽 손이 둘이면 그림 문제라 수정 가이드가 나와요.
+  - `hair`의 `swapped`는 도구가 이름을 바꿔 붙여요. `mixed`는 그림 문제예요.
 - `nudge`: 어림으로 놓은 파츠(`place_<파츠>`가 `wrong`)의 자리를 옮겨요.
 
 형식 전체는 `node bin/madirig.js schema answers` 로 볼 수 있어요.
+
+## 손 눈 확인하는 법
+
+손이 오른손인지 왼손인지는 계산으로 가릴 수 없어요. 손등을 그린 그림과 손바닥을 그린 그림은 윤곽이 같아서요. 그래서 이 확인은 비서가 꼭 그림을 보고 해야 해요.
+
+1. `debug/hands.webp`를 열어요. 왼쪽에 손 파츠가 크게, 오른쪽에 기준 그림이 있어요.
+2. 손 파츠마다 따로 봐요. 손바닥이 보이는지(손금, 접힌 손가락 끝) 손등이 보이는지부터 정해요.
+3. 손가락을 위로 세웠다고 생각하고 엄지가 어느 쪽인지 봐요.
+   - 손바닥이 보이는 그림: 엄지가 오른쪽이면 오른손, 왼쪽이면 왼손.
+   - 손등이 보이는 그림: 엄지가 왼쪽이면 오른손, 오른쪽이면 왼손.
+4. 기준 그림에서 같은 팔의 손이 손등인지 손바닥인지 견줘 봐요.
+5. 결과가 나온 뒤 `candidates/1/seams.webp`의 손목 그림에서 팔에 붙은 모습도 봐요.
+
+어느 손이 무엇을 쥐고 있는지만 보고 답하지 마세요. 손 그림 자체를 봐야 해요. 확신이 없으면 `unsure`로 두세요.
+
+어느 손이 어느 팔에 붙는지는 `parts`에서 정해요 (기준 그림에서 그 손이 달린 팔을 보고 `hand_R`, `hand_L`을 붙여요).
 
 ## 사용자에게 전할 것
 
@@ -60,3 +77,4 @@ node bin/madirig.js run out/<이름>/parts --ref <전신 그림>
 - 합격선 미달인 리그의 값을 손으로 고쳐 합격처럼 전하지 마세요. 숫자와 그림을 그대로 전해요.
 - `pending_checks`가 남았는데 "확인했다"고 전하지 마세요.
 - 파츠 그림의 문제를 리그에서 뒤집거나 늘려 때우지 마세요. 수정 가이드를 전해요.
+- 눈 확인을 작은 미리보기만 보고 답하지 마세요. 손은 `debug/hands.webp`에서 크게 보고 답해요.

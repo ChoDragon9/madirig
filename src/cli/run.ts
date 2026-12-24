@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { loadInput } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File } from '../io/image.js';
-import { numberedSheet, referenceOverlay } from '../io/debug.js';
+import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
 import { findSkinReference, measurePart } from '../core/measure.js';
 import { nameParts, applyNameAnswers, NamingResult } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
@@ -13,7 +13,7 @@ import { Solver, SolveResult, SolvedRig } from '../solve/solve.js';
 import { RigidInput } from '../solve/checks.js';
 import { renderPreview, sideBySide, posesSheet, seamsSheet, FrameSet } from '../render/preview.js';
 import { buildReport, reportMarkdown, Question, Answers, RunReport } from './report.js';
-import { writeFixGuide } from '../guide/guide.js';
+import { writeFixGuide, HandWrong } from '../guide/guide.js';
 import { out, log, EXIT, version } from './main.js';
 
 export interface RunOptions {
@@ -49,7 +49,15 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
   const check = (id: string, ask: string, options: string[], show: string): void => {
     qs.push({ id, type: 'choice', blocking: false, ask, options, show, answered: answers.checks?.[id] !== undefined, answer: answers.checks?.[id] });
   };
-  if (has('hand_R') && has('hand_L')) check('hands', '두 손의 좌우가 맞나요? hand_R이 화면 앞쪽(왼쪽 어깨) 팔에, hand_L이 뒤쪽 팔에 붙어요. 엄지 위치와 손바닥 방향이 그 팔에 맞는지 봐 주세요. swapped면 도구가 두 손을 바꿔 붙이고, flipped면 그림을 다시 받아야 해요.', ['ok', 'swapped', 'flipped', 'unsure'], 'candidates/1/poses.webp');
+  // 손: 파츠마다 오른손인지 왼손인지 묻는다. 손등과 손바닥은 윤곽이 같아서 계산으로는 가릴 수 없다.
+  const hands = names.parts.filter(p => p.role === 'hand' && p.side);
+  if (hands.length === 2) for (const h of hands) {
+    const arm = h.side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)';
+    const want = h.side === 'R' ? '오른손' : '왼손';
+    const m = place?.matches[h.name];
+    const weak = m && m.score < 0.6 ? ` 기준 그림에서 이 손과 같은 모습을 찾지 못했어요 (맞춤 점수 ${m.score.toFixed(2)}). 기준 그림과 다르게 그려졌을 수 있으니 특히 잘 봐 주세요.` : '';
+    check(`hand_${h.id}_is`, `${h.id}번 파츠(${h.name})는 오른손인가요, 왼손인가요? debug/hands.webp에서 이 파츠를 크게 보고 답해 주세요. 가리는 법: 손가락을 위로 세웠다고 할 때, 손바닥이 보이는 그림이면 엄지가 오른쪽에 있는 것이 오른손이고, 손등이 보이는 그림이면 엄지가 왼쪽에 있는 것이 오른손이에요. 이 파츠는 ${arm}에 붙어서 ${want}이어야 해요. 어느 손이 무엇을 쥐었는지로 짐작하지 말고 손 그림 자체를 보세요. 기준 그림이 있으면 그 팔의 손이 손등인지 손바닥인지도 견줘 보세요. 두 손이 서로 바뀐 것이면 도구가 바꿔 붙이고, 같은 쪽 손이 둘이면 그림을 다시 받아야 해요.${weak}`, ['right', 'left', 'unsure'], 'debug/hands.webp');
+  }
   if (has('hair_front') && has('hair_back')) check('hair', '앞머리(hair_front)와 뒷머리(hair_back)가 바뀌지 않았나요?', ['ok', 'swapped', 'unsure'], 'debug/numbered.webp');
   check('view', '모든 파츠가 같은 시점(오른쪽을 보는 3/4 옆모습)으로 그려졌나요? 정면에서 본 파츠가 섞여 있으면 mixed라고 답해 주세요.', ['ok', 'mixed', 'unsure'], 'debug/numbered.webp');
   if (place) for (const pl of place.placements) if (pl.source === 'heuristic' || pl.confidence < 0.62) {
@@ -114,7 +122,22 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const pa = names.parts.find(p => p.name === a), pb = names.parts.find(p => p.name === b);
     if (pa && pb) names = applyNameAnswers(names, { [String(pa.id)]: b, [String(pb.id)]: a });
   };
-  if (answers.checks?.hands === 'swapped') swap('hand_R', 'hand_L');
+  // 손 파츠가 오른손인지 왼손인지에 대한 답을 적용한다. 앞쪽 팔(R)에는 오른손, 뒤쪽 팔(L)에는 왼손이 붙어야 한다.
+  const handWrong: HandWrong[] = [];
+  let handsSwapped = false;
+  {
+    const hs = names.parts.filter(p => p.role === 'hand' && p.side);
+    const known = (v?: string): v is 'right' | 'left' => v === 'right' || v === 'left';
+    const need = (side?: string): 'right' | 'left' => (side === 'R' ? 'right' : 'left');
+    if (hs.length === 2) {
+      const [a, b] = hs, sa = answers.checks?.[`hand_${a.id}_is`], sb = answers.checks?.[`hand_${b.id}_is`];
+      if (known(sa) && known(sb)) {
+        // 둘 다 반대쪽 손이면 이름이 바뀐 것이라 바꿔 붙인다. 같은 쪽 손이 둘이면 한 장은 그림을 다시 받아야 한다.
+        if (sa !== need(a.side) && sb !== need(b.side)) { swap(a.name, b.name); handsSwapped = true; }
+        else for (const [h, v] of [[a, sa], [b, sb]] as const) if (v !== need(h.side)) handWrong.push({ part: h.name, id: h.id, is: v });
+      }
+    }
+  }
   if (answers.checks?.hair === 'swapped') swap('hair_front', 'hair_back');
   lap('naming', t);
 
@@ -123,6 +146,12 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   if (resolve(o.input) !== resolve(join(dir, 'parts'))) await rm(join(dir, 'parts'), { recursive: true, force: true });
   for (const p of split.parts) await writePng(join(dir, 'parts', `${labels.get(p.id)}.png`), p.image);
   await writeWebp(join(dir, 'debug', 'numbered.webp'), numberedSheet(input.sheet, split, labels));
+  // 손을 크게 보는 그림 (눈 확인용): 손 파츠와 기준 그림을 나란히.
+  const handParts = names.parts.filter(p => p.role === 'hand');
+  if (handParts.length) {
+    const refEarly = o.ref ?? input.autoRef;
+    await writeWebp(join(dir, 'debug', 'hands.webp'), await handsSheet(handParts.map(h => ({ piece: split.parts.find(p => p.id === h.id)!, label: `${h.id} ${h.name.toUpperCase()}` })), refEarly ? await readRaster(refEarly) : undefined), 90);
+  }
   await writeFile(join(dir, 'parts', 'parts.json'), JSON.stringify({
     sheet: split.sheet, mode: split.mode, key: split.key,
     parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3) }; }),
@@ -170,7 +199,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const qs = buildQuestions(names, answers, place);
   const choice = qs.filter(q => q.type === 'choice');
   const eyeFailed: string[] = [];
-  if (answers.checks?.hands === 'flipped') eyeFailed.push('손이 뒤집혀 그려졌다고 답함 (리그에서 뒤집지 않고 그림을 다시 받아야 해요)');
+  for (const h of handWrong) eyeFailed.push(`${h.id}번 손 파츠(${h.part})가 ${h.is === 'left' ? '왼손' : '오른손'}으로 그려져 있다고 답함. ${h.part.endsWith('_R') ? '화면 앞쪽 팔(캐릭터의 오른팔)에는 오른손' : '화면 뒤쪽 팔(캐릭터의 왼팔)에는 왼손'}이 필요해요. 리그에서 뒤집지 않고 그림을 다시 받아야 해요`);
   if (answers.checks?.view === 'mixed') eyeFailed.push('시점이 다른 파츠가 섞여 있다고 답함');
   for (const q of choice) if (q.id.startsWith('place_') && q.answer === 'wrong' && !answers.nudge?.[q.id.slice(6)]) eyeFailed.push(`${q.id.slice(6)}의 자리가 틀렸다고 답함 (nudge 값이 필요해요)`);
   const pending = choice.filter(q => !q.answered || q.answer === 'unsure').map(q => q.id);
@@ -236,11 +265,11 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 수정 가이드.
   t = Date.now();
   await rm(join(dir, 'fix-guide'), { recursive: true, force: true });
-  const guide = await writeFixGuide({ dir, name, solved, solver, analysis, refPath, eyeFailed, answers, key: split.key, layerConflicts: place.layerConflicts });
+  const guide = await writeFixGuide({ dir, name, solved, solver, analysis, refPath, eyeFailed, answers, key: split.key, layerConflicts: place.layerConflicts, handWrong });
   lap('guide', t);
   timings.total = Date.now() - t0;
 
-  const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk });
+  const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk, handsSwapped });
   await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
   await writeFile(join(dir, 'REPORT.md'), reportMarkdown(report, solved.rigs));
   const anyPass = solved.rigs.some(r => r.pass);
