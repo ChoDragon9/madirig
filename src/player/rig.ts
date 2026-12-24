@@ -30,7 +30,33 @@ export interface RigPart {
   /** 정점마다 [뼈 번호, 무게, 뼈 번호, 무게, ...]. 무게 합은 1. */
   weights: number[][];
   opacity?: number;
+  /** 이 표정일 때만 그리는 파츠. 같은 slot의 기본 파츠를 대신한다. */
+  face?: string;
+  /** 그리는 순서에서 자리를 빌려 쓰는 파츠 이름 (표정 파츠에서 쓴다). */
+  slot?: string;
 }
+
+/** 흔들리는 뼈 줄 (머리카락, 망토, 리본, 매달린 등불). 재생할 때 계산한다. */
+export interface RigSpring {
+  name: string;
+  /** 뿌리에서 끝으로 이어지는 뼈들. */
+  bones: string[];
+  /** 제자리로 돌아오는 빠르기 (Hz). 클수록 뻣뻣하다. */
+  freq: number;
+  /** 멈추는 정도. 1이면 넘치지 않고 멈춘다. */
+  damp: number;
+  /** 움직일 때 바람에 밀리는 정도. */
+  drag: number;
+  /** 제자리에서 벗어날 수 있는 각도 (도). */
+  limit: number;
+  /** 늘 아래로 늘어진다 (등불처럼 매달린 것). */
+  hang?: boolean;
+  /** 다리가 치마를 미는 것처럼, 이 뼈들이 돈 만큼 같이 민다. dir이 -1이면 앞으로 나간 다리, 1이면 뒤로 나간 다리. */
+  push?: { bones: string[]; share: number; dir: 1 | -1 };
+}
+
+/** 손에 쥔 무기. */
+export interface RigWeapon { part: string; bone: string; hand: 'R' | 'L'; /** 쥔 자리에서 끝까지의 길이. */ reach: number }
 
 export interface RigIK {
   name: string;
@@ -61,6 +87,8 @@ export interface Rig {
   unit: 'px';
   /** 기본 자세의 테두리 상자. 원점은 두 발 사이 바닥. */
   bounds: { x0: number; y0: number; x1: number; y1: number };
+  /** 키: 바닥에서 정수리까지. 무기나 망토를 더하면 테두리 상자가 키보다 커지므로 따로 적는다. */
+  height?: number;
   bones: RigBone[];
   /** 그리는 순서 (뒤에서 앞으로). */
   slots: string[];
@@ -69,6 +97,10 @@ export interface Rig {
   /** 뼈마다 기본 자세에서 돌 수 있는 범위(도). */
   limits: Record<string, [number, number]>;
   joints: RigJoint[];
+  springs?: RigSpring[];
+  weapons?: RigWeapon[];
+  /** 갈아 끼울 수 있는 표정 이름. */
+  faces?: string[];
   source?: { image: string; sha256: string; size: [number, number]; reference?: string };
   meta?: Record<string, unknown>;
 }
@@ -102,7 +134,10 @@ export const trs = (x: number, y: number, deg: number, s = 1): Mat => {
   return [c, sn, -sn, c, x, y];
 };
 
-const norm = (deg: number): number => { let d = deg % 360; if (d > 180) d -= 360; if (d <= -180) d += 360; return d; };
+export const normDeg = (deg: number): number => { let d = deg % 360; if (d > 180) d -= 360; if (d <= -180) d += 360; return d; };
+
+/** 바닥에서 정수리까지의 키 (리그 px). */
+export const rigHeight = (rig: Rig): number => rig.height ?? -rig.bounds.y0;
 
 export class RigPlayer {
   readonly rig: Rig;
@@ -173,10 +208,10 @@ export class RigPlayer {
       const upper = (aim - ik.bend * a1) * 180 / Math.PI;
       const lowerRel = ik.bend * (180 - a2 * 180 / Math.PI);
       const kneeRest = Math.atan2(K0[1] - O0[1], K0[0] - O0[0]) * 180 / Math.PI - this.restAngle[iu]; // 위 뼈 방향에서 본 무릎 방향
-      const restBend = norm(Math.atan2(A0[1] - K0[1], A0[0] - K0[0]) * 180 / Math.PI - Math.atan2(K0[1] - O0[1], K0[0] - O0[0]) * 180 / Math.PI); // 기본 자세에서의 꺾임
+      const restBend = normDeg(Math.atan2(A0[1] - K0[1], A0[0] - K0[0]) * 180 / Math.PI - Math.atan2(K0[1] - O0[1], K0[0] - O0[0]) * 180 / Math.PI); // 기본 자세에서의 꺾임
       const curUpper = Math.atan2(w[iu][1], w[iu][0]) * 180 / Math.PI;
-      rot[ik.bones[0]] = (rot[ik.bones[0]] ?? 0) + norm(upper - (curUpper + kneeRest));
-      rot[ik.bones[1]] = norm(lowerRel - restBend);
+      rot[ik.bones[0]] = (rot[ik.bones[0]] ?? 0) + normDeg(upper - (curUpper + kneeRest));
+      rot[ik.bones[1]] = normDeg(lowerRel - restBend);
     }
     return base;
   }
@@ -212,7 +247,7 @@ export class RigPlayer {
     const p = pose.ik ? this.solveIK(pose) : pose;
     const out: Array<{ bone: string; value: number; limit: [number, number] }> = [];
     for (const [bone, lim] of Object.entries(this.rig.limits)) {
-      const v = norm(p.rot?.[bone] ?? 0);
+      const v = normDeg(p.rot?.[bone] ?? 0);
       if (v < lim[0] - 0.5 || v > lim[1] + 0.5) out.push({ bone, value: v, limit: lim });
     }
     return out;
@@ -231,7 +266,7 @@ export function bonesFromWorld(list: Array<{ name: string; parent: string | null
     if (!pm) throw new Error(`뼈 ${b.name}보다 부모 ${b.parent}가 먼저 와야 해요.`);
     const [lx, ly] = apply(invert(pm), b.x, b.y);
     const pa = Math.atan2(pm[1], pm[0]) * 180 / Math.PI;
-    out.push({ name: b.name, parent: b.parent, x: r3(lx), y: r3(ly), rot: r3(norm(b.angle - pa)), len: r3(b.len), ...(b.follow ? { follow: b.follow } : {}) });
+    out.push({ name: b.name, parent: b.parent, x: r3(lx), y: r3(ly), rot: r3(normDeg(b.angle - pa)), len: r3(b.len), ...(b.follow ? { follow: b.follow } : {}) });
   }
   return out;
 }

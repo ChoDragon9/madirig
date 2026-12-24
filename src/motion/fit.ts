@@ -1,0 +1,411 @@
+// 동작을 리그에 입힌다: 방향을 회전값으로 바꾸고, 가동 범위에 맞추고, 디딘 발을 바닥에 붙인다. 파일 입출력 없음.
+import { Rig, RigPlayer, rigHeight, Pose, normDeg } from '../player/rig.js';
+import { RigClip } from '../player/clip.js';
+import { Motion, Channel, Side, SIDES, sampleCount, swapArms } from './format.js';
+import { Solids, SolidPoints, moveWith, solidAt } from './solid.js';
+
+export interface FitOptions {
+  /** 주로 쓰는 무기를 쥔 손. L이면 두 팔의 역할을 바꾼다. */
+  main?: Side;
+  /** 손목이 편하게 꺾이는 각도. 나머지는 무기가 주먹 안에서 돈다. */
+  wrist?: number;
+  /** 서 있을 때 무릎을 펴는 정도 (다리 길이의 배). 가히리 동작은 자세를 낮춘 채 서 있어서, 다리가 짧은 캐릭터는 엉거주춤해 보인다. */
+  rise?: number;
+  /** 바닥과 발을 맞추지 않고 옮기기만 한다 (견주기용). */
+  raw?: boolean;
+}
+
+export interface FitStats {
+  /** 가동 범위를 넘어 자른 값의 비율과, 뼈마다 가장 많이 자른 각도. */
+  clamped: number; total: number; over: Record<string, number>;
+  /** 바닥에 맞추려고 몸을 들어 올린 가장 큰 거리 (키의 배). */
+  lifted: number;
+  /** 바닥에 닿지 않게 팔이나 무기를 돌린 가장 큰 각도. */
+  armFix: number;
+  /** 미끄러지지 않게 발을 붙들어 옮긴 가장 큰 거리 (키의 배). */
+  pinned: number;
+  /** 발을 들어 옮기도록 바꾼 걸음 수. */
+  steps: number;
+}
+
+export interface FitResult { clip: RigClip; stats: FitStats }
+
+const D = Math.PI / 180;
+const r2 = (v: number): number => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
+
+/** 이웃과 부드럽게 잇되, 그 프레임에 필요한 만큼보다 작아지지 않게 고른다. */
+export function smoothNeed(d: number[], loop: boolean): number[] {
+  const n = d.length, w = [1, 2, 3, 2, 1];
+  const at = (i: number): number => d[loop ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i))];
+  return d.map((v, f) => { let s = 0; for (let k = -2; k <= 2; k++) s += at(f + k) * w[k + 2]; s /= 9; return Math.abs(v) >= Math.abs(s) ? v : s; });
+}
+
+/** 가동 범위로 자른다. 범위를 넘으면 앞 프레임(near)과 가까운 쪽 끝에 붙인다: 한 프레임 만에 반대쪽 끝으로 넘어가지 않게. */
+export function cutNear(v: number, lim: [number, number], near: number): { value: number; over: number } {
+  const cut = (q: number): number => Math.max(lim[0], Math.min(lim[1], q)), cost = (q: number): number => Math.abs(cut(q) - q) + Math.abs(cut(q) - near) * 0.6;
+  const w = normDeg(v), best = [w, w - 360, w + 360].sort((x, y) => cost(x) - cost(y))[0];
+  return { value: cut(best), over: Math.abs(cut(best) - best) };
+}
+
+/** 한 프레임에 갔다가 다음 프레임에 되돌아오는 각도가 lim보다 크면, 그 프레임과 덜 움직인 이웃을 서로 당겨 줄인다. */
+export function easeSpikes(src: number[], lim: number, loop: boolean): number[] {
+  const v = src.slice(), n = v.length, turn = loop ? normDeg(v[0] - v[n - 1]) - (v[0] - v[n - 1]) : 0;
+  const at = (i: number): number => (i < 0 ? v[i + n] - turn : i >= n ? v[i - n] + turn : v[i]);
+  for (let pass = 0; pass < 12; pass++) {
+    let worst = 0;
+    for (let i = loop ? 0 : 1; i < (loop ? n : n - 1); i++) {
+      const a = at(i) - at(i - 1), b = at(i + 1) - at(i); if (a * b >= 0) continue;
+      const over = Math.min(Math.abs(a), Math.abs(b)) - lim; if (over <= 0.01) continue;
+      worst = Math.max(worst, over);
+      v[i] -= Math.sign(a) * over * 0.6;
+      const j = Math.abs(a) < Math.abs(b) ? i - 1 : i + 1, q = loop ? (j + n) % n : j;
+      if (loop || (q > 0 && q < n - 1)) v[q] += Math.sign(a) * over * 0.4;
+    }
+    if (!worst) break;
+  }
+  return v;
+}
+
+export class Fitter {
+  readonly rig: Rig;
+  readonly player: RigPlayer;
+  readonly solids: Solids;
+  private readonly rest: Record<string, number>;
+  private readonly parent: Record<string, string>;
+  readonly H: number;
+  readonly L: Record<Side, number>;
+  readonly leg: number;
+  /** 선 자세에서 고관절의 x. */
+  private readonly hipX: Record<Side, number>;
+  private readonly ankle: Record<Side, [number, number]>;
+  /** 발마다 디디는 높이. 3/4 옆모습에서는 먼 쪽 발이 화면에서 조금 위에 선다. */
+  readonly ground: Record<Side, number>;
+
+  constructor(rig: Rig, solids: Solids) {
+    this.rig = rig; this.player = new RigPlayer(rig); this.solids = solids;
+    const P = this.player, at = (b: string): [number, number] => P.bonePoint(b, P.restWorld);
+    for (const b of ['hip', 'chest', ...SIDES.flatMap(s => [`leg_${s}_up`, `leg_${s}_lo`, `foot_${s}`])]) if (!P.index.has(b)) throw new Error(`동작을 입힐 수 없어요. 리그에 ${b} 뼈가 없어요.`);
+    this.rest = Object.fromEntries(rig.bones.map((b, i) => [b.name, P.restAngle[i]]));
+    this.parent = { chest: 'hip', head: 'chest' };
+    for (const s of SIDES) Object.assign(this.parent, { [`arm_${s}_up`]: 'chest', [`arm_${s}_lo`]: `arm_${s}_up`, [`hand_${s}`]: `arm_${s}_lo`, [`weapon_${s}`]: `hand_${s}` });
+    this.H = rigHeight(rig);
+    const d = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    this.L = { R: 0, L: 0 };
+    for (const s of SIDES) this.L[s] = d(at(`leg_${s}_up`), at(`leg_${s}_lo`)) + d(at(`leg_${s}_lo`), at(`foot_${s}`));
+    this.leg = (this.L.R + this.L.L) / 2;
+    this.hipX = { R: at('leg_R_up')[0], L: at('leg_L_up')[0] };
+    this.ankle = { R: at('foot_R'), L: at('foot_L') };
+    const low = (s: Side): number => { const o = solids.sole[s]; return o ? Math.max(o.heel[1], o.toe[1]) : 0; };
+    const near = Math.max(low('R'), low('L'));
+    this.ground = { R: Math.max(low('R'), near - this.H * 0.04), L: Math.max(low('L'), near - this.H * 0.04) };
+  }
+
+  fit(motion: Motion, opt: FitOptions = {}): FitResult {
+    const m = opt.main === 'L' ? swapArms(motion) : motion;
+    const { player: P, rig } = this, n = sampleCount(m), wristMax = opt.wrist ?? 30, rise = opt.raw ? 0 : opt.rise ?? 0.04;
+    const stats: FitStats = { clamped: 0, total: 0, over: {}, lifted: 0, armFix: 0, pinned: 0, steps: 0 };
+    // 한 프레임 만에 튀었다 돌아오는 팔과 무기는 이웃 프레임과 나눠 편다. 원본의 빠른 휘두르기는 한 방향이라 그대로 남는다.
+    const eased: Partial<Record<Channel, number[]>> = {};
+    if (!opt.raw) for (const s of SIDES) for (const [c, lim] of [[`arm_${s}_up`, 28], [`arm_${s}_lo`, 40], [`weapon_${s}`, 40]] as Array<[Channel, number]>) if (m.ch[c]) eased[c] = easeSpikes(m.ch[c]!, lim, m.loop);
+    const ch = (c: Channel, f: number): number | undefined => (eased[c] ?? m.ch[c])?.[f];
+    const has = (b: string): boolean => P.index.has(b);
+    const upper: Array<Record<string, number>> = [];
+    let prev: Record<string, number> = {};
+
+    // 1) 몸통, 머리, 팔, 무기: 화면에서의 방향 → 회전값.
+    for (let f = 0; f < n; f++) {
+      const rot: Record<string, number> = {}, wd: Record<string, number> = {};
+      /** 화면에서 기본 자세보다 target도 더 돌게 만든다. 범위를 넘으면 자른다. */
+      const aim = (bone: string, target: number, free = false): void => {
+        if (!has(bone)) return;
+        const base = this.parent[bone] ? (wd[this.parent[bone]] ?? 0) : 0, lim = free ? undefined : rig.limits[bone];
+        let r = target - base;
+        const near = prev[bone] ?? 0;
+        if (lim) {
+          const c = cutNear(r, lim, near);
+          stats.total++;
+          if (c.over > 0.5) { stats.clamped++; stats.over[bone] = Math.max(stats.over[bone] ?? 0, Math.round(c.over)); }
+          r = c.value;
+        } else r = near + normDeg(r - near);
+        rot[bone] = r; wd[bone] = base + r;
+      };
+      aim('hip', ch('hip', f) ?? 0, true);
+      aim('chest', ch('chest', f) ?? 0);
+      aim('head', ch('head', f) ?? wd.chest * 0.5);
+      for (const s of SIDES) {
+        const up = `arm_${s}_up`, lo = `arm_${s}_lo`, hd = `hand_${s}`, wp = `weapon_${s}`;
+        const du = ch(`arm_${s}_up`, f), dl = ch(`arm_${s}_lo`, f), dw = ch(`weapon_${s}`, f);
+        aim(up, du === undefined ? wd.chest : du - this.rest[up]);
+        aim(lo, dl === undefined ? wd[up] ?? 0 : dl - this.rest[lo]);
+        if (has(wp) && dw !== undefined) {
+          // 무기가 아래팔에 대해 돌아야 하는 각도를 손목과 주먹이 나눠 맡는다. 손목은 편한 만큼만 꺾는다.
+          let t = normDeg(dw - this.rest[wp] - (wd[lo] ?? 0));
+          const near = (prev[hd] ?? 0) + (prev[wp] ?? 0);
+          if (f > 0) t = near + normDeg(t - near);
+          const h = wristMax * Math.tanh(t / wristMax);
+          aim(hd, (wd[lo] ?? 0) + h);
+          rot[wp] = t - (rot[hd] ?? 0); wd[wp] = (wd[hd] ?? 0) + rot[wp];
+        } else aim(hd, (wd[lo] ?? 0) + (ch(`hand_${s}`, f) ?? 0));
+      }
+      upper.push(rot); prev = rot;
+    }
+
+    // 2) 다리: 발목 자리를 다리 길이에 맞춰 옮긴다.
+    const stride = m.stride ? m.stride * this.leg : 0, vx = stride / m.frames; // 프레임마다 나아가는 거리
+    const hipX: number[] = [], hipY: number[] = [];
+    const ax: Record<Side, number[]> = { R: [], L: [] }, ay: Record<Side, number[]> = { R: [], L: [] }, pitch: Record<Side, number[]> = { R: [], L: [] };
+    for (let f = 0; f < n; f++) {
+      hipX.push((ch('hip.x', f) ?? 0) * this.leg); const hy = ch('hip.y', f) ?? 0; hipY.push((hy > 0 ? Math.max(hy - rise, hy * 0.35) : hy) * this.leg);
+      for (const s of SIDES) {
+        const x = ch(`ankle_${s}.x`, f), y = ch(`ankle_${s}.y`, f);
+        ax[s].push(x === undefined ? this.ankle[s][0] : this.hipX[s] + x * this.leg); ay[s].push(this.ankle[s][1] + (y ?? 0) * this.leg);
+        pitch[s].push(ch(`foot_${s}`, f) ?? 0);
+      }
+    }
+    const sole = this.solids.sole;
+    /** 발이 pitch도 기울었을 때, 발목에서 본 발뒤꿈치와 발끝. */
+    const soleOf = (s: Side, p: number): { heel: [number, number]; toe: [number, number] } => {
+      const c = Math.cos(p * D), q = Math.sin(p * D), a = this.ankle[s], o = sole[s]!;
+      const t = (v: [number, number]): [number, number] => { const x = v[0] - a[0], y = v[1] - a[1]; return [c * x - q * y, q * x + c * y]; };
+      return { heel: t(o.heel), toe: t(o.toe) };
+    };
+    const lowest = (s: Side, f: number): { y: number; at: 'heel' | 'toe' } => { const o = soleOf(s, pitch[s][f]); return o.heel[1] > o.toe[1] ? { y: ay[s][f] + o.heel[1], at: 'heel' } : { y: ay[s][f] + o.toe[1], at: 'toe' }; };
+    const planted: Record<Side, boolean[]> = { R: [], L: [] };
+    const ax0 = { R: ax.R.slice(), L: ax.L.slice() }, ay0 = { R: ay.R.slice(), L: ay.L.slice() };
+    const plant = (): void => {
+      for (const s of SIDES) {
+        if (!sole[s]) continue;
+        ax[s] = ax0[s].slice(); ay[s] = ay0[s].slice();
+        const near = this.H * 0.02;
+        planted[s] = ax[s].map((_, f) => lowest(s, f).y > this.ground[s] - near);
+        // 제자리 동작: 디딘 발이 몸 비율 때문에 살짝 뜬 것은 계속 디딘 것으로 본다. 들었다 내렸다 하지 않게.
+        if (!vx) for (const back of [false, true]) for (let i = 1; i < n; i++) { const f = back ? n - 1 - i : i, q = back ? f + 1 : f - 1; if (planted[s][q] && Math.abs(ch('hip', f) ?? 0) < 35 && lowest(s, f).y > this.ground[s] - near * 1.75) planted[s][f] = true; }
+        if (vx) {
+          // 걷기와 달리기: 바닥 가까이 있어도 앞으로 옮기는 중이면 디딘 것이 아니다. 닿은 점이 몸이 나아가는 만큼 뒤로 가야 디딘 것이다.
+          const still = (f: number): boolean => { const g = (f + 1) % n, k = lowest(s, g).at, a = soleOf(s, pitch[s][f])[k], b = soleOf(s, pitch[s][g])[k]; return Math.abs(ax[s][g] + b[0] - ax[s][f] - a[0] + vx) < vx * 0.5; };
+          const st = planted[s].map((_, f) => still(f));
+          planted[s] = planted[s].map((p, f) => p && (st[f] || st[(f - 1 + n) % n]));
+        }
+        this.plantFeet(s, m, n, vx, ax, ay, pitch, planted, soleOf, stats);
+      }
+    };
+    if (!opt.raw) plant();
+
+    // 3) 합쳐서 풀고, 다리가 안 닿으면 골반을 내린다. 바닥 아래로 내려간 몸은 들어 올린다.
+    const legPrev: Record<string, number> = {};
+    /** 무릎을 끝까지 접었을 때 고관절에서 발목까지의 거리. 이보다 낮게 앉으면 디딘 발이 바닥을 뚫는다. */
+    const folded = (s: Side): number => {
+      const at = (b: string): [number, number] => P.bonePoint(b, P.restWorld), h = at(`leg_${s}_up`), k = at(`leg_${s}_lo`), a = at(`foot_${s}`);
+      const l1 = Math.hypot(k[0] - h[0], k[1] - h[1]), l2 = Math.hypot(a[0] - k[0], a[1] - k[1]), bend = normDeg(Math.atan2(a[1] - k[1], a[0] - k[0]) / D - Math.atan2(k[1] - h[1], k[0] - h[0]) / D);
+      const q = (rig.limits[`leg_${s}_lo`]?.[1] ?? 140) - 4 + bend;
+      return Math.sqrt(l1 * l1 + l2 * l2 + 2 * l1 * l2 * Math.cos(q * D));
+    };
+    const minLeg: Record<Side, number> = { R: folded('R'), L: folded('L') };
+    /** short가 +면 골반을 그만큼 내려야 발이 닿고, -면 그만큼 올려야 무릎이 접힌다. */
+    const solveLegs = (f: number, dy: number): { pose: Pose; short: number } => {
+      const pose: Pose = { rot: { ...upper[f] }, move: { hip: [hipX[f], hipY[f] + dy] }, ik: {} };
+      let short = 0;
+      const w = P.world({ rot: pose.rot, move: pose.move });
+      for (const s of SIDES) {
+        const h = P.bonePoint(`leg_${s}_up`, w), dx = ax[s][f] - h[0], dyy = ay[s][f] - h[1], R = this.L[s] * 0.998;
+        if (Math.hypot(dx, dyy) > R && planted[s][f]) short = Math.max(short, dyy - Math.sqrt(Math.max(0, R * R - dx * dx)));
+        else if (planted[s][f] && Math.hypot(dx, dyy) < minLeg[s] && Math.abs(dx) < minLeg[s]) short = Math.min(short, dyy - Math.sqrt(minLeg[s] ** 2 - dx * dx));
+        pose.ik![`leg_${s}`] = [ax[s][f], ay[s][f]];
+      }
+      const solved = P.solveIK(pose), rot = solved.rot!;
+      for (const s of SIDES) {
+        const up = `leg_${s}_up`, lo = `leg_${s}_lo`, ft = `foot_${s}`;
+        for (const b of [up, lo]) {
+          const l = rig.limits[b]; let v = normDeg(rot[b] ?? 0);
+          if (l) { const c = cutNear(v, l, legPrev[b] ?? 0); if (c.over > 0.5) stats.over[b] = Math.max(stats.over[b] ?? 0, Math.round(c.over)); v = c.value; }
+          rot[b] = v; legPrev[b] = v;
+        }
+        // 까치발은 확인한 범위보다 조금 더 허용한다.
+        let v = pitch[s][f] - (rot.hip ?? 0) - rot[up] - rot[lo];
+        const l = rig.limits[ft]; v = l ? cutNear(v, [l[0] - 25, l[1] + 25], legPrev[ft] ?? 0).value : normDeg(v);
+        legPrev[ft] = v;
+        rot[ft] = v;
+      }
+      return { pose: { rot, move: { hip: pose.move!.hip } }, short };
+    };
+    let dyAll = new Array(n).fill(0) as number[];
+    // 도는 동작은 한 바퀴 먼저 풀어, 처음과 끝에서 다리가 같은 쪽으로 굽게 한다.
+    if (m.loop) for (let f = 0; f < n; f++) solveLegs(f, 0);
+    if (!opt.raw) {
+      const settle = (): void => { dyAll = smoothNeed(dyAll.map((_, f) => solveLegs(f, 0).short), m.loop); };
+      settle();
+      // 깊이 앉아 발목이 끝까지 꺾이면 발바닥을 붙일 수 없다. 그만큼 뒤꿈치를 들고 발끝으로 디딘 것으로 다시 붙인다.
+      for (let k = 0; k < 4; k++) {
+        let off = 0; const want = { R: pitch.R.slice(), L: pitch.L.slice() };
+        for (let f = 0; f < n; f++) { const w = P.world(solveLegs(f, dyAll[f]).pose); for (const s of SIDES) { const i = P.index.get(`foot_${s}`); if (i === undefined || !planted[s][f]) continue; const got = normDeg(Math.atan2(w[i][1], w[i][0]) / D - this.rest[`foot_${s}`]), d = normDeg(got - pitch[s][f]); if (Math.abs(d) > 0.8) { want[s][f] = pitch[s][f] + d; off = Math.max(off, Math.abs(d)); } } }
+        if (!off) break;
+        for (const s of SIDES) pitch[s] = want[s];
+        plant(); dyAll = new Array(n).fill(0); settle();
+      }
+      const total = new Array(n).fill(0) as number[];
+      for (let pass = 0; pass < 2; pass++) {
+        const lift = dyAll.map((d, f) => { const p = solveLegs(f, d).pose, w = P.world(p); return Math.max(0, this.lowestOf(['torso', 'head', 'leg_R', 'leg_L'], w) - this.H * 0.012); });
+        if (!lift.some(v => v > this.H * 0.001)) break;
+        const up = smoothNeed(lift, m.loop);
+        dyAll = dyAll.map((d, f) => d - up[f]);
+        for (let f = 0; f < n; f++) { total[f] += up[f]; if (up[f] > 0.5) for (const s of SIDES) if (!planted[s][f]) ay[s][f] -= up[f] * 0.6; }
+      }
+      stats.lifted = Math.max(...total) / this.H;
+      for (const s of SIDES) stats.armFix = Math.max(stats.armFix, this.liftArm(s, n, m.loop, upper, f => solveLegs(f, dyAll[f]).pose));
+    }
+
+    // 4) 담는다.
+    const rot: Record<string, number[]> = {}, mx: number[] = [], my: number[] = [];
+    for (let f = 0; f < n; f++) {
+      const p = solveLegs(f, dyAll[f]).pose;
+      for (const [b, v] of Object.entries(p.rot!)) (rot[b] ??= new Array(n).fill(0))[f] = v;
+      mx.push(r2(p.move!.hip[0])); my.push(r2(p.move!.hip[1]));
+    }
+    // 골반의 이동은 부모(root) 좌표계인데 root는 돌지 않으므로 그대로 쓴다.
+    for (const [b, v] of Object.entries(rot)) {
+      const out = v.slice(); for (let i = 1; i < n; i++) out[i] = out[i - 1] + normDeg(out[i] - out[i - 1]);
+      if (out.some(q => Math.abs(q) > 0.005)) rot[b] = out.map(r2); else delete rot[b];
+    }
+    stats.clamped = stats.total ? stats.clamped / stats.total : 0;
+    const clip: RigClip = {
+      name: m.name, ...(m.title ? { title: m.title } : {}), fps: m.fps, frames: m.frames, loop: m.loop, ...(m.hold ? { hold: true } : {}),
+      ...(m.stride ? { speed: r2(stride * m.fps / m.frames) } : {}), ...(m.travel ? { travel: r2(m.travel * this.leg) } : {}),
+      ...(m.events?.length ? { events: m.events.map(e => ({ ...e })) } : {}), ...(m.face?.length ? { face: m.face.map(x => [x[0], x[1]] as [number, string]) } : {}),
+      rot, move: { hip: [mx, my] },
+    };
+    return { clip, stats };
+  }
+
+  /** 디딘 발을 바닥 높이에 맞추고, 디딘 동안 닿은 점이 세상에서 움직이지 않게 붙든다. */
+  private plantFeet(s: Side, m: Motion, n: number, vx: number, ax: Record<Side, number[]>, ay: Record<Side, number[]>, pitch: Record<Side, number[]>, planted: Record<Side, boolean[]>,
+    soleOf: (s: Side, p: number) => { heel: [number, number]; toe: [number, number] }, stats: FitStats): void {
+    const pl = planted[s], src = ax[s].slice(), idx = (i: number): number => (m.loop ? ((i % n) + n) % n : i);
+    // 제자리 동작에서 바닥에 붙은 채 끌리는 발은 걸음으로 바꾼다: 옮기는 동안 살짝 든다.
+    if (!m.stride) {
+      const moving = src.map((x, f) => { const g = idx(f + 1); return pl[f] && pl[g] !== undefined && pl[g] && g !== f && Math.abs(src[g] - x) > this.H * 0.004; });
+      for (let f = 0; f < n; f++) {
+        if (!moving[f] || (f > 0 && moving[f - 1])) continue;
+        let e = f; while (e < n && moving[e]) e++; // [f, e]를 한 걸음으로
+        let from = f, end = Math.min(e, n - 1);
+        const dist = Math.abs(src[end] - src[f]);
+        if (dist < this.H * 0.012 || end === f) continue;
+        // 발을 들 틈이 있게 적어도 세 구간을 쓴다.
+        while (end - from < 3 && (from > 0 || end < n - 1)) { if (end < n - 1 && (pl[end + 1] || from === 0)) end++; else if (from > 0) from--; else break; }
+        stats.steps++;
+        const top = Math.max(this.H * 0.016, Math.min(this.H * 0.035, dist * 0.3)), x0 = src[from], x1 = src[end];
+        for (let k = from; k <= end; k++) {
+          const t = (k - from) / (end - from), h = Math.max(k > from && k < end ? this.H * 0.013 : 0, top * Math.sin(Math.PI * t));
+          src[k] = x0 + (x1 - x0) * t * t * (3 - 2 * t);
+          if (h > 0.01) { pl[k] = false; ay[s][k] = Math.min(ay[s][k], this.ankle[s][1]) - h; }
+        }
+        f = end - 1;
+      }
+    }
+    // 바닥 높이: 디딘 발은 닿은 점이 정확히 디딤 높이에, 뜬 발은 그보다 아래로 내려가지 않게.
+    const contact: Array<'heel' | 'toe'> = [], fixY = new Array(n).fill(0) as number[], lowOf = (f: number): number => { const o = soleOf(s, pitch[s][f]); return Math.max(o.heel[1], o.toe[1]); };
+    for (let f = 0; f < n; f++) { const o = soleOf(s, pitch[s][f]); contact[f] = o.heel[1] > o.toe[1] ? 'heel' : 'toe'; if (pl[f]) fixY[f] = this.ground[s] - lowOf(f) - ay[s][f]; }
+    // 뜬 동안에는 앞뒤 디딤에서 고친 높이를 이어, 디디는 순간 발이 툭 내려앉지 않게 한다.
+    for (let f = 0; f < n; f++) if (!pl[f]) {
+      let a = 1, b = 1; while (a < n && (m.loop || f - a >= 0) && !pl[idx(f - a)]) a++; while (b < n && (m.loop || f + b < n) && !pl[idx(f + b)]) b++;
+      const ya = pl[idx(f - a)] ? fixY[idx(f - a)] : null, yb = pl[idx(f + b)] ? fixY[idx(f + b)] : null;
+      fixY[f] = ya !== null && yb !== null ? (ya * b + yb * a) / (a + b) : (ya ?? yb ?? 0) * Math.max(0, 1 - (ya !== null ? a : b) / 6);
+    }
+    // 옮기는 중인 발은 바닥에서 살짝 뗀다. 걷기에서는 떼자마자 앞으로 나가므로 끌리지 않게 더 든다.
+    const clear = this.H * (vx ? 0.008 : 0.006);
+    for (let f = 0; f < n; f++) { ay[s][f] += fixY[f]; if (!pl[f]) ay[s][f] = Math.min(ay[s][f], this.ground[s] - clear - lowOf(f)); }
+    // 디딘 동안: 닿은 점의 세상 자리를 지킨다. 구르는 발은 뒤꿈치에서 발끝으로 넘어간다.
+    const off = new Array(n).fill(0) as number[], starts: number[] = [];
+    for (let f = 0; f < n; f++) if (pl[f] && !(m.loop ? pl[idx(f - 1)] : f > 0 && pl[f - 1])) starts.push(f);
+    if (!starts.length && pl[0]) starts.push(0);
+    const spans: Array<[number, number]> = [];
+    for (const st of starts) {
+      let f = st, len = 0;
+      while (len < n - 1) {
+        const g = f + 1;
+        if (!m.loop && g >= n) break;
+        if (!pl[idx(g)]) break;
+        // 두 프레임에서 모두 바닥에 가까운 점을 잡고 있는다.
+        const a = soleOf(s, pitch[s][idx(f)]), b = soleOf(s, pitch[s][idx(g)]), c = contact[idx(g)];
+        const want = src[idx(f)] + off[idx(f)] + a[c][0] - vx - b[c][0];
+        off[idx(g)] = want - src[idx(g)];
+        f = g; len++;
+      }
+      spans.push([st, f]);
+    }
+    // 발이 뜬 동안 어긋난 만큼을 풀어 다음 디딤에 맞춘다.
+    spans.forEach(([, e], k) => {
+      const last = off[idx(e)];
+      stats.pinned = Math.max(stats.pinned, Math.abs(last) / this.H);
+      const nx = spans[k + 1] ? spans[k + 1][0] : m.loop ? spans[0][0] + n : n - 1 + (n - e);
+      for (let g = e + 1; g < Math.min(nx, m.loop ? nx : n); g++) { const t = (g - e) / (nx - e); off[idx(g)] = last * (1 - t * t * (3 - 2 * t)); }
+    });
+    for (let f = 0; f < n; f++) ax[s][f] = src[f] + off[f];
+  }
+
+  private lowestOf(parts: string[], world: ReturnType<RigPlayer['world']>): number {
+    let y = -1e9;
+    for (const n of parts) {
+      const o = this.solids.outline.get(n), p = this.rig.parts.find(q => q.name === n);
+      if (!o || !p) continue;
+      // 매달린 파츠는 뼈가 어디를 향하든 아래로 늘어진다.
+      const hang = this.rig.springs?.find(q => q.hang && q.bones[0] === p.bone);
+      if (hang) { const i = this.player.index.get(p.bone)!; y = Math.max(y, world[i][5] + this.rig.bones[i].len); continue; }
+      const v = this.player.skin(p, world);
+      for (let i = 0; i < o.n; i++) { const q = solidAt(o, i, v)[1]; if (q > y) y = q; }
+    }
+    return y;
+  }
+
+  /** 바닥 아래로 내려간 팔과 무기를 가장 조금 돌려 들어 올린다. */
+  private liftArm(s: Side, n: number, loop: boolean, upper: Array<Record<string, number>>, poseAt: (f: number) => Pose): number {
+    const tol = this.H * 0.01, arm = [`arm_${s}`, `hand_${s}`], weapon = this.rig.weapons?.find(w => w.hand === s);
+    let worst = 0;
+    const run = (lead: string, parts: string[], pass = 0): void => {
+      if (!this.player.index.has(lead)) return;
+      const need = new Array(n).fill(0) as number[], both: [Array<[number, number]>, Array<[number, number]>] = [[], []];
+      for (let f = 0; f < n; f++) {
+        const pose = poseAt(f), low = (d: number): number => this.lowestOf(parts, this.player.world({ rot: { ...pose.rot, [lead]: (pose.rot![lead] ?? 0) + d }, move: pose.move }));
+        const best = low(0) - tol; if (best <= 0) continue;
+        // 두 방향을 다 재 두고, 이어진 프레임에서는 한 방향으로만 돌린다.
+        need[f] = 1e-3;
+        for (const k of [0, 1]) { let b = best, pick = 0; for (let a = 3; a <= 120 && b > 0; a += 3) { const v = low(k ? -a : a) - tol; if (v < b - 0.2) { b = v; pick = a; } } both[k][f] = [pick, Math.max(0, b)]; }
+      }
+      if (!need.some(v => v)) return;
+      for (let f = 0; f < n; f++) {
+        if (!need[f] || (f > 0 && need[f - 1])) continue;
+        let e = f; while (e + 1 < n && need[e + 1]) e++;
+        const cost = (k: 0 | 1): number => { let c = 0; for (let i = f; i <= e; i++) c = Math.max(c, both[k][i][0] + both[k][i][1] / this.H * 2000); return c; };
+        const k = cost(0) <= cost(1) ? 0 : 1;
+        // 어느 쪽으로 돌려도 바닥에 걸리는 휘두르기: 아래로 돌아가던 무기를 위로 돌아가게 한다.
+        if (!pass && weapon && lead === weapon.bone && cost(k) > 100 && f > 0 && e + 1 < n) {
+          const dir = (i: number): number => { const w = this.player.world(poseAt(i)), m = w[this.player.index.get(lead)!]; return Math.atan2(m[1], m[0]) / D; };
+          const path = [dir(f - 1)]; for (let i = f; i <= e + 1; i++) path.push(path[path.length - 1] + normDeg(dir(i) - path[path.length - 1]));
+          const total = path[path.length - 1] - path[0], other = total - 360 * Math.sign(total || 1);
+          for (let i = f; i <= e; i++) { const t = (i - f + 1) / (e - f + 2), u = t * t * (3 - 2 * t); upper[i][lead] = (upper[i][lead] ?? 0) + normDeg(path[0] + other * u - path[i - f + 1]); }
+          return run(lead, parts, 1);
+        }
+        for (let i = f; i <= e; i++) need[i] = (k ? -1 : 1) * Math.max(0.01, both[k][i][0]);
+        f = e;
+      }
+      // 첫 번째는 이웃과 부드럽게 잇고, 그래도 걸리는 프레임은 그 뒤에 그 프레임만 고친다.
+      const d = pass ? need : smoothNeed(need, loop);
+      worst = Math.max(worst, ...d.map(Math.abs));
+      const lim = this.rig.limits[lead];
+      for (let f = 0; f < n; f++) { let v = (upper[f][lead] ?? 0) + d[f]; if (lim) v = Math.max(lim[0], Math.min(lim[1], v)); upper[f][lead] = v; }
+      if (pass < 2) run(lead, parts, pass + 1);
+    };
+    run(`arm_${s}_up`, arm); run(`arm_${s}_lo`, arm);
+    if (weapon) {
+      // 무기에 달린 것(등불)도 같이 본다.
+      const under = (b: string | null): boolean => { for (let q = b; q; q = this.rig.bones[this.player.index.get(q)!].parent) if (q === weapon.bone) return true; return false; };
+      const parts = this.rig.parts.filter(p => under(p.bone)).map(p => p.name);
+      run(weapon.bone, parts);
+      // 손이 너무 낮아 무기를 돌려도 자루가 걸리면 팔을 조금 든다.
+      run(`arm_${s}_lo`, parts);
+    }
+    return worst;
+  }
+}
+
+export { moveWith };
+export type { SolidPoints };

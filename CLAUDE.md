@@ -34,6 +34,9 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 분리, 배경 제거, 이름 붙이기, 측정 (`src/core/split.ts`, `naming.ts`, `measure.ts`) | `tests/split.test.ts` |
 | `run` 전체 흐름, 검수와 재시도와 3안 (`src/solve/`), 해부학 사전 검수 (`src/core/anatomy.ts`), 수정 가이드 (`src/guide/`), 답 파일 왕복, 보고서, zip | `tests/run.test.ts` |
 | 손 인식 모델과 실행기 (`src/vision/`), 모델 판정을 쓰는 사전 검수 | `tests/vision.test.ts` |
+| 동작 형식과 기본 동작(`src/motion/format.ts`, `motions/`), 무기와 흔들리는 천(`extras.ts`), 동작 입히기(`fit.ts`) | `tests/motion.test.ts` |
+| 동작 검사와 그 기준표 (`src/motion/check.ts`의 `MOTION_LIMITS`) | `tests/motion-check.test.ts` |
+| 게임 재생기 (`src/player/actor.ts`, `clip.ts`), 그림 모으기 (`src/motion/pack.ts`), 동작 미리보기 (`src/render/motion.ts`) | `tests/player.test.ts` |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |
 
 - 파일 이름은 `tests/*.test.ts`여야 `npm test`가 찾아요. 여러 테스트가 같이 쓰는 코드는 `tests/helpers/`에 둬요.
