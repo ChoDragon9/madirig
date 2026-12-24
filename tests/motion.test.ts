@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { dressed, motion, puppetRig, thrust, walk } from './helpers/rigged.js';
+import { drawCape, dressed, motion, puppetRig, thrust, walk } from './helpers/rigged.js';
 import { CHANNELS, Motion, MotionSet, SIDES, despike, norm, sampleChannel, swapArms, swapLegs, uncrossLegs, unwrap, validateMotion } from '../src/motion/format.js';
 import { motionFromRigkit, RigkitClip, RigkitRig } from '../src/motion/from-rigkit.js';
 import { Fitter, cutNear, easeSpikes } from '../src/motion/fit.js';
@@ -84,6 +84,14 @@ test('꾸밈: 무기는 손의 뼈에, 망토는 앞뒤 두 줄의 흔들리는 
   // 가중치의 합은 1이다.
   for (const p of d.rig.parts) for (const q of p.weights) { let s = 0; for (let i = 1; i < q.length; i += 2) s += q[i]; near(s, 1, 0.01, p.name); }
   assert.equal(guessSoft('hair_back'), 'hair'); assert.equal(guessSoft('torso'), 'none');
+});
+
+test('꾸밈: 한쪽 자락만 길게 내려온 망토도 뒷자락 뼈가 앞자락으로 건너가지 않는다', async () => {
+  const cape = drawCape(150, 300); for (let y = 300 - 60; y < 300; y++) for (let x = 0; x < 105; x++) cape.data[(y * 150 + x) * 4 + 3] = 0; // 오른쪽 자락만 남긴다
+  const { rig, images: base } = await puppetRig(), images = new Map(base); images.set('cape', cape);
+  const r = addExtras({ rig, images, setup: { place: { cape: { at: [75, 10], on: 'neck', layer: 'back' } } } }).rig, P = new RigPlayer(r), B = r.springs!.find(s => s.name === 'cape_B')!.bones, F = r.springs!.find(s => s.name === 'cape_F')!.bones;
+  const tip = (b: string): number => P.bonePoint(b, P.restWorld, r.bones.find(q => q.name === b)!.len)[0], root = (b: string): number => P.bonePoint(b, P.restWorld)[0];
+  assert.ok(tip(B.at(-1)!) < (root(B[0]) + root(F[0])) / 2, '뒷자락의 끝은 뒤쪽 절반에 있다'); assert.ok(tip(F.at(-1)!) > tip(B.at(-1)!));
 });
 
 test('꾸밈: 없는 무기 그림, 비율이 다른 표정은 건너뛰고 알린다', async () => {

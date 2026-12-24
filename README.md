@@ -1,6 +1,8 @@
 # madirig
 
-파츠 이미지에서 스켈레탈 리그를 만드는 CLI예요. 이름은 마디(관절) + rig에서 왔어요.
+파츠 이미지에서 스켈레탈 리그를 만들고, 동작을 입혀 게임에서 재생하는 CLI예요. 이름은 마디(관절) + rig에서 왔어요.
+
+파츠 이미지에서 게임 안에서 움직이는 캐릭터까지, 외부 툴 없이 한 번에 만들어요: 리깅(`run`), 동작 입히기와 게임용 재생기(`animate`).
 
 파츠 시트 한 장을 주면 파츠를 나누고, 관절 자리를 찾고, 조립해서 숫자로 검수하고, 안 맞으면 자리를 바꿔 다시 검수해요.
 그렇게 고른 가장 좋은 3안을 리그 파일과 움직이는 webp로 내요.
@@ -103,39 +105,94 @@ out/<이름>/
 | :--- | :--- |
 | `run <이미지\|폴더> [--ref] [--out] [--answers] [--no-ask] [--no-preview]` | 전체 흐름 |
 | `split <이미지> [--out]` | 파츠만 나누고 번호 그림을 냄 |
+| `animate <이미지\|결과 폴더\|rig.json> [--style] [--setup] [--motions] [--only] [--height] [--out]` | 동작을 입히고 검사해서 게임 폴더를 만듦 |
+| `motion list [묶음]` | 기본 동작 목록 |
+| `motion import <파일> [--loop] [--from] [--to] [--hit auto] [--map]` | BVH, glTF 동작을 madirig 동작으로 바꿈 |
 | `check <rig.json>` | 리그 파일의 구조, 웨이트, 가동 범위, 굽힘 변형 검사 |
 | `preview <rig.json> [--out 파일.webp] [--poses 파일.webp]` | 리그 파일에서 미리보기를 다시 만듦 |
 | `export <rig.json> --format joints\|bones` | 관절 자리(입력 그림 px)나 뼈 위치를 JSON으로 |
 | `doctor` | 실행 환경 점검 |
-| `schema [rig\|report\|answers\|exit_codes]` | 파일 형식 설명 |
+| `schema [rig\|report\|answers\|setup\|motion\|character\|exit_codes]` | 파일 형식 설명 |
 | `explain <문제 코드>` | 문제 코드의 뜻과 고치는 법 |
 
 비서가 쓰는 순서는 `docs/SKILL.md`에 있어요.
 
-## 게임에서 쓰기
+## 동작 입히기
 
-`rig.json`은 자체 형식(`madirig-rig-1`)이에요. `src/player/rig.ts`의 `RigPlayer`가 자세에서 뼈 행렬과 정점 위치를 계산해요. 의존성이 없어서 브라우저에서도 그대로 쓸 수 있어요.
-
-```ts
-import { RigPlayer } from './player/rig.js';
-const player = new RigPlayer(rig);
-const pose = player.solveIK({ rot: { arm_R_up: -40 }, ik: { leg_R: [60, -20] } });
-const world = player.world(pose);
-for (const name of rig.slots) {
-  const part = rig.parts.find(p => p.name === name);
-  const xy = player.skin(part, world);   // 정점 위치. part.uvs와 part.triangles로 그림을 입혀 그려요
-}
+```sh
+node bin/madirig.js animate <파츠 이미지|run 결과 폴더|rig.json> --style <묶음> --out out/<이름>_게임
 ```
 
-Spine 내보내기는 아직 없어요.
+이미지를 주면 `run`부터 해요. 손과 팔의 사전 검수에서 멈추면 동작도 입히지 않아요 (종료 코드 3, 4 그대로). 검수를 통과했다는 기록(`meta.anatomy`)이 없는 옛 `rig.json`도 받지 않으니 `run`을 다시 돌려 주세요.
+
+```
+out/<이름>_게임/
+  game/                  게임에 복사하는 폴더
+    <이름>.json          리그와 동작
+    <이름>.webp          파츠 그림을 모은 한 장
+    madirig-player.mjs   재생기 (import로 쓸 때). 외부 라이브러리 없음, 45KB
+    madirig-player.js    재생기 (<script>로 쓸 때, window.Madirig)
+  demo.html              더블클릭으로 여는 확인용 페이지
+  MOTION.md              동작마다 검사한 값, 기준의 출처, 게임에 넣는 코드
+  motions.webp           모든 동작이 움직이는 미리보기
+  strips.webp            동작마다 10장씩 늘어놓은 정지 그림
+  setup.webp, setup.json 무기를 쥔 자리와 흔들리는 곳. 틀리면 고쳐서 --setup으로 다시
+```
+
+- **기본 동작:** 무기 11종에 19가지씩 들어 있어요 (서기, 걷기, 달리기, 공격 셋, 기술, 필살기, 맞기, 쓰러짐, 승리, 뛰기, 내려앉기 등). `madirig motion list`로 봐요. `--style`을 주지 않으면 무기 수와 길이로 어림해요.
+- **몸에 맞추기:** 동작은 관절 회전이 아니라 화면에서의 방향과 다리 길이의 배로 적혀 있어서, 2등신이든 7등신이든 같은 동작을 입혀요. 관절 한계를 넘지 않게 자르고, 디딘 발은 바닥에 붙들고, 바닥에 걸리는 몸과 무기는 들어 올려요.
+- **흔들리는 것:** 망토, 치마, 리본, 긴 머리카락, 매단 등불은 이름을 보고 알아서 흔들리는 뼈를 달아요. `setup.json`의 `soft`로 바꿔요.
+- **표정:** `head.png`와 같은 비율로 그린 머리 그림을 `setup.json`의 `faces`에 적으면 동작 중에 갈아 끼워요.
+- **밖에서 받은 동작:** `madirig motion import <파일.bvh|.glb|.gltf>`가 사람 동작을 옆모습 동작으로 바꿔요. 바꾼 파일을 `--motions`로 더해요. 받은 파일의 사용 조건은 직접 확인해 주세요. FBX와 압축된(meshopt) glTF는 읽지 못해요.
+
+동작마다 여덟 가지를 재요: 손목 꺾임, 발 미끄러짐, 바닥 아래로 내려감, 얼굴 가림, 접힌 그림, 갑자기 튐, 무릎 높이, 때리기 전 준비 동작. 기준은 `src/motion/check.ts`의 `MOTION_LIMITS` 한 표에 있고, 출처를 찾은 기준(손목, 발 미끄러짐)만 합격을 갈라요. 나머지는 임시 기준이라 넘으면 알려 주기만 해요. 이 목록은 다 채운 것이 아니에요: 움직이는 동안의 무게중심, 팔과 다리의 엇갈림, 디딘 발이 떠 있는지, 자세에 따라 달라지는 관절 한계는 아직 재지 않아요.
+
+## 게임에서 쓰기
+
+`game/` 폴더를 게임에 복사하고 이렇게 써요. WebGL이 되면 WebGL로, 안 되면 2D 캔버스로 그려요.
+
+```js
+import { createStage, load } from './game/madirig-player.mjs';
+const stage = createStage(document.querySelector('canvas'));
+const hero = stage.add(await load('./game/lumino.json'));
+hero.x = 200; hero.y = 400; hero.height = 300;              // 발의 자리와 키 (화면 px)
+hero.onEvent = name => { if (name === 'hit') { /* 때리는 순간 */ } };
+hero.play('idle');
+stage.start(dt => { /* 매 프레임 게임이 할 일 */ });
+```
+
+| 쓰는 법 | 하는 일 |
+| :--- | :--- |
+| `hero.play('attack_1', { then: 'idle' })` | 앞 동작에서 0.12초 동안 이어지며 시작하고, 끝나면 다음 동작으로 (`fade`, `speed`, `from`, `onEnd`도 있음) |
+| `hero.flip = true`, `hero.alpha`, `hero.timeScale` | 왼쪽 보기, 투명도, 느린 화면이나 멈춤 |
+| `hero.speed`, `hero.rootMotion = true` | 걷고 달릴 때 발이 미끄러지지 않는 빠르기 (px/초), 알아서 x를 옮기기 |
+| `hero.weaponTip('R')`, `hero.bone('hand_L')` | 무기 끝과 뼈의 화면 자리. 맞았는지 보거나 효과를 붙일 때 |
+| `hero.face = 'smile'` | 표정을 직접 정함 |
+| `stage.camera` | 화면을 보는 자리 `{x, y, zoom, originX, originY}` |
+
+게임에 이미 도는 고리가 있으면 `stage.start` 대신 `stage.update(dt)`와 `stage.render()`를 불러요. `createStage(canvas, { background: null })`이면 화면을 지우지 않고 게임이 그린 배경 위에 얹어요.
+
+자기 그리기 방식이 있는 게임(Three.js 같은 것)은 재생기가 계산한 정점만 가져가면 돼요.
+
+```js
+const hero = character.actor();                 // stage 없이
+hero.play('move'); hero.update(dt);
+hero.positions;                                 // [x0, y0, x1, y1, ...] 매 프레임
+character.uvs;                                  // 그림 자리 (0..1), 바뀌지 않음
+hero.indices;                                   // 삼각형, 뒤에서 앞으로. hero.indexVersion이 바뀔 때만 다시 올리기
+```
+
+`rig.json` 자체를 읽는 `src/player/rig.ts`의 `RigPlayer`도 그대로 있어요. Spine 내보내기는 없어요.
 
 ## 아직 안 되는 것, 확인 못 한 것
 
 - 손이 반대쪽 손으로 그려진 것(손바닥과 손등이 뒤집힘)은 계산으로 못 잡아요. 비서가 `debug/hands.webp`를 보고 답해야 잡혀요.
-- 사람형, 오른쪽을 보는 3/4 옆모습 파츠만 다뤄요. 정면 파츠, 네발짐승, 표정 교체는 없어요.
+- 사람형, 오른쪽을 보는 3/4 옆모습 파츠만 다뤄요. 정면 파츠와 네발짐승은 없어요.
 - 2048px 시트에 맞춰 다듬었어요. 같은 시트를 절반(1024px)으로 줄이면 기준 그림에서 손을 잘못 찾아 결과가 나빠졌어요.
 - 기준 그림에서 팔은 자세가 달라 찾지 않아요. 뒷머리처럼 거의 가려진 파츠는 어림으로 놓고 보고서에 적어요.
-- 미리보기의 걷기는 리그를 확인하려는 동작이에요. 게임용 애니메이션이 아니에요.
+- `run` 미리보기의 걷기는 리그를 확인하려는 동작이에요. 게임용 동작은 `animate`가 입혀요.
+- 몸을 돌리는 동작(회전 베기)은 옆모습 그림 한 벌로는 그대로 보이지 않아요. 밖에서 받은 동작이 45도 넘게 돌면 알려 줘요.
+- 소리와 타격 효과(화면 흔들림, 불꽃)는 재생기에 없어요. 때리는 순간만 알려 줘요.
 - macOS와 Windows에서는 돌려 보지 못했어요 (Linux에서만 확인).
 
 ## 개발
@@ -144,4 +201,4 @@ Spine 내보내기는 아직 없어요.
 npm test        # 빌드 후 테스트 (가짜 파츠 시트로 전체 흐름, 망가뜨린 입력, 답 파일 왕복, 결과 고정)
 ```
 
-코드 구조는 `src/core`(순수 계산), `src/solve`(검수와 3안 고르기), `src/guide`(수정 가이드), `src/io`(이미지 입출력), `src/render`(그리기), `src/player`(재생기), `src/cli`(명령)예요.
+코드 구조는 `src/core`(순수 계산), `src/solve`(검수와 3안 고르기), `src/guide`(수정 가이드), `src/io`(이미지 입출력), `src/render`(그리기), `src/motion`(동작 입히기와 검사, 동작 파일 읽기), `src/player`(재생기), `src/cli`(명령), `motions/`(기본 동작)예요.

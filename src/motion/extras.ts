@@ -176,6 +176,8 @@ function softPart(b: Build, part: RigPart, piece: PartPiece, m: Sim, kind: Exclu
     /** 높이 y에서 천의 왼쪽 끝과 오른쪽 끝. */
     const rows: Array<[number, number]> = [], R = 24;
     for (let k = 0; k <= R; k++) { const y = y0 + D * k / R, near = pts.filter(p => Math.abs(p[1] - y) < D / R * 0.8).map(p => p[0]); rows.push(near.length ? [Math.min(...near), Math.max(...near)] : rows[k - 1] ?? [pts[0][0], pts[0][0]]); }
+    // 밑단 아래로 한쪽 자락만 내려온 곳에서는 폭이 갑자기 좁아진다. 뼈 줄이 반대쪽으로 건너가지 않게 바로 위의 폭을 지킨다.
+    for (let k = Math.ceil(R / 2); k <= R; k++) if (rows[k][1] - rows[k][0] < (rows[k - 1][1] - rows[k - 1][0]) * 0.75) rows[k] = rows[k - 1];
     const span = (y: number): [number, number] => { const t = Math.max(0, Math.min(R - 1e-6, (y - y0) / D * R)), q = Math.floor(t), u = t - q; return [rows[q][0] + (rows[q + 1][0] - rows[q][0]) * u, rows[q][1] + (rows[q + 1][1] - rows[q][1]) * u]; };
     const n = kind === 'skirt' ? 1 : Math.max(1, Math.min(3, Math.round(D / (H * 0.13)))), idx: number[][] = [];
     const legs = ['leg_R_up', 'leg_L_up'].filter(q => b.player.index.has(q));
