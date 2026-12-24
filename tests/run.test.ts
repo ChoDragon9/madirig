@@ -25,7 +25,8 @@ async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, name = 
   process.stdout.write = (() => true) as typeof process.stdout.write;
   process.stderr.write = (() => true) as typeof process.stderr.write;
   let code: number;
-  try { code = await cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, maxRefine: 40, ...extra }); }
+  // 손 인식 모델은 따로 시험한다 (tests/vision.test.ts). 여기서는 꺼서 빨리 돈다.
+  try { code = await cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, ...extra }); }
   finally { process.stdout.write = write; process.stderr.write = err; }
   const report = await exists(join(dir, 'report.json')) ? JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')) as RunReport : null;
   return { code, dir, sheet, report };

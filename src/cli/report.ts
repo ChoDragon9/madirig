@@ -170,17 +170,18 @@ export function anatomyMarkdown(an: AnatomyReport): string[] {
   L.push('리깅하기 전에 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 봐요. 여기서 떨어지면 리깅을 하지 않아요.', '');
   L.push('| 검사 | 파츠 | 결과 | 잰 값이나 답 | 설명 |', '|---|---|---|---|---|');
   const res = (i: AnatomyItem): string => (i.verdict === 'pass' ? '통과' : i.verdict === 'fail' ? (i.blocking ? '**불합격**' : '알림') : '**답 필요**');
-  const KEY: Record<string, string> = { asymmetry: '윤곽 비대칭', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝' };
+  const KEY: Record<string, string> = { asymmetry: '윤곽 비대칭', model: '모델', model_score: '모델 점수', model_presence: '손으로 알아본 정도', source: '판정한 것', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝' };
   const VAL: Record<string, Record<string, string>> = {
     surface: { palm: '손바닥', back: '손등', unsure: '모름' }, thumb: { left: '왼쪽', right: '오른쪽', hidden: '안 보임', unsure: '모름' },
     is: { right: '오른손', left: '왼손', unsure: '모름' }, side: { right: '오른손', left: '왼손' }, evidence: { full: '면과 엄지로 확인', weak: '직접 답만 있음' },
+    model: { right: '오른손', left: '왼손', undecided: '판정 못함' }, source: { model: '손 인식 모델', 'model+answer': '모델과 눈 확인 답', answer: '눈 확인 답', human: '사람이 직접 확인' },
     forward: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_R: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_L: { 1: '화면 오른쪽', '-1': '화면 왼쪽' },
   };
   const cellOf = (i: AnatomyItem): string => Object.entries(i.measured).map(([k, v]) => `${KEY[k] ?? k} ${VAL[k]?.[String(v)] ?? v}`).join(', ') || '없음';
   for (const i of an.items) L.push(`| ${CHECK_KO[i.check] ?? i.check} | ${i.id}번 ${i.part} | ${res(i)} | ${cellOf(i)} | ${i.why} |`);
   L.push('');
   if (an.hands_swapped) L.push('두 손 파츠가 서로 반대쪽 손이라고 답해서, 이름을 바꿔 맞는 팔에 붙였어요.', '');
-  if (an.items.some(i => i.check === 'hand_side')) L.push('손 좌우는 `debug/hands.webp`를 보고 답한 눈 확인이에요. 답이 맞는지 한 번 더 봐 주세요.', '', '![손 크게 보기](debug/hands.webp)', '');
+  if (an.items.some(i => i.check === 'hand_side')) L.push('손 좌우는 손 인식 모델(MediaPipe 손 랜드마크)이 먼저 가리고, 모델이 가리지 못한 손만 눈 확인 답으로 정해요. 모델 점수는 -0.5(왼손)에서 +0.5(오른손) 사이예요. 아래 그림으로 한 번 더 볼 수 있어요.', '', '![손 크게 보기](debug/hands.webp)', '');
   return L;
 }
 

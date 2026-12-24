@@ -8,6 +8,7 @@ import { doctor } from './doctor.js';
 import { cmdSplit } from './split.js';
 import { cmdRun } from './run.js';
 import { cmdCheck, cmdPreview, cmdExport } from './rigfile.js';
+import { cmdHandside } from './handside.js';
 import { SCHEMAS } from './schema.js';
 
 export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4 } as const;
@@ -27,9 +28,13 @@ export function log(msg: string): void {
 
 const HELP = `madirig <명령> [옵션]
 
-  run <파츠 이미지|폴더> [--ref 기준그림] [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview]
+  run <파츠 이미지|폴더> [--ref 기준그림] [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision]
       분리 → 이름 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 수정 가이드까지 한 번에
       기준 그림은 <이름>_ref.png가 입력 옆에 있으면 자동으로 쓴다
+      리깅 전에 손 좌우(손 인식 모델), 팔꿈치 방향, 발끝 방향을 검수하고 정상이 아니면 리깅하지 않는다
+      --no-vision을 주면 손 인식 모델을 쓰지 않고 눈 확인 답으로만 손 좌우를 정한다
+  handside <손 그림> [--axis 도]        손 그림 한 장이 오른손인지 왼손인지 손 인식 모델로 가린다
+      --axis는 손목에서 손끝으로 가는 방향 (0 오른쪽, 90 아래, 270 위). 없으면 윤곽에서 찾는다
   split <파츠 이미지> [--out 폴더]      파츠만 나누고 번호 그림을 낸다
   check <rig.json>                      리그 파일의 구조, 웨이트, 가동 범위, 굽힘 변형을 검사한다
   preview <rig.json> [--out 파일.webp] [--poses 파일.webp]  리그의 동작 미리보기를 만든다
@@ -73,10 +78,12 @@ export async function main(argv: string[]): Promise<number> {
         if (!input) { out({ status: 'error', error: '파츠 이미지나 폴더 경로를 주세요. 예: madirig run lumino_parts.png' }); return EXIT.ERROR; }
         return await cmdRun({
           input, ref: str(args.options.ref), out: str(args.options.out), answers: str(args.options.answers), name: str(args.options.name),
-          noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true,
+          noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true,
           maxRefine: num(args.options['max-refine'], 40), keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
         });
       }
+      case 'handside':
+        return await cmdHandside(args.positional[0], str(args.options.axis) !== undefined ? num(args.options.axis, 270) : undefined);
       case 'check':
         return await cmdCheck(args.positional[0]);
       case 'preview':

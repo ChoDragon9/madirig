@@ -29,7 +29,7 @@ export interface GuideArgs {
   anatomyFails?: AnatomyItem[];
 }
 
-export interface HandWrong { part: string; id: number; is: 'right' | 'left' }
+export interface HandWrong { part: string; id: number; is: 'right' | 'left'; /** 무엇으로 판정했는지: model, model+answer, answer, human. */ by?: string }
 
 type Kind = 'shape' | 'width' | 'color';
 const KIND_OF: Record<string, Kind> = { gap: 'shape', exposed: 'shape', cover: 'shape', contour: 'shape', width: 'width', color: 'color' };
@@ -295,7 +295,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     items.push({
       n: items.length + 1, part: h.part, other: armName, joint: `wrist_${side}`, code: 'HAND_WRONG_SIDE', title: `${isKo}으로 그려져 있는데 ${armKo}에 붙는 손이라 ${want}이어야 해요`,
       where: `${partKo(h.part)} 파츠(\`${h.part}\`, 번호 ${h.id}). ${armKo} 끝에 붙어요.`,
-      why: `눈 확인에서 이 파츠가 ${isKo}이라고 답했어요. ${armKo}에는 ${want}이 붙어야 해서, 지금은 손이 뒤집혀 보여요 (손등이 보일 자리에 손바닥이 보이거나 엄지가 반대쪽에 있어요). 두 손을 바꿔 붙여도 안 맞는 경우라 리그에서 그림을 뒤집어 때우지 않았어요.`,
+      why: `${h.by === 'model' ? '손 인식 모델이 이 파츠를' : h.by === 'model+answer' ? '손 인식 모델과 눈 확인 답이 모두 이 파츠를' : h.by === 'human' ? '사람이 직접 보고 이 파츠가' : '눈 확인에서 이 파츠가'} ${isKo}이라고 ${h.by === 'model' || h.by === 'model+answer' ? '판정했어요' : '답했어요'}. ${armKo}에는 ${want}이 붙어야 해서, 지금은 손이 뒤집혀 보여요 (손등이 보일 자리에 손바닥이 보이거나 엄지가 반대쪽에 있어요). 두 손을 바꿔 붙여도 안 맞는 경우라 리그에서 그림을 뒤집어 때우지 않았어요.`,
       files: [now, arm, oth, refRel].filter((x): x is string => !!x), save: `${h.part}.png`,
       prompt: [
         `첨부한 ${h.part}.png는 지금 쓰는 손 파츠입니다. ${isKo}으로 그려져 있는데, 이 손은 캐릭터의 ${side === 'R' ? '오른팔' : '왼팔'}(${armName}.png) 끝에 붙는 ${want}이어야 합니다.${oth ? ` ${otherHand}.png는 반대쪽 손이라 그대로 둡니다.` : ''}`,

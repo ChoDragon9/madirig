@@ -6,7 +6,7 @@ export interface Args {
   options: Record<string, string | boolean>;
 }
 
-const BOOLEAN = new Set(['no-ask', 'help', 'version', 'json', 'keep-parts', 'no-preview', 'quiet']);
+const BOOLEAN = new Set(['no-ask', 'no-vision', 'help', 'version', 'json', 'keep-parts', 'no-preview', 'quiet']);
 
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = [];

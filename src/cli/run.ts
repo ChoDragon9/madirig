@@ -8,7 +8,8 @@ import { findSkinReference, measurePart } from '../core/measure.js';
 import { nameParts, applyNameAnswers, NamingResult } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
-import { anatomyGate, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput } from '../core/anatomy.js';
+import { anatomyGate, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict } from '../core/anatomy.js';
+import { classifyHandSide } from '../vision/handside.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, placeWithoutReference, PlaceResult } from '../solve/place.js';
 import { Solver, SolveResult, SolvedRig } from '../solve/solve.js';
@@ -27,6 +28,8 @@ export interface RunOptions {
   name?: string;
   maxRefine: number;
   noPreview: boolean;
+  /** 손 인식 모델을 쓰지 않는다 (그러면 손 좌우는 눈 확인 답으로만 정한다). */
+  noVision?: boolean;
   keyTolerance?: number;
 }
 
@@ -132,11 +135,22 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   };
   // 손 좌우: 두 손이 서로 반대로만 붙어 있으면 이름이 바뀐 것이라 바꿔 붙인다 (그림 문제가 아니다).
   const handLm = new Map<number, HandLandmarks>(names.parts.filter(p => p.role === 'hand').map(p => [p.id, handLandmarks(split.parts.find(q => q.id === p.id)!)]));
-  const handInputs = (): HandInput[] => names.parts.filter(p => p.role === 'hand' && p.side).map(p => ({ name: p.name, id: p.id, side: p.side as 'R' | 'L', landmarks: handLm.get(p.id) }));
+  // 손 인식 모델로 오른손인지 왼손인지 가린다 (윤곽이 좌우 대칭인 손은 건너뛴다).
+  const handModel = new Map<number, HandModelVerdict>();
+  if (!o.noVision) for (const [id, lm] of handLm) {
+    if (handAsymmetry(lm) < HAND_SYMMETRIC) continue;
+    const tv = Date.now();
+    try {
+      const v = classifyHandSide(split.parts.find(q => q.id === id)!.image, lm.dir);
+      handModel.set(id, { side: v.side, score: v.score, presence: v.presence, why: v.why });
+      log(`[vision] ${id}번 손: ${v.side === 'right' ? '오른손' : v.side === 'left' ? '왼손' : '판정 못함'} (점수 ${v.score.toFixed(2)}, 손으로 알아본 정도 ${v.presence.toFixed(2)}, ${((Date.now() - tv) / 1000).toFixed(1)}초)`);
+    } catch (e) { log(`[vision] ${id}번 손: 모델을 돌리지 못했어요 (${(e as Error).message}). 눈 확인 답으로 정해요.`); }
+  }
+  const handInputs = (): HandInput[] => names.parts.filter(p => p.role === 'hand' && p.side).map(p => ({ name: p.name, id: p.id, side: p.side as 'R' | 'L', landmarks: handLm.get(p.id), model: handModel.get(p.id) }));
   let handsSwapped = false;
   if (anatomyGate(handInputs(), [], [], answers.checks).handsSwapped) { swap('hand_R', 'hand_L'); handsSwapped = true; }
-  /** 눈 확인이 꼭 필요한 손 (윤곽이 좌우 대칭이 아닌 손). */
-  const askHands = new Set<number>([...handLm].filter(([, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC).map(([id]) => id));
+  /** 눈 확인이 꼭 필요한 손: 윤곽이 좌우 대칭이 아니고, 손 인식 모델이 판정하지 못한 손. */
+  const askHands = new Set<number>([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC && !handModel.get(id)?.side).map(([id]) => id));
   if (answers.checks?.hair === 'swapped') swap('hair_front', 'hair_back');
   lap('naming', t);
 
@@ -184,6 +198,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
   await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
   if (gate.verdict !== 'pass') {
+    // 모델과 답이 다르거나 다른 손을 기다리는 손도 물어본다.
+    for (const i of gate.items) if (i.check === 'hand_side' && i.verdict === 'unknown') askHands.add(i.id);
+    const firstQs = buildQuestions(names, answers, null, askHands);
     // 앞선 실행의 리깅 결과가 남아 있으면 헷갈리니 지운다.
     for (const stale of ['candidates', 'compare.webp', 'attempts.jsonl', 'fix-guide']) await rm(join(dir, stale), { recursive: true, force: true });
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 손 질문은 --no-ask로 건너뛸 수 없어요.' }, null, 1));
@@ -193,7 +210,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const show = ['debug/hands.webp', 'debug/numbered.webp'];
     if (gate.verdict === 'unknown') {
       const need = gate.items.filter(i => i.blocking && i.verdict === 'unknown');
-      const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${need.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 눈 확인 답이 필요해요.`;
+      const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${need.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 ${o.noVision ? '' : '손 인식 모델이 가리지 못했거나 답과 달라서 '}눈 확인 답이 필요해요.`;
       const report = { tool: 'madirig', version: await version(), status: 'needs_input', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: null, show, next: ['debug/hands.webp를 크게 보고 questions.json의 손 질문(보이는 면, 엄지 쪽, 오른손인지 왼손인지)에 답해 answers.json으로 저장한 뒤 --answers로 다시 실행하세요.', '가릴 수 없으면 어림으로 답하지 말고 사람에게 물어보세요.'] };
       await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
       await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
@@ -202,7 +219,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       return EXIT.NEEDS_INPUT;
     }
     const bad = gate.items.filter(i => i.blocking && i.verdict === 'fail');
-    const handWrong: HandWrong[] = bad.filter(i => i.code === 'HAND_WRONG_SIDE').map(i => ({ part: i.part, id: i.id, is: i.measured.side as 'right' | 'left' }));
+    const handWrong: HandWrong[] = bad.filter(i => i.code === 'HAND_WRONG_SIDE').map(i => ({ part: i.part, id: i.id, is: i.measured.side as 'right' | 'left', by: String(i.measured.source ?? 'answer') }));
     const guide = await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
     const verdict = `해부학 사전 검수에서 떨어져 리깅을 하지 않았어요. ${bad.map(i => `${i.part}: ${i.why}`).join(' ')}`;
     const report = { tool: 'madirig', version: await version(), status: 'blocked', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: guide, show: guide ? [...show, guide.file] : show, next: [guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.', '눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.'] };
