@@ -1,0 +1,26 @@
+{
+  "name": "madirig",
+  "version": "0.1.0",
+  "private": true,
+  "description": "파츠 이미지에서 스켈레탈 리그(관절, 메시, 웨이트)를 만들고 검수하는 CLI",
+  "type": "module",
+  "bin": {
+    "madirig": "bin/madirig.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "prepare": "tsc -p .",
+    "test": "tsc -p . && node --test --test-reporter=spec \"dist/tests/**/*.test.js\"",
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "~5.9.3"
+  }
+}

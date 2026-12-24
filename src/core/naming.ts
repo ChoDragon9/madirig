@@ -1,0 +1,162 @@
+// 파츠가 무엇인지 추정한다 (사람형). 파일 입출력 없음.
+import { PartFeatures } from './measure.js';
+
+export type Role = 'head' | 'torso' | 'arm' | 'hand' | 'leg' | 'hair_front' | 'hair_back' | 'prop';
+
+export interface NamedPart {
+  id: number;
+  role: Role;
+  /** R = 화면 앞쪽(가까운 쪽), L = 뒤쪽(먼 쪽). 팔, 손, 다리에만. */
+  side?: 'R' | 'L';
+  name: string;
+  /** 0..1 */
+  confidence: number;
+  why: string;
+}
+
+export interface NamingResult {
+  parts: NamedPart[];
+  /** 꼭 있어야 하는데 못 찾은 역할. */
+  missing: string[];
+  /** 가장 낮은 확신도. */
+  minConfidence: number;
+}
+
+export const BODY_NAMES = ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back'] as const;
+
+const hueDiff = (a: number, b: number): number => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+const within = (a: number, b: number, tol: number): boolean => Math.abs(a - b) / Math.max(a, b, 1e-9) <= tol;
+
+export function nameParts(feats: PartFeatures[]): NamingResult {
+  const named = new Map<number, NamedPart>();
+  const free = (): PartFeatures[] => feats.filter(f => !named.has(f.id));
+  const put = (f: PartFeatures, role: Role, confidence: number, why: string, side?: 'R' | 'L') => {
+    const name = side ? `${role}_${side}` : role === 'prop' ? `prop_${f.id}` : role;
+    named.set(f.id, { id: f.id, role, side, name, confidence: Math.max(0, Math.min(1, confidence)), why });
+  };
+  const missing: string[] = [];
+
+  // 머리: 살색이 많고 둥글고 큰 것.
+  const headC = feats.filter(f => f.skin >= 0.3 && f.slender < 1.7).sort((a, b) => b.skin * b.area - a.skin * a.area);
+  const head = headC[0];
+  if (head) {
+    const second = headC[1];
+    const margin = second ? 1 - (second.skin * second.area) / (head.skin * head.area) : 1;
+    put(head, 'head', 0.55 + 0.4 * margin, `살색 ${(head.skin * 100).toFixed(0)}%, 둥근 모양, 살색 넓이 1위`);
+  } else missing.push('head');
+
+  // 몸통: 머리를 뺀 것 중 넓고, 길쭉하지 않고, 세로로 선 것.
+  const torsoC = free().filter(f => f.slender < 2.3).sort((a, b) => torsoScore(b) - torsoScore(a));
+  const torso = torsoC[0];
+  if (torso) {
+    const second = torsoC[1];
+    const margin = second ? 1 - torsoScore(second) / torsoScore(torso) : 1;
+    put(torso, 'torso', 0.5 + 0.9 * Math.min(0.5, margin), `넓이 ${torso.area}px, 세로로 선 덩어리 가운데 1위`);
+  } else missing.push('torso');
+
+  // 팔다리: 길쭉한 파츠 가운데 모양이 닮은 한 쌍. 긴 쌍이 다리, 짧은 쌍이 팔.
+  const elong = free().filter(f => f.slender >= 2.3 && f.slender <= 7.5);
+  interface Pair { a: PartFeatures; b: PartFeatures; len: number; wid: number; area: number }
+  const pairs: Pair[] = [];
+  for (let i = 0; i < elong.length; i++) for (let j = i + 1; j < elong.length; j++) {
+    const a = elong[i], b = elong[j];
+    if (!within(a.length, b.length, 0.15) || !within(a.area, b.area, 0.28) || !within(a.medianWidth, b.medianWidth, 0.25)) continue;
+    if (Math.abs(a.dark - b.dark) > 0.3 || Math.abs(a.skin - b.skin) > 0.25) continue;
+    pairs.push({ a, b, len: (a.length + b.length) / 2, wid: (a.medianWidth + b.medianWidth) / 2, area: a.area + b.area });
+  }
+  const maxWid = Math.max(0, ...pairs.map(p => p.wid));
+  const thick = pairs.filter(p => p.wid >= maxWid * 0.45).sort((p, q) => q.len - p.len);
+  const used = new Set<number>();
+  const takePair = (role: Role, what: string, cond: (p: Pair) => boolean): Pair | null => {
+    const p = thick.find(q => !used.has(q.a.id) && !used.has(q.b.id) && cond(q));
+    if (!p) return null;
+    used.add(p.a.id); used.add(p.b.id);
+    const [l, r] = [p.a, p.b].sort((x, y) => x.cx - y.cx);
+    put(l, role, 0.8 + (l.skin > 0.1 ? 0.1 : 0), `${what}, 시트에서 왼쪽이라 앞쪽(R)으로 봄`, 'R');
+    put(r, role, 0.8 + (r.skin > 0.1 ? 0.1 : 0), `${what}, 시트에서 오른쪽이라 뒤쪽(L)으로 봄`, 'L');
+    return p;
+  };
+  const legPair = takePair('leg', '길쭉하고 가장 긴 한 쌍', () => true);
+  const armPair = takePair('arm', '길쭉하고 다리보다 짧은 한 쌍', p => !legPair || p.len < legPair.len * 0.92);
+  if (!legPair) {
+    // 다리가 한 장뿐인 시트: 팔보다 뚜렷이 길고 굵은 외짝.
+    const ref = armPair;
+    const single = free().filter(f => f.slender >= 2.3 && f.slender <= 7.5 && (!ref || (f.length > ref.len * 1.2 && f.medianWidth > ref.wid * 0.8)))
+      .sort((a, b) => b.area - a.area)[0];
+    if (single) put(single, 'leg', 0.5, '길쭉하고 긴 외짝, 양쪽 다리에 같이 씀', 'R');
+    else missing.push('leg');
+  }
+  if (!armPair) {
+    const single = free().filter(f => f.slender >= 2.3 && f.slender <= 7.5 && f.skin > 0.1).sort((a, b) => b.area - a.area)[0];
+    if (single) put(single, 'arm', 0.45, '길쭉하고 살색이 있는 외짝, 양쪽 팔에 같이 씀', 'R');
+    else missing.push('arm');
+  }
+
+  // 손: 작고 살색이 많은 것.
+  const armArea = armPair ? Math.min(armPair.a.area, armPair.b.area) : (torso?.area ?? 0) * 0.2;
+  const hands = free().filter(f => f.area <= armArea * 0.75 && f.skin >= 0.3 && f.slender < 2.8).sort((a, b) => b.skin * b.area - a.skin * a.area).slice(0, 2)
+    .sort((a, b) => a.cx - b.cx);
+  if (hands.length === 2) {
+    put(hands[0], 'hand', 0.8, '작고 살색이 많은 파츠, 시트에서 왼쪽이라 앞쪽(R)으로 봄', 'R');
+    put(hands[1], 'hand', 0.8, '작고 살색이 많은 파츠, 시트에서 오른쪽이라 뒤쪽(L)으로 봄', 'L');
+  } else if (hands.length === 1) put(hands[0], 'hand', 0.5, '작고 살색이 많은 파츠, 하나뿐이라 양쪽에 같이 씀', 'R');
+  else missing.push('hand');
+
+  // 머리카락: 살색이 없고, 한 가지 색상이고, 색상이 서로 같은 한 쌍. 넓은 쪽이 뒷머리.
+  if (head) {
+    const cand = free().filter(f => f.skin < 0.06 && f.slender < 2.6 && f.hueShare >= 0.75
+      && f.maxWidth > head.maxWidth * 0.5 && f.maxWidth < head.maxWidth * 1.9 && f.length > head.length * 0.5 && f.length < head.length * 1.9);
+    let best: [PartFeatures, PartFeatures] | null = null, bestScore = 0;
+    const row = (f: PartFeatures) => (Math.abs(f.cy - head.cy) < head.length * 0.6 ? 1.5 : 1);
+    for (let i = 0; i < cand.length; i++) for (let j = i + 1; j < cand.length; j++) {
+      const d = hueDiff(cand[i].hue, cand[j].hue);
+      if (d > 20) continue;
+      const score = (cand[i].area + cand[j].area) * (1 - d / 40) * row(cand[i]) * row(cand[j]);
+      if (score > bestScore) { bestScore = score; best = [cand[i], cand[j]]; }
+    }
+    if (best) {
+      const [back, front] = [...best].sort((p, q) => q.area - p.area);
+      const conf = back.area > front.area * 1.15 ? 0.7 : 0.5;
+      put(front, 'hair_front', conf, '머리카락 색상 쌍 가운데 좁은 쪽이라 앞머리로 봄');
+      put(back, 'hair_back', conf, '머리카락 색상 쌍 가운데 넓은 쪽이라 뒷머리로 봄');
+    }
+  }
+
+  // 나머지는 소품.
+  for (const f of free()) put(f, 'prop', 0.3, '몸 파츠 규칙에 맞지 않아 소품으로 둠');
+
+  const parts = feats.map(f => named.get(f.id)!);
+  const body = parts.filter(p => p.role !== 'prop');
+  return { parts, missing, minConfidence: body.length ? Math.min(...body.map(p => p.confidence)) : 0 };
+}
+
+function torsoScore(f: PartFeatures): number {
+  const upright = Math.abs(f.axisDeg - 90) <= 15 && f.slender >= 1.35;
+  return f.area * (upright ? 1.5 : 1);
+}
+
+/** 답 파일의 이름을 덮어쓴다. 이름은 몸 파츠 이름이거나 자유로운 소품 이름. */
+export function applyNameAnswers(result: NamingResult, answers: Record<string, string>): NamingResult {
+  const parts = result.parts.map(p => ({ ...p }));
+  for (const [idStr, raw] of Object.entries(answers)) {
+    const id = Number(idStr), name = String(raw).trim();
+    const p = parts.find(q => q.id === id);
+    if (!p || !name) continue;
+    const m = /^(arm|hand|leg)_(R|L)$/.exec(name);
+    if (m) { p.role = m[1] as Role; p.side = m[2] as 'R' | 'L'; }
+    else if (name === 'head' || name === 'torso' || name === 'hair_front' || name === 'hair_back') { p.role = name; p.side = undefined; }
+    else { p.role = 'prop'; p.side = undefined; }
+    p.name = name; p.confidence = 1; p.why = '답 파일에서 지정';
+  }
+  // 답으로 이름을 뺏긴 파츠는 소품으로 내린다.
+  const seen = new Map<string, number>();
+  for (const p of parts) if (p.confidence === 1) seen.set(p.name, p.id);
+  for (const p of parts) {
+    if (p.confidence === 1) continue;
+    if (seen.has(p.name)) { p.role = 'prop'; p.side = undefined; p.name = `prop_${p.id}`; p.confidence = 0.3; p.why = '같은 이름을 답 파일이 다른 파츠에 줌'; }
+  }
+  const present = new Set(parts.map(p => p.role));
+  const missing = (['head', 'torso', 'arm', 'hand', 'leg'] as Role[]).filter(r => !present.has(r));
+  const body = parts.filter(p => p.role !== 'prop');
+  return { parts, missing, minConfidence: body.length ? Math.min(...body.map(p => p.confidence)) : 0 };
+}
