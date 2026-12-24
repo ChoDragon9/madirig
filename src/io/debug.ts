@@ -54,21 +54,51 @@ export function referenceOverlay(ref: Raster, parts: Array<{ piece: SplitResult[
   return downscale(out, Math.max(1, Math.ceil(out.w / (maxWidth * 2))));
 }
 
+/** 그림을 돌려서 dir 방향이 위를 향하게 하고, 내용이 있는 곳만 남긴다. */
+export function uprightRaster(img: Raster, dir: [number, number]): Raster {
+  const n = Math.hypot(dir[0], dir[1]) || 1, c = -dir[1] / n, s = -dir[0] / n;
+  const N = Math.ceil(Math.hypot(img.w, img.h)) + 2;
+  const out = newRaster(N, N, [0, 0, 0, 0]);
+  let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  for (let Y = 0; Y < N; Y++) for (let X = 0; X < N; X++) {
+    const px = X + 0.5 - N / 2, py = Y + 0.5 - N / 2;
+    const sx = Math.floor(c * px + s * py + img.w / 2), sy = Math.floor(-s * px + c * py + img.h / 2);
+    if (sx < 0 || sy < 0 || sx >= img.w || sy >= img.h) continue;
+    const si = (sy * img.w + sx) * 4;
+    if (img.data[si + 3] === 0) continue;
+    const di = (Y * N + X) * 4;
+    out.data[di] = img.data[si]; out.data[di + 1] = img.data[si + 1]; out.data[di + 2] = img.data[si + 2]; out.data[di + 3] = img.data[si + 3];
+    if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
+  }
+  if (x1 < 0) return img;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, crop = newRaster(w, h, [0, 0, 0, 0]);
+  for (let y = 0; y < h; y++) crop.data.set(out.data.subarray(((y + y0) * N + x0) * 4, ((y + y0) * N + x0 + w) * 4), y * w * 4);
+  return crop;
+}
+
 /**
- * 손을 크게 보는 그림: 왼쪽에 손 파츠를 하나씩 크게, 오른쪽에 기준 그림.
+ * 손을 크게 보는 그림: 손 파츠마다 왼쪽에 시트에 그려진 그대로, 가운데에 손목이 아래로 오게 돌린 모습, 오른쪽에 기준 그림.
  * 손이 오른손인지 왼손인지, 손등인지 손바닥인지는 작은 미리보기로는 안 보여서 따로 만든다.
+ * 엄지가 왼쪽인지 오른쪽인지는 가운데 그림(손가락이 위)에서 본다.
  */
-export async function handsSheet(hands: Array<{ piece: SplitResult['parts'][number]; label: string }>, ref?: Raster): Promise<Raster> {
-  const cellW = 560, cellH = 440, H = cellH * hands.length;
+export async function handsSheet(hands: Array<{ piece: SplitResult['parts'][number]; label: string; dir?: [number, number] }>, ref?: Raster): Promise<Raster> {
+  const subW = 400, cellW = subW * 2, cellH = 460, H = cellH * hands.length;
   let refBig: Raster | null = null;
   if (ref) { const k = H / ref.h; refBig = await resizeRaster(ref, Math.max(8, Math.round(ref.w * k)), H); }
   const out = newRaster(cellW + (refBig ? refBig.w + 8 : 0), H, [52, 55, 70, 255]);
+  const put = async (img: Raster, col: number, row: number): Promise<void> => {
+    const k = Math.min((subW - 40) / img.w, (cellH - 110) / img.h);
+    const big = await resizeRaster(img, Math.max(8, Math.round(img.w * k)), Math.max(8, Math.round(img.h * k)));
+    blit(out, big, Math.round(col * subW + (subW - big.w) / 2), Math.round(row * cellH + 84 + (cellH - 110 - big.h) / 2));
+  };
   for (let i = 0; i < hands.length; i++) {
     const img = hands[i].piece.image;
-    const k = Math.min((cellW - 40) / img.w, (cellH - 80) / img.h);
-    const big = await resizeRaster(img, Math.max(8, Math.round(img.w * k)), Math.max(8, Math.round(img.h * k)));
-    blit(out, big, Math.round((cellW - big.w) / 2), Math.round(i * cellH + 56 + (cellH - 80 - big.h) / 2));
-    drawText(out, hands[i].label, 16, i * cellH + 16, 3, [255, 255, 255, 255]);
+    await put(img, 0, i);
+    await put(hands[i].dir ? uprightRaster(img, hands[i].dir!) : img, 1, i);
+    drawText(out, hands[i].label, 16, i * cellH + 14, 3, [255, 255, 255, 255]);
+    drawText(out, 'AS DRAWN', 16, i * cellH + 52, 2, [190, 196, 214, 255]);
+    drawText(out, 'WRIST DOWN  FINGERS UP', subW + 16, i * cellH + 52, 2, [255, 214, 120, 255]);
+    strokeLine(out, subW, i * cellH + 48, subW, (i + 1) * cellH, 1, [90, 94, 112, 255]);
     if (i > 0) strokeLine(out, 0, i * cellH, cellW, i * cellH, 2, [90, 94, 112, 255]);
   }
   if (refBig) blit(out, refBig, cellW + 8, 0);

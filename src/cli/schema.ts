@@ -37,10 +37,10 @@ export const SCHEMAS: Record<string, unknown> = {
     fields: {
       parts: '{파츠 번호: 이름}. 몸 파츠 이름은 head, torso, arm_R, arm_L, hand_R, hand_L, leg_R, leg_L, hair_front, hair_back. R은 화면 앞쪽(가까운 쪽), L은 뒤쪽. 그 밖의 이름은 소품',
       attach: '{소품 이름: 붙는 곳}. head, torso, hand_R, hand_L, 또는 다른 소품 이름',
-      checks: '{질문 id: 답}. hand_<번호>_is: right|left|unsure (그 손 파츠가 오른손인지 왼손인지. debug/hands.webp를 크게 보고 답한다), hair: ok|swapped|unsure, view: ok|mixed|unsure, place_<파츠>: ok|wrong|unsure',
+      checks: '{질문 id: 답}. 손 파츠마다 세 가지 (리깅을 막는 질문. debug/hands.webp를 크게 보고 답한다): hand_<번호>_surface: palm|back|unsure (보이는 면), hand_<번호>_thumb: left|right|hidden|unsure (손가락을 위로 세운 그림에서 엄지 쪽), hand_<번호>_is: right|left|unsure (오른손인지 왼손인지), hair: ok|swapped|unsure, view: ok|mixed|unsure, place_<파츠>: ok|wrong|unsure',
       nudge: '{파츠 이름: {dx, dy, scale}}. 소켓 없는 파츠(머리카락, 소품)의 자리를 옮긴다. 단위는 붙는 파츠 그림의 px',
     },
-    example: { parts: { 4: 'hat', 12: 'staff', 13: 'lantern' }, attach: { hat: 'head', staff: 'hand_R', lantern: 'staff' }, checks: { hand_8_is: 'right', hand_9_is: 'left', hair: 'ok', view: 'ok' }, nudge: { hair_back: { dx: 0, dy: -10, scale: 1 } } },
+    example: { parts: { 4: 'hat', 12: 'staff', 13: 'lantern' }, attach: { hat: 'head', staff: 'hand_R', lantern: 'staff' }, checks: { hand_8_surface: 'back', hand_8_thumb: 'left', hand_8_is: 'right', hand_9_surface: 'palm', hand_9_thumb: 'left', hand_9_is: 'left', hair: 'ok', view: 'ok' }, nudge: { hair_back: { dx: 0, dy: -10, scale: 1 } } },
   },
-  exit_codes: { 0: '합격한 안이 있음', 2: '안은 냈지만 합격선 미달', 3: '비서의 답이 필요함 (questions.json을 보고 --answers로 다시 실행)', 1: '오류' },
+  exit_codes: { 0: '합격한 안이 있음', 2: '안은 냈지만 합격선 미달', 3: '비서의 답이 필요함, 리깅하지 않음 (questions.json을 보고 --answers로 다시 실행)', 4: '해부학 사전 검수 불합격, 리깅하지 않음 (손이나 팔이 몸에 맞지 않는 방향으로 그려짐. fix_guide의 요청서대로 그림을 다시 받음)', 1: '오류' },
 };

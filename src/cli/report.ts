@@ -5,6 +5,7 @@ import { PROBLEMS } from '../core/problems.js';
 import { PlaceResult } from '../solve/place.js';
 import { SolveResult, SolvedRig, jointKo, partKo } from '../solve/solve.js';
 import { JointReport } from '../solve/checks.js';
+import type { AnatomyItem } from '../core/anatomy.js';
 
 export interface Question {
   id: string;
@@ -46,6 +47,8 @@ export interface ReportProblem {
   candidate: number;
 }
 
+export interface AnatomyReport { verdict: 'pass' | 'fail' | 'unknown'; hands_swapped: boolean; items: AnatomyItem[] }
+
 export interface RunReport {
   tool: 'madirig';
   version: string;
@@ -66,6 +69,8 @@ export interface RunReport {
   problems: ReportProblem[];
   parts_limits: SolveResult['partsLimits'];
   fix_guide: GuideResult | null;
+  /** 리깅 전에 한 해부학 사전 검수 (손 좌우, 팔꿈치 방향, 발끝 방향). */
+  anatomy: AnatomyReport;
   eye: { pending: string[]; failed: string[]; no_ask: boolean; hands_swapped: boolean };
   search: { combinations: number; attempts: number; refine_limit_note: string };
   show: string[];
@@ -76,7 +81,7 @@ export interface RunReport {
 interface BuildArgs {
   dir: string; name: string; version: string; input: string; sha: string; sheet: { w: number; h: number }; refPath?: string;
   names: NamingResult; split: SplitResult; place: PlaceResult; solved: SolveResult; questions: Question[]; pending: string[]; eyeFailed: string[];
-  guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean; handsSwapped: boolean;
+  guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean; handsSwapped: boolean; anatomy: AnatomyReport;
 }
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
@@ -143,6 +148,7 @@ export function buildReport(a: BuildArgs): RunReport {
       global: r.global.map(g => ({ key: g.key, label: g.label, value: g.value, pass: g.pass, kind: g.kind })),
     })),
     best: 1, problems, parts_limits: a.solved.partsLimits, fix_guide: a.guide,
+    anatomy: a.anatomy,
     eye: { pending: a.pending, failed: a.eyeFailed, no_ask: a.noAsk, hands_swapped: a.handsSwapped },
     search: { combinations: a.solved.considered, attempts: a.solved.attempts.length, refine_limit_note: '관절마다 후보를 모두 검수하고, 합격한 후보가 없으면 가장 나은 후보 둘레를 옮겨 가며 다시 검수해요. 기록은 attempts.jsonl에 있어요.' },
     show, timings_ms: a.timings, next,
@@ -155,6 +161,47 @@ const cell = (j: JointReport | undefined, key: string): string => {
   const v = key === 'color' ? it.value.toFixed(1) : key === 'flipped' ? String(it.value) : `${(it.value * 100).toFixed(1)}%`;
   return it.pass ? v : `**${v} 미달**`;
 };
+
+const CHECK_KO: Record<string, string> = { hand_side: '손 좌우', arm_bend: '팔꿈치 방향', leg_bend: '무릎 방향', foot_dir: '발끝 방향' };
+
+/** 해부학 사전 검수 표. */
+export function anatomyMarkdown(an: AnatomyReport): string[] {
+  const L: string[] = ['## 해부학 사전 검수 (리깅 전)', ''];
+  L.push('리깅하기 전에 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 봐요. 여기서 떨어지면 리깅을 하지 않아요.', '');
+  L.push('| 검사 | 파츠 | 결과 | 잰 값이나 답 | 설명 |', '|---|---|---|---|---|');
+  const res = (i: AnatomyItem): string => (i.verdict === 'pass' ? '통과' : i.verdict === 'fail' ? (i.blocking ? '**불합격**' : '알림') : '**답 필요**');
+  const KEY: Record<string, string> = { asymmetry: '윤곽 비대칭', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝' };
+  const VAL: Record<string, Record<string, string>> = {
+    surface: { palm: '손바닥', back: '손등', unsure: '모름' }, thumb: { left: '왼쪽', right: '오른쪽', hidden: '안 보임', unsure: '모름' },
+    is: { right: '오른손', left: '왼손', unsure: '모름' }, side: { right: '오른손', left: '왼손' }, evidence: { full: '면과 엄지로 확인', weak: '직접 답만 있음' },
+    forward: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_R: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_L: { 1: '화면 오른쪽', '-1': '화면 왼쪽' },
+  };
+  const cellOf = (i: AnatomyItem): string => Object.entries(i.measured).map(([k, v]) => `${KEY[k] ?? k} ${VAL[k]?.[String(v)] ?? v}`).join(', ') || '없음';
+  for (const i of an.items) L.push(`| ${CHECK_KO[i.check] ?? i.check} | ${i.id}번 ${i.part} | ${res(i)} | ${cellOf(i)} | ${i.why} |`);
+  L.push('');
+  if (an.hands_swapped) L.push('두 손 파츠가 서로 반대쪽 손이라고 답해서, 이름을 바꿔 맞는 팔에 붙였어요.', '');
+  if (an.items.some(i => i.check === 'hand_side')) L.push('손 좌우는 `debug/hands.webp`를 보고 답한 눈 확인이에요. 답이 맞는지 한 번 더 봐 주세요.', '', '![손 크게 보기](debug/hands.webp)', '');
+  return L;
+}
+
+/** 사전 검수에서 멈춘 실행의 보고서. 리깅 결과가 없다. */
+export function blockedMarkdown(r: { name: string; status: string; verdict: string; input: { image: string; size: number[]; reference: string | null }; anatomy: AnatomyReport; fix_guide: GuideResult | null; next: string[] }): string {
+  const L: string[] = [`# madirig 결과: ${r.name}`, ''];
+  L.push(r.status === 'blocked' ? '**리깅하지 않음: 해부학 사전 검수 불합격**' : '**리깅하지 않음: 해부학 사전 검수에 답이 필요함**', '');
+  L.push(r.verdict, '');
+  L.push(`- 입력: \`${r.input.image}\` (${r.input.size[0]}×${r.input.size[1]})`, `- 기준 그림: ${r.input.reference ? `\`${r.input.reference}\`` : '없음'}`, '');
+  L.push(...anatomyMarkdown(r.anatomy));
+  if (r.fix_guide) {
+    L.push('## 수정 가이드', '', `그림을 다시 받아야 하는 곳이 ${r.fix_guide.items.length}건 있어요.`, '');
+    L.push(`- 요청서: \`${r.fix_guide.file}\``, `- 묶음: \`${r.fix_guide.zip}\``, '');
+    for (const it of r.fix_guide.items) L.push(`- ${partKo(it.part)}: ${it.title}`);
+    L.push('');
+  }
+  L.push('## 다음에 할 일', '');
+  for (const n of r.next) L.push(`- ${n}`);
+  L.push('', '리깅 결과(candidates, compare.webp)는 만들지 않았어요.', '');
+  return L.join('\n');
+}
 
 export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: SolvedRig[]): string {
   const L: string[] = [];
@@ -169,6 +216,7 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
     L.push('세 안이 같은 동작을 나란히 하는 그림이에요. 왼쪽부터 1안, 2안, 3안이에요.', '', '![세 안 비교](compare.webp)', '');
   }
 
+  L.push(...anatomyMarkdown(r.anatomy));
   L.push('## 세 안', '', '| 안 | 점수 | 합격 | 어떤 안인가 | 1안과 다른 점 |', '|---|---|---|---|---|');
   for (const c of r.candidates) L.push(`| ${c.id} | ${c.score.toFixed(1)} | ${c.pass ? '합격' : '미달'} | ${c.summary} | ${c.diff || '(기준)'} |`);
   L.push('');
@@ -216,7 +264,6 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
 
   L.push('## 눈으로 확인할 것', '');
   if (r.eye.failed.length) { L.push('문제가 있다고 답한 것:', ''); for (const f of r.eye.failed) L.push(`- ${f}`); L.push(''); }
-  if (r.eye.hands_swapped) L.push('두 손 파츠가 서로 반대쪽 손이라고 답해서, 이름을 바꿔 맞는 팔에 붙였어요.', '');
   if (r.eye.pending.length) L.push(`답이 없는 확인이 ${r.eye.pending.length}건 있어요 (${r.eye.pending.join(', ')}). \`questions.json\`의 질문과 그림을 보고 \`answers.template.json\`을 고쳐 \`--answers\`로 넘겨 주세요. 뜻 판단(손이 오른손인지 왼손인지, 앞뒤 머리, 시점)은 계산으로 하지 않아요. 손은 \`debug/hands.webp\`에서 크게 보고 답해 주세요.`, '');
   else if (!r.eye.failed.length) L.push('눈 확인 질문에 모두 답했고 문제가 없어요.', '');
 

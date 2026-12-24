@@ -137,50 +137,94 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
   assert.ok(await exists(join(dir, 'debug', 'hands.webp')), '손을 크게 보는 그림이 있어야 한다');
 });
 
-test('손 눈 확인: 답이 없으면 손마다 오른손인지 왼손인지 묻는 질문이 남는다', async () => {
+type Stopped = { status: string; parts: Array<{ id: number; name: string; role: string }>; anatomy: { verdict: string; hands_swapped: boolean; items: Array<{ check: string; part: string; id: number; verdict: string; code?: string }> }; fix_guide: { file: string; items: Array<{ part: string; code: string }> } | null };
+const stopped = (r: { report: RunReport | null }): Stopped => r.report as unknown as Stopped;
+
+test('해부학 사전 검수: 윤곽이 대칭인 손과 곧은 팔은 묻지 않고 통과한다', async () => {
   const r = await run({});
-  const hands = r.report!.parts.filter(p => p.role === 'hand');
-  assert.equal(hands.length, 2);
-  for (const h of hands) assert.ok(r.report!.eye.pending.includes(`hand_${h.id}_is`), `hand_${h.id}_is`);
-  const q = JSON.parse(await readFile(join(r.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; show: string; options?: string[] }> };
-  const hq = q.questions.find(x => x.id === `hand_${hands[0].id}_is`)!;
-  assert.equal(hq.show, 'debug/hands.webp');
-  assert.deepEqual(hq.options, ['right', 'left', 'unsure']);
-  assert.ok(await exists(join(r.dir, 'debug', 'hands.webp')));
+  assert.equal(r.code, EXIT.OK);
+  assert.equal(r.report!.anatomy.verdict, 'pass');
+  assert.ok(r.report!.anatomy.items.some(i => i.check === 'hand_side' && i.verdict === 'pass'));
+  assert.ok(r.report!.anatomy.items.some(i => i.check === 'arm_bend' && i.verdict === 'pass'));
+  assert.ok(await exists(join(r.dir, 'anatomy.json')));
 });
 
-test('손 눈 확인: 두 손이 모두 왼손이라고 답하면 합격시키지 않고 앞쪽 팔의 손을 다시 받으라고 한다', async () => {
-  const first = await run({});
-  const hands = first.report!.parts.filter(p => p.role === 'hand');
+test('해부학 사전 검수: 엄지가 있는 손은 답이 없으면 리깅하지 않고 멈춘다 (--no-ask로도 못 건너뛴다)', async () => {
+  const r = await run({ thumbs: true });
+  assert.equal(r.code, EXIT.NEEDS_INPUT);
+  assert.equal(stopped(r).status, 'needs_input');
+  assert.ok(!(await exists(join(r.dir, 'candidates'))), '리깅 결과가 있으면 안 된다');
+  const hands = stopped(r).parts.filter(p => p.role === 'hand');
+  assert.equal(hands.length, 2);
+  const q = JSON.parse(await readFile(join(r.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; show: string; blocking: boolean; options?: string[] }> };
+  for (const h of hands) for (const k of ['surface', 'thumb', 'is']) {
+    const hq = q.questions.find(x => x.id === `hand_${h.id}_${k}`);
+    assert.ok(hq, `hand_${h.id}_${k}`);
+    assert.equal(hq!.show, 'debug/hands.webp');
+    assert.equal(hq!.blocking, true);
+  }
+  assert.ok(await exists(join(r.dir, 'debug', 'hands.webp')));
+  assert.ok(stopped(r).anatomy.items.filter(i => i.code === 'HAND_SIDE_UNKNOWN').length === 2);
+});
+
+test('해부학 사전 검수: 두 손이 모두 왼손이면 리깅하지 않고 앞쪽 팔의 손을 다시 받으라고 한다', async () => {
+  const first = await run({ thumbs: true });
+  const hands = stopped(first).parts.filter(p => p.role === 'hand');
   const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
-  for (const h of hands) checks[`hand_${h.id}_is`] = 'left';
+  for (const h of hands) { checks[`hand_${h.id}_surface`] = 'palm'; checks[`hand_${h.id}_thumb`] = 'left'; checks[`hand_${h.id}_is`] = 'left'; }
   const answers = join(first.dir, 'answers.json');
   await writeFile(answers, JSON.stringify({ checks }));
-  const r = await run({}, { answers });
-  assert.equal(r.code, EXIT.BELOW);
-  assert.ok(r.report!.candidates.every(c => !c.pass), '손이 틀린 채로 합격하면 안 된다');
-  assert.ok(r.report!.problems.some(p => p.code === 'EYE_CHECK_FAILED'));
-  const items = r.report!.fix_guide?.items ?? [];
+  const r = await run({ thumbs: true }, { answers });
+  assert.equal(r.code, EXIT.BLOCKED);
+  assert.equal(stopped(r).status, 'blocked');
+  assert.ok(!(await exists(join(r.dir, 'candidates'))), '손이 틀린 채로 리깅하면 안 된다');
+  const items = stopped(r).fix_guide?.items ?? [];
   assert.equal(items.filter(i => i.code === 'HAND_WRONG_SIDE').length, 1);
   assert.equal(items.find(i => i.code === 'HAND_WRONG_SIDE')!.part, 'hand_R');
-  const md = await readFile(join(r.dir, r.report!.fix_guide!.file), 'utf8');
+  const md = await readFile(join(r.dir, stopped(r).fix_guide!.file), 'utf8');
   assert.match(md, /오른손으로 다시 그려/);
   assert.ok(await exists(join(r.dir, 'fix-guide', '지금', 'hand_R.png')));
+  assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /리깅하지 않음/);
 });
 
-test('손 눈 확인: 두 손이 서로 반대쪽 손이라고 답하면 바꿔 붙이고 문제로 치지 않는다', async () => {
-  const first = await run({});
-  const hands = first.report!.parts.filter(p => p.role === 'hand');
+test('해부학 사전 검수: 손 답이 서로 맞지 않으면 다시 묻는다', async () => {
+  const first = await run({ thumbs: true });
+  const hands = stopped(first).parts.filter(p => p.role === 'hand');
+  const checks: Record<string, string> = {};
+  // 손바닥이 보이고 엄지가 오른쪽이면 오른손인데, 왼손이라고 답한 경우.
+  for (const h of hands) { checks[`hand_${h.id}_surface`] = 'palm'; checks[`hand_${h.id}_thumb`] = 'right'; checks[`hand_${h.id}_is`] = 'left'; }
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ checks }));
+  const r = await run({ thumbs: true }, { answers });
+  assert.equal(r.code, EXIT.NEEDS_INPUT);
+  assert.ok(stopped(r).anatomy.items.some(i => i.code === 'HAND_ANSWER_CONFLICT'));
+});
+
+test('해부학 사전 검수: 두 손이 서로 반대쪽 손이면 바꿔 붙이고 리깅한다', async () => {
+  const first = await run({ thumbs: true });
+  const hands = stopped(first).parts.filter(p => p.role === 'hand');
   const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
   for (const h of hands) checks[`hand_${h.id}_is`] = h.name === 'hand_R' ? 'left' : 'right';
   const answers = join(first.dir, 'answers.json');
   await writeFile(answers, JSON.stringify({ checks }));
-  const r = await run({}, { answers });
-  assert.equal(r.code, EXIT.OK);
-  assert.equal(r.report!.eye.hands_swapped, true);
-  assert.equal(r.report!.eye.failed.length, 0);
+  const r = await run({ thumbs: true }, { answers });
+  assert.notEqual(r.code, EXIT.BLOCKED);
+  assert.notEqual(r.code, EXIT.NEEDS_INPUT);
+  assert.equal(r.report!.anatomy.hands_swapped, true);
+  assert.equal(r.report!.anatomy.verdict, 'pass');
   const before = hands.find(h => h.name === 'hand_R')!.id;
   assert.equal(r.report!.parts.find(p => p.id === before)!.name, 'hand_L');
+});
+
+test('해부학 사전 검수: 팔꿈치가 거꾸로 꺾인 팔은 리깅하지 않고, 앞으로 굽은 팔은 통과한다', async () => {
+  const bad = await run({ bentArm: 'backward' });
+  assert.equal(bad.code, EXIT.BLOCKED);
+  assert.ok(stopped(bad).anatomy.items.some(i => i.code === 'ARM_BENT_BACKWARD' && i.verdict === 'fail'));
+  assert.ok(!(await exists(join(bad.dir, 'candidates'))));
+  assert.ok((stopped(bad).fix_guide?.items ?? []).some(i => i.code === 'ARM_BENT_BACKWARD'));
+  const good = await run({ bentArm: 'forward' });
+  assert.notEqual(good.code, EXIT.BLOCKED);
+  assert.ok(good.report!.anatomy.items.filter(i => i.check === 'arm_bend').every(i => i.verdict === 'pass'));
 });
 
 test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고 그 폴더로 다시 돌릴 수 있다', async () => {

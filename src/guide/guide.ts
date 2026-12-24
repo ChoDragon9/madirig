@@ -14,13 +14,19 @@ import { seamTile } from '../render/preview.js';
 import { buildZip, ZipEntry } from '../io/zip.js';
 import { encodePng } from '../io/image.js';
 import type { Answers, GuideResult } from '../cli/report.js';
+import type { AnatomyItem } from '../core/anatomy.js';
 
 export interface GuideArgs {
-  dir: string; name: string; solved: SolveResult; solver: Solver; analysis: Analysis; refPath?: string;
+  dir: string; name: string;
+  /** 리깅까지 간 경우에만 있다. 사전 검수에서 멈췄으면 없다. */
+  solved?: SolveResult; solver?: Solver;
+  analysis: Analysis; refPath?: string;
   eyeFailed: string[]; answers: Answers; key: [number, number, number] | null;
   layerConflicts: Array<{ part: string; anchor: string; front: number; behind: number; chosen: 'front' | 'behind'; behindMask: Uint8Array }>;
   /** 눈 확인에서 반대쪽 손으로 그려졌다고 답한 손 파츠. */
   handWrong: HandWrong[];
+  /** 해부학 사전 검수에서 떨어진 항목 (팔꿈치가 거꾸로 꺾임, 발끝이 뒤를 향함). */
+  anatomyFails?: AnatomyItem[];
 }
 
 export interface HandWrong { part: string; id: number; is: 'right' | 'left' }
@@ -95,15 +101,16 @@ interface Item { markedNote?: string; n: number; part: string; other: string; jo
 export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   const { solved, solver } = a;
   const groups = new Map<string, { joint: string; kind: Kind; codes: Set<string>; lims: SolveResult['partsLimits'] }>();
-  for (const lim of solved.partsLimits) {
+  for (const lim of solved?.partsLimits ?? []) {
     const kind = KIND_OF[lim.item];
     if (!kind) continue;
     const k = `${lim.joint}|${kind}`;
     const g = groups.get(k) ?? { joint: lim.joint, kind, codes: new Set<string>(), lims: [] };
     g.codes.add(lim.code); g.lims.push(lim); groups.set(k, g);
   }
-  const asym = solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
-  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length) return null;
+  const asym = !!solved && solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
+  const bends = (a.anatomyFails ?? []).filter(f => f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD');
+  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length && !bends.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
   await mkdir(join(gdir, '지금'), { recursive: true });
@@ -126,6 +133,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
 
   const items: Item[] = [];
   for (const g of groups.values()) {
+    if (!solved || !solver) break;
     const rig = solved.rigs.find(r => r.joints.some(j => j.joint === g.joint && !j.pass)) ?? solved.rigs[0];
     const rep: JointReport | undefined = rig.joints.find(j => j.joint === g.joint);
     const pick = pickOf(rig, g.joint);
@@ -217,8 +225,8 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   }
 
   // 좌우 한 쌍의 길이가 크게 달라 좌우 뼈 길이 검사에서 떨어진 경우: 짧은 쪽을 다시 받는다.
-  const best = solved.rigs[0];
-  if (best.global.some(g => g.key === 'symmetry' && !g.pass)) {
+  const best = solved?.rigs[0];
+  if (best && best.global.some(g => g.key === 'symmetry' && !g.pass)) {
     for (const [kind, limb] of [['arm', a.analysis.arm], ['leg', a.analysis.leg]] as Array<['arm' | 'leg', typeof a.analysis.arm]>) {
       const lr = limb.R?.profile.L, ll = limb.L?.profile.L;
       if (!lr || !ll) continue;
@@ -303,11 +311,34 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       ].join('\n'),
     });
   }
+  // 해부학 사전 검수에서 떨어진 팔과 다리: 굽은 방향이나 발끝 방향이 거꾸로 그려진 파츠.
+  for (const f of bends) {
+    const now = await putPart('지금', f.part);
+    const isArm = f.code === 'ARM_BENT_BACKWARD';
+    const sideKo = f.part.endsWith('_R') ? '화면 앞쪽(캐릭터의 오른쪽)' : '화면 뒤쪽(캐릭터의 왼쪽)';
+    items.push({
+      n: items.length + 1, part: f.part, other: 'torso', joint: '', code: f.code ?? '', title: isArm ? '팔꿈치가 거꾸로 꺾인 방향으로 그려져 있어요' : '발끝이 캐릭터의 등 쪽을 향해 그려져 있어요',
+      where: `${partKo(f.part)} 파츠(\`${f.part}\`, 번호 ${f.id}). ${sideKo} ${isArm ? '팔' : '다리'}이에요.`,
+      why: `${f.why} 사람 몸에서 나올 수 없는 방향이라 리깅으로는 고칠 수 없어요. 그래서 리깅을 시작하지 않았어요.`,
+      files: [now, refRel].filter((x): x is string => !!x), save: `${f.part}.png`,
+      prompt: [
+        `첨부한 ${f.part}.png는 지금 쓰는 ${isArm ? '팔' : '다리'} 파츠입니다. 캐릭터는 화면 오른쪽을 보는 옆모습이고, 이 파츠는 위쪽 끝이 ${isArm ? '어깨, 아래쪽 끝이 손목' : '골반, 아래쪽 끝이 발'}입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
+        `${f.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 크기로 이 파츠 하나만 다시 그려 주세요.`,
+        '',
+        isArm ? '고칠 곳은 한 군데입니다: 팔꿈치가 꺾인 방향.' : '고칠 곳은 한 군데입니다: 발끝이 향하는 방향.',
+        ...(isArm
+          ? ['- 지금은 아래팔이 화면 왼쪽(캐릭터의 등 쪽)으로 꺾여 있습니다. 사람의 팔꿈치는 그 방향으로 굽지 않습니다.', '- 팔을 곧게 내린 모습으로 그리거나, 굽힌다면 아래팔이 화면 오른쪽(캐릭터가 보는 쪽)으로 조금만 나오게 그려 주세요.']
+          : ['- 지금은 발끝이 화면 왼쪽(캐릭터의 등 쪽)을 향합니다.', '- 발끝이 화면 오른쪽(캐릭터가 보는 쪽)을 향하게 그려 주세요. 뒤꿈치는 화면 왼쪽에 옵니다.']),
+        `- 그 밖의 부분(길이, 폭, 색, 옷)은 ${f.part}.png 그대로 두세요.`,
+        '', outSpec,
+      ].join('\n'),
+    });
+  }
   if (!items.length && !a.eyeFailed.length) { await rm(gdir, { recursive: true, force: true }); return null; }
 
   const L: string[] = [];
   L.push(`# 다시 받을 그림: ${a.name}`, '');
-  L.push('madirig가 검수한 뒤 만든 요청서예요. 관절 자리나 배율을 바꿔서는 고칠 수 없고, 파츠 그림을 고쳐야 하는 곳만 모았어요. 리그에서 몰래 때운 것은 없어요.', '');
+  L.push(a.solved ? 'madirig가 검수한 뒤 만든 요청서예요. 관절 자리나 배율을 바꿔서는 고칠 수 없고, 파츠 그림을 고쳐야 하는 곳만 모았어요. 리그에서 몰래 때운 것은 없어요.' : 'madirig가 리깅하기 전에 한 해부학 사전 검수에서 떨어진 파츠의 요청서예요. 손이나 팔이 몸에 맞지 않는 방향으로 그려져 있어서 리깅을 시작하지 않았어요. 아래 그림을 다시 받은 뒤에 리깅해요.', '');
   L.push('## 쓰는 법', '');
   L.push(`1. 이 폴더의 묶음 \`${a.name}_다시_그림_요청.zip\`을 풀어요. 요청서와 \`지금/\`, \`참조/\` 그림이 들어 있어요.`);
   L.push('2. 항목마다 "첨부 그림"에 적힌 파일을 그림 만드는 AI(예: Gemini)에 올리고, 프롬프트를 그대로 붙여 넣어요.');

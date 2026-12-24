@@ -19,6 +19,10 @@ export interface PuppetOptions {
   offColorHand?: boolean;
   /** 소품을 하나 넣는다. */
   prop?: boolean;
+  /** 손에 엄지를 그린다 (윤곽이 좌우 비대칭이 되어 오른손인지 왼손인지 눈 확인이 필요해진다). */
+  thumbs?: boolean;
+  /** 앞쪽 팔을 팔꿈치에서 굽혀 그린다. forward는 아래팔이 앞(화면 오른쪽)으로, backward는 등 쪽으로 꺾인 잘못된 팔. */
+  bentArm?: 'forward' | 'backward';
 }
 
 export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
@@ -42,7 +46,11 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
   cap(170, 450, 170, 560, 170, SHIRT); dot(125, 600, 46, PANTS); dot(215, 600, 46, PANTS); cap(170, 345, 170, 400, 44, SKIN);
   // 팔 둘: 위쪽은 소매, 아래쪽은 살색
   for (const [x, first] of [[420, true], [560, false]] as Array<[number, boolean]>) {
-    capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT);
+    if (first && opts.bentArm) {
+      const dx = opts.bentArm === 'forward' ? 46 : -46;
+      capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
+      cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
+    } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
   }
   // 손 둘: 손목 그루터기와 주먹
@@ -51,7 +59,9 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
     // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
     const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
     capO(x, 420, x, 462, wristW); dotO(x, 492, 30);
+    if (opts.thumbs) dotO(x + 30, 478, 13);
     dot(x, 492, 30, skin); cap(x, 420, x, 462, wristW, skin);
+    if (opts.thumbs) dot(x + 30, 478, 13, skin);
     // 그루터기 끝은 평평하게
     for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 30) * S, yy * S, (x + 30) * S, yy * S, 2 * S, KEY);
   }

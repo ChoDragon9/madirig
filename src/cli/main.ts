@@ -10,7 +10,7 @@ import { cmdRun } from './run.js';
 import { cmdCheck, cmdPreview, cmdExport } from './rigfile.js';
 import { SCHEMAS } from './schema.js';
 
-export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3 } as const;
+export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4 } as const;
 
 export async function version(): Promise<string> {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -39,7 +39,8 @@ const HELP = `madirig <명령> [옵션]
   explain <문제 코드>                   문제 코드의 뜻과 고치는 법
   --version
 
-종료 코드: 0 합격한 안이 있음, 2 안은 냈지만 합격선 미달, 3 비서의 답이 필요함, 1 오류
+종료 코드: 0 합격한 안이 있음, 2 안은 냈지만 합격선 미달, 3 비서의 답이 필요함 (리깅 안 함),
+           4 해부학 사전 검수 불합격 (손이나 팔이 몸에 맞지 않는 방향이라 리깅 안 함), 1 오류
 `;
 
 export async function main(argv: string[]): Promise<number> {
