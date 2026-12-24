@@ -39,6 +39,11 @@ export async function writeWebp(path: string, r: Raster, quality = 86): Promise<
   await toSharp(r).webp({ quality, effort: 4 }).toFile(path);
 }
 
+/** WebP로 인코딩한 바이트. */
+export async function encodeWebp(r: Raster, quality = 90): Promise<Buffer> {
+  return toSharp(r).webp({ quality, effort: 5, alphaQuality: 100 }).toBuffer();
+}
+
 export async function writeJpeg(path: string, r: Raster, quality = 88, background: [number, number, number] = [255, 255, 255]): Promise<void> {
   await ensureDir(path);
   await toSharp(r).flatten({ background: { r: background[0], g: background[1], b: background[2] } }).jpeg({ quality }).toFile(path);

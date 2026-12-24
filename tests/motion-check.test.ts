@@ -40,6 +40,11 @@ test('동작 검사: 나아가는 빠르기와 발이 맞지 않는 걷기는 �
   assert.equal(line(r, 'slide').pass, false); assert.equal(r.pass, false); assert.match(line(r, 'slide').where!, /foot_/);
 });
 
+test('동작 검사: 나아간다고 적었는데 발을 한 번도 딛지 않는 동작은 불합격이다', async () => {
+  const { d, cx } = await setup(), r = checkClip(cx, d.fitter.fit(motion('glide', 20, {}, { loop: true, stride: 1 })).clip);
+  assert.equal(line(r, 'slide').pass, false); assert.equal(r.pass, false); assert.match(line(r, 'slide').text, /한 번도 딛지 않음/);
+});
+
 test('동작 검사: 빠르기는 느려도 디디는 동안 조금씩 밀려난 발은 걸린다', async () => {
   const { clip, cx } = await good(motion('idle', 60, {}, { loop: false })), H = cx.H, L = MOTION_LIMITS;
   // 한 프레임에는 기준보다 느리게, 다 합치면 기준보다 멀리 민다.

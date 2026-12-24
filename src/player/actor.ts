@@ -129,6 +129,8 @@ export class Actor {
   /** 왼쪽을 보게 뒤집는다. */
   flip = false;
   alpha = 1;
+  /** 시간이 흐르는 빠르기. 느린 화면이나 멈춤(0)에 쓴다. */
+  timeScale = 1;
   /** 앞으로 나아가는 빠르기만큼 스스로 x를 옮긴다 (걷기, 달리기). */
   rootMotion = false;
   /** 때리는 순간 같은 이벤트를 받는다. */
@@ -211,7 +213,7 @@ export class Actor {
 
   /** 시간을 dt초 흘려보내고 정점을 다시 계산한다. */
   update(dt: number): this {
-    if (!(dt >= 0)) dt = 0;
+    dt = dt >= 0 ? dt * Math.max(0, this.timeScale) : 0;
     const t = this.track;
     if (t) {
       const c = t.clip, dur = clipLength(c), before = t.time;

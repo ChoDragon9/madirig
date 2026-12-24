@@ -1,0 +1,34 @@
+// 동작을 고르는 규칙: 어떤 무기를 들었는지 보고 기본 동작 묶음을 어림한다. 파일 입출력 없음.
+import { Rig, rigHeight } from '../player/rig.js';
+import { Motion, MotionSet, validateMotion } from './format.js';
+
+/** 기본 동작 묶음과, 어떤 캐릭터에 맞는지. */
+export const STYLES: Record<string, string> = {
+  spear: '창: 길게 찌르고 휘두른다', staff: '지팡이: 들고 주문을 건다', blade: '한 손 검, 우산, 막대', dual: '짧은 무기 두 개', hoops: '고리나 접시 두 개', dual_f: '긴 칼 두 자루, 춤추듯',
+  fan: '부채', tamb: '탬버린, 던졌다 받는다', heavy_staff: '무거운 지팡이나 망치, 느리고 크게', child_shield: '방패를 든 아이', child_lantern: '등불 지팡이를 든 아이',
+};
+
+/** 무기 수와 길이로 묶음을 어림한다. 성격까지는 알 수 없으므로 비서가 --style로 바꿀 수 있다. */
+export function guessStyle(rig: Rig): { style: string; why: string } {
+  const w = rig.weapons ?? [], H = rigHeight(rig);
+  if (!w.length) return { style: 'blade', why: '무기가 없어 한 손 동작을 빈손으로 했어요' };
+  if (w.length > 1) return { style: 'dual', why: '무기를 두 손에 하나씩 들었어요' };
+  const part = rig.parts.find(p => p.name === w[0].part), b = rig.bones.findIndex(q => q.name === w[0].bone);
+  // 무기 전체 길이: 그 무기 파츠의 정점이 퍼진 거리.
+  let len = w[0].reach; if (part && b >= 0) { const v = part.vertices; let m = 0; for (let i = 0; i < v.length; i += 2) for (let j = 0; j < i; j += 2) m = Math.max(m, Math.hypot(v[i] - v[j], v[i + 1] - v[j + 1])); len = m; }
+  return len > H * 0.62 ? { style: 'staff', why: `긴 무기를 들었어요 (키의 ${Math.round(len / H * 100)}%)` } : { style: 'blade', why: `짧은 무기를 들었어요 (키의 ${Math.round(len / H * 100)}%)` };
+}
+
+/** 파일에서 읽은 것을 동작 목록으로. 묶음이든 하나든 받는다. */
+export function motionsOf(x: unknown, where: string): Motion[] {
+  const list = (x as MotionSet)?.format === 'madirig-motions-1' ? (x as MotionSet).motions : Array.isArray(x) ? x as Motion[] : [x as Motion];
+  for (const m of list) { const e = validateMotion(m); if (e.length) throw new Error(`${where}의 동작 ${(m as Motion)?.name ?? ''}을 쓸 수 없어요: ${e.slice(0, 3).join(' ')}`); }
+  return list;
+}
+
+/** 뒤에 준 동작이 같은 이름의 앞 동작을 갈아 끼운다. */
+export function mergeMotions(base: Motion[], extra: Motion[]): Motion[] {
+  const out = base.slice();
+  for (const m of extra) { const i = out.findIndex(q => q.name === m.name); if (i >= 0) out[i] = m; else out.push(m); }
+  return out;
+}

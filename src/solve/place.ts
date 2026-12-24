@@ -80,6 +80,12 @@ export function placeWithoutReference(a: Analysis): PlaceResult {
   return { placements, scaleHints: null, refCentres: {}, matches: {}, found: {}, layerConflicts: [], notes };
 }
 
+/** 소품을 놓는 순서: 답 파일이 다른 소품에 붙이라고 한 소품은 그 소품 뒤로 보낸다. 먼저 놓으면 붙을 뼈를 몰라 가슴에 붙는다. */
+export function propOrder(props: string[], attach: Record<string, string>): string[] {
+  const depth = (n: string, seen: string[] = []): number => (props.includes(attach[n]) && !seen.includes(n) ? 1 + depth(attach[n], [...seen, n]) : 0);
+  return props.map((n, i) => ({ n, i, d: depth(n) })).sort((x, y) => x.d - y.d || x.i - y.i).map(q => q.n);
+}
+
 export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<string, string>, progress?: (m: string) => void): PlaceResult {
   const notes: PlaceResult['notes'] = [];
   const torso = a.parts.get('torso');
@@ -169,7 +175,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const layerConflicts: PlaceResult['layerConflicts'] = [];
   const boneOf = (anchor: string): string => anchor === 'head' ? 'head' : /^hand_/.test(anchor) ? anchor : anchor === 'torso' ? 'chest' : (placedProps.get(anchor)?.bone ?? 'chest');
   // 손이나 머리에 붙는 것부터, 다른 소품에 붙는 것은 나중에.
-  const pending = [...props];
+  const pending = propOrder(props, attach);
   let guard = 0;
   while (pending.length && guard++ < 20) {
     const n = pending.shift()!;

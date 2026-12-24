@@ -9,6 +9,8 @@ import { cmdSplit } from './split.js';
 import { cmdRun } from './run.js';
 import { cmdCheck, cmdPreview, cmdExport } from './rigfile.js';
 import { cmdHandside } from './handside.js';
+import { cmdAnimate } from './animate.js';
+import { cmdMotionImport, cmdMotionList } from './motion.js';
 import { SCHEMAS } from './schema.js';
 
 export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4 } as const;
@@ -33,6 +35,12 @@ const HELP = `madirig <명령> [옵션]
       기준 그림은 <이름>_ref.png가 입력 옆에 있으면 자동으로 쓴다
       리깅 전에 손 좌우(손 인식 모델), 팔꿈치 방향, 발끝 방향을 검수하고 정상이 아니면 리깅하지 않는다
       --no-vision을 주면 손 인식 모델을 쓰지 않고 눈 확인 답으로만 손 좌우를 정한다
+  animate <파츠 이미지|run 결과 폴더|rig.json> [--style 묶음] [--setup 설정.json] [--motions 파일,...] [--only 동작,...] [--out 폴더] [--height 640] [--candidate 1]
+      리그에 동작을 입히고 검사해서 게임에 넣는 폴더(game/)와 확인용 페이지(demo.html)를 만든다. 이미지를 주면 run부터 한다
+      손과 팔의 방향 검수를 통과하지 못한 그림에는 동작을 입히지 않는다. run의 옵션(--ref, --answers 등)도 쓸 수 있다
+  motion list [묶음]                    기본 동작 묶음과 그 안의 동작을 본다
+  motion import <파일.bvh|.glb|.gltf> [--out 파일] [--clip 이름] [--name 이름] [--from 초] [--to 초] [--loop|--no-loop] [--hit 초|auto] [--turn fixed|follow] [--map 관절.json]
+      밖에서 받은 사람 동작을 옆모습 동작으로 바꾼다
   handside <손 그림> [--axis 도]        손 그림 한 장이 오른손인지 왼손인지 손 인식 모델로 가린다
       --axis는 손목에서 손끝으로 가는 방향 (0 오른쪽, 90 아래, 270 위). 없으면 윤곽에서 찾는다
   split <파츠 이미지> [--out 폴더]      파츠만 나누고 번호 그림을 낸다
@@ -40,11 +48,11 @@ const HELP = `madirig <명령> [옵션]
   preview <rig.json> [--out 파일.webp] [--poses 파일.webp]  리그의 동작 미리보기를 만든다
   export <rig.json> --format joints|bones  관절 자리(입력 그림 px)나 뼈 위치를 내보낸다
   doctor                                실행 환경을 점검한다
-  schema [rig|report|answers|exit_codes]  파일 형식을 출력한다
+  schema [rig|report|answers|motion|setup|character|exit_codes]  파일 형식을 출력한다
   explain <문제 코드>                   문제 코드의 뜻과 고치는 법
   --version
 
-종료 코드: 0 합격한 안이 있음, 2 안은 냈지만 합격선 미달, 3 비서의 답이 필요함 (리깅 안 함),
+종료 코드: 0 합격한 안이 있음, 2 안은 냈지만 합격선 미달 (animate는 리그나 동작이 기준 아래), 3 비서의 답이 필요함 (리깅 안 함),
            4 해부학 사전 검수 불합격 (손이나 팔이 몸에 맞지 않는 방향이라 리깅 안 함), 1 오류
 `;
 
@@ -81,6 +89,31 @@ export async function main(argv: string[]): Promise<number> {
           noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true,
           maxRefine: num(args.options['max-refine'], 40), keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
         });
+      }
+      case 'animate': {
+        const input = args.positional[0];
+        if (!input) { out({ status: 'error', error: '파츠 이미지, run의 결과 폴더, rig.json 중 하나를 주세요. 예: madirig animate lumino_parts.png --style child_lantern' }); return EXIT.ERROR; }
+        const list = (v: string | boolean | undefined): string[] => (str(v) ?? '').split(',').map(q => q.trim()).filter(Boolean);
+        return await cmdAnimate({
+          input, out: str(args.options.out), name: str(args.options.name), style: str(args.options.style), setup: str(args.options.setup), motions: list(args.options.motions),
+          only: list(args.options.only).length ? list(args.options.only) : undefined, candidate: num(args.options.candidate, 1), height: Math.max(64, Math.min(2048, num(args.options.height, 640))), noPreview: args.options['no-preview'] === true,
+          run: {
+            ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, maxRefine: num(args.options['max-refine'], 40),
+            keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
+          },
+        });
+      }
+      case 'motion': {
+        const [sub, what] = args.positional, opt = (k: string): number | undefined => (str(args.options[k]) !== undefined ? num(args.options[k], 0) : undefined);
+        if (sub === 'list') return await cmdMotionList(what);
+        if (sub === 'import' && what) {
+          const turn = str(args.options.turn); if (turn && turn !== 'fixed' && turn !== 'follow') { out({ status: 'error', error: '--turn에는 fixed나 follow를 주세요.' }); return EXIT.ERROR; }
+          return await cmdMotionImport({
+            file: what, out: str(args.options.out), clip: str(args.options.clip), map: str(args.options.map), name: str(args.options.name), title: str(args.options.title), from: opt('from'), to: opt('to'), fps: opt('fps'),
+            loop: args.options.loop === true ? true : args.options['no-loop'] === true ? false : undefined, turn: turn as 'fixed' | 'follow' | undefined, hit: args.options.hit === 'auto' || args.options.hit === true ? 'auto' : opt('hit'),
+          });
+        }
+        out({ status: 'error', error: 'madirig motion list [묶음] 또는 madirig motion import <파일.bvh|.glb|.gltf>로 써 주세요.' }); return EXIT.ERROR;
       }
       case 'handside':
         return await cmdHandside(args.positional[0], str(args.options.axis) !== undefined ? num(args.options.axis, 270) : undefined);

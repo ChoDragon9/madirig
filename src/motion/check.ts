@@ -177,6 +177,8 @@ export function checkClip(cx: CheckContext, clip: RigClip, stats?: FitStats): Mo
   };
   put('wrist', '손목 꺾임', wrist, `가장 큰 각도 ${wrist.toFixed(0)}도`, wrist <= L.wrist.value, ['wrist'], wristAt);
   if (!clip.travel && slideN) put('slide', '발 미끄러짐', slideMax, `디딘 발이 가장 빠를 때 초당 키의 ${pct(slideMax)}, 한 번 디디는 동안 키의 ${pct(slideTotal, 2)} 밀려남`, slideMax <= L.slideSpeed.value && slideTotal <= L.slideTotal.value, ['slideSpeed', 'slideTotal'], slideMax > L.slideSpeed.value ? slideAt : totalAt);
+  // 나아가는 동작인데 디딘 발이 한 번도 없으면 미끄러짐을 잴 수 없다. 잴 수 없는 것을 합격으로 치지 않는다.
+  else if (clip.speed) checks.push({ key: 'slide', label: '발 미끄러짐', value: 1, text: '나아가는 동작인데 발이 바닥을 한 번도 딛지 않음 (디딘 발이 없어 잴 수 없음)', pass: false });
   put('floor', '바닥 아래로 내려감', floor, `몸과 무기는 가장 깊이 키의 ${pct(floor)}, 천과 머리카락은 ${pct(floorSoft)}`, floor <= L.floor.value && floorSoft <= L.floorSoft.value, ['floor', 'floorSoft'], floor <= L.floor.value ? softAt : floorAt);
   if (cx.face?.n) put('face', '얼굴 가림', faceSec, `얼굴의 절반 넘게 가린 채 이어진 시간 ${faceSec.toFixed(2)}초`, faceSec <= L.face.value + 1e-6, ['face'], faceAt);
   put('fold', '접힌 그림', fold, `뒤집힌 삼각형이 파츠 넓이의 ${pct(fold)}, 가장 많을 때 ${foldCount}개`, fold <= L.fold.value, ['fold'], foldAt);

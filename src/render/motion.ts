@@ -1,5 +1,5 @@
 // 동작을 입힌 캐릭터를 그림으로 그린다 (미리보기용). 게임 재생기와 같은 정점을 쓴다. 파일 입출력 없음.
-import { Raster, newRaster, downscale, strokeLine, drawText, blit, RGBA } from '../core/raster.js';
+import { Raster, newRaster, downscale, strokeLine, fillCircle, drawText, blit, RGBA } from '../core/raster.js';
 import { Actor, Character } from '../player/actor.js';
 import { drawMesh } from './draw.js';
 
@@ -39,12 +39,11 @@ export function motionGrid(ch: Character, atlas: Raster, atlasCharPx: number, o:
       const x0 = (i % cols) * cw, y1 = Math.floor(i / cols) * chh + chh - 13;
       strokeLine(fr, x0 + 6, y1, x0 + cw - 6, y1, 2, GROUND);
       drawText(fr, (o.labels?.[s.n] ?? s.n).toUpperCase(), x0 + 8, y1 - chh + 20, 1, [200, 204, 220, 255]);
-      const tile = newRaster(cw, chh), ox = s.a.x, oy = s.a.y;
+      const tile = newRaster(cw, chh);
       // 칸 밖으로 나간 부분은 자른다.
       const pos = s.a.positions; for (let k = 0; k < pos.length; k += 2) { pos[k] -= x0; pos[k + 1] -= y1 + 13 - chh; }
       drawActor(tile, s.a, tex); blit(fr, tile, x0, y1 + 13 - chh);
       for (let k = 0; k < pos.length; k += 2) { pos[k] += x0; pos[k + 1] += y1 + 13 - chh; }
-      void ox; void oy;
       // 끝난 동작은 잠깐 멈췄다가 다시 한다.
       if (s.a.ended && ++s.wait > fps * 0.5) { s.wait = 0; s.a.play(s.n, { fade: 0.15, from: 0 }); }
       for (let q = 0; q < 4; q++) s.a.update(1 / fps / 4);
@@ -72,5 +71,23 @@ export function motionStrips(ch: Character, atlas: Raster, atlasCharPx: number, 
       for (let k = 0; k < p.length; k += 2) { p[k] -= dx; p[k + 1] -= dy; }
     }
   });
+  return out;
+}
+
+/** 무기를 쥔 자리와 끝, 흔들리는 뼈를 기본 자세 위에 그린다 (설정이 맞는지 보는 용). */
+export function setupPicture(ch: Character, atlas: Raster, atlasCharPx: number, charPx = 460): Raster {
+  const w = Math.round(charPx * 1.7), h = Math.round(charPx * 1.45), out = newRaster(w, h, BG), a = ch.actor(), tex = atlasFor(atlas, atlasCharPx, charPx);
+  a.x = w / 2; a.y = h - 40; a.height = charPx; a.update(0);
+  strokeLine(out, 10, h - 39, w - 10, h - 39, 2, GROUND); drawActor(out, a, tex);
+  const SPRING: RGBA = [90, 210, 255, 255], GRIP: RGBA = [255, 220, 60, 255], TIP: RGBA = [255, 80, 90, 255], DARK: RGBA = [20, 22, 30, 255];
+  for (const s of ch.rig.springs ?? []) for (const b of s.bones) {
+    const p = a.bone(b), q = a.bone(b, ch.rig.bones.find(x => x.name === b)!.len);
+    strokeLine(out, p.x, p.y, q.x, q.y, 6, DARK); strokeLine(out, p.x, p.y, q.x, q.y, 3, SPRING); fillCircle(out, p.x, p.y, 5, DARK); fillCircle(out, p.x, p.y, 3.5, SPRING);
+  }
+  for (const k of ch.rig.weapons ?? []) {
+    const p = a.bone(k.bone), q = a.bone(k.bone, k.reach); strokeLine(out, p.x, p.y, q.x, q.y, 2, GRIP);
+    for (const [r, c] of [[p, GRIP], [q, TIP]] as Array<[{ x: number; y: number }, RGBA]>) { fillCircle(out, r.x, r.y, 8, DARK); fillCircle(out, r.x, r.y, 6, c); }
+    drawText(out, k.part.toUpperCase(), Math.round(q.x + 12), Math.round(Math.max(4, q.y - 6)), 2, [255, 255, 255, 255]);
+  }
   return out;
 }

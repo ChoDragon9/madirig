@@ -9,6 +9,7 @@ import { writePng, readRaster } from '../src/io/image.js';
 import { cmdRun, RunOptions } from '../src/cli/run.js';
 import { checkRig, loadRig } from '../src/cli/rigfile.js';
 import { EXIT } from '../src/cli/main.js';
+import { propOrder } from '../src/solve/place.js';
 import { buildZip, crc32 } from '../src/io/zip.js';
 import { iGa, eulReul, waGwa } from '../src/core/ko.js';
 import type { RunReport } from '../src/cli/report.js';
@@ -250,6 +251,12 @@ test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고
   assert.ok(Math.abs(after.w - before.w) <= 4 && Math.abs(after.h - before.h) <= 4, `머리 상자 ${before.w}x${before.h} → ${after.w}x${after.h}`);
   const head = await readRaster(f);
   assert.ok(head.data[3] < 10, '다시 쓴 파츠의 모서리는 투명해야 한다');
+});
+
+test('소품 순서: 다른 소품에 매단 소품은 그 소품을 놓은 뒤에 놓는다', () => {
+  assert.deepEqual(propOrder(['lantern', 'staff', 'hat'], { lantern: 'staff', staff: 'hand_R', hat: 'head' }), ['staff', 'hat', 'lantern']);
+  assert.deepEqual(propOrder(['a', 'b', 'c'], { a: 'b', b: 'c', c: 'head' }), ['c', 'b', 'a']);
+  assert.deepEqual(propOrder(['a', 'b'], { a: 'b', b: 'a' }).sort(), ['a', 'b'], '서로 매달라는 답에도 멈추지 않는다');
 });
 
 test('zip: 한글 파일 이름과 CRC', () => {
