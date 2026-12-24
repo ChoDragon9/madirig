@@ -23,6 +23,17 @@ export async function writePng(path: string, r: Raster): Promise<void> {
   await toSharp(r).png({ compressionLevel: 9 }).toFile(path);
 }
 
+/** PNG로 인코딩한 바이트. */
+export async function encodePng(r: Raster): Promise<Buffer> {
+  return toSharp(r).png({ compressionLevel: 9 }).toBuffer();
+}
+
+/** 크기를 바꾼다 (알파를 지키는 lanczos). */
+export async function resizeRaster(r: Raster, w: number, h: number): Promise<Raster> {
+  const { data, info } = await toSharp(r).resize(w, h, { fit: 'fill', kernel: 'lanczos3' }).raw().toBuffer({ resolveWithObject: true });
+  return { w: info.width, h: info.height, data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) };
+}
+
 export async function writeWebp(path: string, r: Raster, quality = 86): Promise<void> {
   await ensureDir(path);
   await toSharp(r).webp({ quality, effort: 4 }).toFile(path);

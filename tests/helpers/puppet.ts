@@ -48,7 +48,8 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
   // 손 둘: 손목 그루터기와 주먹
   for (const [x, first] of [[740, true], [860, false]] as Array<[number, boolean]>) {
     const wristW = first && opts.thinWrist ? 22 : 36;
-    const skin: RGBA = first && opts.offColorHand ? [225, 170, 140, 255] : SKIN;
+    // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
+    const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
     capO(x, 420, x, 462, wristW); dotO(x, 492, 30);
     dot(x, 492, 30, skin); cap(x, 420, x, 462, wristW, skin);
     // 그루터기 끝은 평평하게

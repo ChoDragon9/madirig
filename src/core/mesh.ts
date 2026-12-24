@@ -9,6 +9,8 @@ export interface GridMesh {
   triangles: number[];
   /** 정점마다 축을 따라 잰 위치 t와 가로 위치 s (축 원점 기준). */
   ts: number[];
+  /** 삼각형마다 파츠가 차지하는 몫 (0..1). 거의 투명한 삼각형을 검수에서 빼는 데 쓴다. */
+  fill: number[];
 }
 
 export interface MeshFrame {
@@ -45,7 +47,7 @@ export function gridMesh(part: PartPiece, frame: MeshFrame, cell: number): GridM
     const t = dx * ux + dy * uy, s = dx * vx + dy * vy;
     if (t < t0) t0 = t; if (t > t1) t1 = t; if (s < s0) s0 = s; if (s > s1) s1 = s;
   }
-  if (t1 < t0) return { vertices: [], uvs: [], triangles: [], ts: [] };
+  if (t1 < t0) return { vertices: [], uvs: [], triangles: [], ts: [], fill: [] };
   const nt = Math.max(1, Math.ceil((t1 - t0 + 2) / cell)), ns = Math.max(1, Math.ceil((s1 - s0 + 2) / cell));
   const ct = (t1 - t0 + 2) / nt, cs = (s1 - s0 + 2) / ns;
   const tb = t0 - 1, sb = s0 - 1;
@@ -54,7 +56,11 @@ export function gridMesh(part: PartPiece, frame: MeshFrame, cell: number): GridM
     return x >= 0 && y >= 0 && x < w && y < h && m[y * w + x] === 1;
   };
   const vid = new Map<number, number>();
-  const out: GridMesh = { vertices: [], uvs: [], triangles: [], ts: [] };
+  const out: GridMesh = { vertices: [], uvs: [], triangles: [], ts: [], fill: [] };
+  const solid = (t: number, s: number): boolean => {
+    const x = Math.floor(ox + t * ux + s * vx), y = Math.floor(oy + t * uy + s * vy);
+    return x >= 0 && y >= 0 && x < w && y < h && part.mask[y * w + x] === 1;
+  };
   const vert = (i: number, j: number): number => {
     const key = i * (ns + 1) + j;
     let id = vid.get(key);
@@ -71,11 +77,16 @@ export function gridMesh(part: PartPiece, frame: MeshFrame, cell: number): GridM
   };
   const K = 5;
   for (let i = 0; i < nt; i++) for (let j = 0; j < ns; j++) {
-    let hit = false;
-    for (let a = 0; a <= K && !hit; a++) for (let b = 0; b <= K && !hit; b++) hit = inside(tb + (i + a / K) * ct, sb + (j + b / K) * cs);
+    let hit = false, n = 0;
+    for (let a = 0; a <= K; a++) for (let b = 0; b <= K; b++) {
+      if (inside(tb + (i + a / K) * ct, sb + (j + b / K) * cs)) hit = true;
+      if (solid(tb + (i + a / K) * ct, sb + (j + b / K) * cs)) n++;
+    }
     if (!hit) continue;
     const a = vert(i, j), b = vert(i + 1, j), c = vert(i + 1, j + 1), d = vert(i, j + 1);
     out.triangles.push(a, b, c, a, c, d);
+    const f = n / ((K + 1) * (K + 1));
+    out.fill.push(f, f);
   }
   return out;
 }

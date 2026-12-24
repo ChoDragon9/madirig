@@ -1,0 +1,186 @@
+// run 명령을 처음부터 끝까지 돌려 보는 테스트. 가짜 파츠 시트를 쓴다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { drawPuppetSheet, PuppetOptions } from './helpers/puppet.js';
+import { writePng, readRaster } from '../src/io/image.js';
+import { cmdRun, RunOptions } from '../src/cli/run.js';
+import { checkRig, loadRig } from '../src/cli/rigfile.js';
+import { EXIT } from '../src/cli/main.js';
+import { buildZip, crc32 } from '../src/io/zip.js';
+import { iGa, eulReul, waGwa } from '../src/core/ko.js';
+import type { RunReport } from '../src/cli/report.js';
+
+const exists = async (p: string): Promise<boolean> => { try { await access(p); return true; } catch { return false; } };
+
+async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, name = 'puppet'): Promise<{ code: number; dir: string; sheet: string; report: RunReport | null }> {
+  const base = await mkdtemp(join(tmpdir(), 'madirig-'));
+  const sheet = join(base, `${name}_parts.png`);
+  await writePng(sheet, drawPuppetSheet(opts));
+  const dir = join(base, 'out');
+  // 표준 출력의 JSON은 테스트 출력에 섞이지 않게 잠시 막는다.
+  const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr);
+  process.stdout.write = (() => true) as typeof process.stdout.write;
+  process.stderr.write = (() => true) as typeof process.stderr.write;
+  let code: number;
+  try { code = await cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, maxRefine: 40, ...extra }); }
+  finally { process.stdout.write = write; process.stderr.write = err; }
+  const report = await exists(join(dir, 'report.json')) ? JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')) as RunReport : null;
+  return { code, dir, sheet, report };
+}
+
+test('정상 시트: 합격한 안이 나오고 리그 파일이 검사를 통과한다', async () => {
+  const r = await run({});
+  assert.equal(r.code, EXIT.OK);
+  assert.ok(r.report);
+  assert.equal(r.report.status, 'ok');
+  assert.ok(r.report.candidates.length >= 1 && r.report.candidates.length <= 3);
+  assert.ok(r.report.candidates[0].pass);
+  for (const c of r.report.candidates) {
+    const rig = await loadRig(join(r.dir, c.files.rig));
+    assert.equal(rig.format, 'madirig-rig-1');
+    for (const line of checkRig(rig)) assert.ok(line.pass, `${c.id}안 ${line.label}: ${line.value}`);
+    assert.ok(rig.ik.length >= 4, '팔다리 IK가 있어야 한다');
+    assert.ok(rig.meta && (rig.meta as Record<string, unknown>).sheet_joints);
+  }
+  for (const f of ['REPORT.md', 'attempts.jsonl', 'questions.json', 'answers.template.json', 'debug/numbered.webp', 'parts/parts.json', 'parts/head.png']) assert.ok(await exists(join(r.dir, f)), f);
+  assert.equal(r.report.fix_guide, null, '정상 시트에는 수정 가이드가 없어야 한다');
+});
+
+test('같은 입력이면 같은 rig.json이 나온다', async () => {
+  const a = await run({}), b = await run({});
+  for (const c of a.report!.candidates) {
+    const x = JSON.parse(await readFile(join(a.dir, c.files.rig), 'utf8')), y = JSON.parse(await readFile(join(b.dir, c.files.rig), 'utf8'));
+    delete x.source; delete y.source; // 경로만 다르다
+    assert.deepEqual(x, y);
+  }
+});
+
+test('미리보기: 움직이는 webp와 자세 표, 이음매 확대가 나온다', async () => {
+  const r = await run({}, { noPreview: false });
+  assert.ok(await exists(join(r.dir, 'compare.webp')));
+  for (const f of ['preview.webp', 'poses.webp', 'seams.webp']) assert.ok(await exists(join(r.dir, 'candidates', '1', f)), f);
+  const { imageInfo } = await import('../src/io/image.js');
+  const info = await imageInfo(join(r.dir, 'candidates', '1', 'preview.webp'));
+  assert.equal(info.format, 'webp');
+  assert.ok(info.pages > 20, `프레임 ${info.pages}장`);
+});
+
+test('망가뜨린 입력: 손목 폭을 줄이면 폭 문제를 잡고 수정 가이드를 낸다', async () => {
+  const r = await run({ thinWrist: true });
+  assert.equal(r.code, EXIT.BELOW);
+  assert.ok(r.report!.problems.some(p => p.code === 'WIDTH_MISMATCH' && p.kind === 'parts'));
+  assert.ok(r.report!.fix_guide);
+  assert.ok(r.report!.fix_guide.items.some(i => i.part === 'hand_R' && i.code.includes('WIDTH_MISMATCH')));
+  const md = await readFile(join(r.dir, r.report!.fix_guide.file), 'utf8');
+  assert.match(md, /```text/);
+  assert.match(md, /저장 이름: `hand_R\.png`/);
+  assert.ok(await exists(join(r.dir, r.report!.fix_guide.zip)));
+  assert.ok(await exists(join(r.dir, 'fix-guide', '지금', 'hand_R.png')));
+});
+
+test('망가뜨린 입력: 팔 위쪽 끝을 자르면 합격하지 못하고 그 팔을 다시 받으라고 한다', async () => {
+  const r = await run({ cutArmTop: true });
+  assert.equal(r.code, EXIT.BELOW);
+  assert.ok(r.report!.candidates.every(c => !c.pass));
+  assert.ok(r.report!.fix_guide, '수정 가이드가 있어야 한다');
+  assert.ok(r.report!.fix_guide.items.some(i => i.part === 'arm_R'));
+});
+
+test('망가뜨린 입력: 손 살색이 다르면 색 문제를 잡는다', async () => {
+  // 톤이 다른 손은 계산만으로는 손인지 확신하지 못한다. 비서가 이름을 답해 준 상황을 만든다.
+  const first = await run({ offColorHand: true });
+  const guess = JSON.parse(await readFile(join(first.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string> };
+  const answers = join(first.dir, 'answers.json');
+  const parts: Record<string, string> = {};
+  for (const [id, name] of Object.entries(guess.parts)) parts[id] = /^prop_/.test(name) ? 'hand_R' : name === 'hand_R' ? 'hand_L' : name;
+  await writeFile(answers, JSON.stringify({ parts }));
+  const r = await run({ offColorHand: true }, { answers });
+  assert.ok(r.report!.problems.some(p => p.code === 'COLOR_MISMATCH'), JSON.stringify(r.report!.problems.map(p => p.code)));
+  assert.ok(r.report!.fix_guide?.items.some(i => i.code.includes('COLOR_MISMATCH')));
+});
+
+test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답을 주면 끝까지 간다', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'madirig-'));
+  const sheet = join(base, 'ask_parts.png');
+  await writePng(sheet, drawPuppetSheet({ prop: true }));
+  const dir = join(base, 'out');
+  const quiet = async (o: RunOptions): Promise<{ code: number; out: string }> => {
+    const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr);
+    let buf = '';
+    process.stdout.write = ((s: string) => { buf += s; return true; }) as typeof process.stdout.write;
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try { return { code: await cmdRun(o), out: buf }; } finally { process.stdout.write = write; process.stderr.write = err; }
+  };
+  const first = await quiet({ input: sheet, out: dir, noAsk: false, noPreview: true, maxRefine: 40 });
+  assert.equal(first.code, EXIT.NEEDS_INPUT);
+  const res = JSON.parse(first.out) as { status: string; questions: string; answer_template: string; show: string[] };
+  assert.equal(res.status, 'needs_input');
+  assert.ok(await exists(res.questions) && await exists(res.show[0]));
+  const q = JSON.parse(await readFile(res.questions, 'utf8')) as { questions: Array<{ id: string; blocking: boolean }> };
+  assert.ok(q.questions.some(x => x.id === 'parts' && x.blocking));
+  // 답: 소품에 이름을 붙이고 눈 확인에 답한다.
+  const t = JSON.parse(await readFile(res.answer_template, 'utf8')) as { parts: Record<string, string>; checks: Record<string, string> };
+  for (const [id, name] of Object.entries(t.parts)) if (/^prop_/.test(name)) t.parts[id] = 'stick';
+  t.checks = { hands: 'ok', hair: 'ok', view: 'ok' };
+  const answers = join(dir, 'answers.json');
+  await writeFile(answers, JSON.stringify(t));
+  const second = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40 });
+  assert.notEqual(second.code, EXIT.NEEDS_INPUT);
+  assert.notEqual(second.code, EXIT.ERROR);
+  const report = JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')) as RunReport;
+  assert.ok(report.parts.some(p => p.name === 'stick'));
+  assert.ok(!report.eye.pending.includes('hands'));
+});
+
+test('눈 확인에서 손이 뒤집혔다고 답하면 리그에서 때우지 않고 다시 받으라고 한다', async () => {
+  const first = await run({});
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ checks: { hands: 'flipped', hair: 'ok', view: 'ok' } }));
+  const r = await run({}, { answers });
+  assert.equal(r.code, EXIT.BELOW);
+  assert.ok(r.report!.problems.some(p => p.code === 'EYE_CHECK_FAILED'));
+  assert.ok(r.report!.fix_guide?.items.some(i => i.code === 'EYE_CHECK_FAILED'));
+});
+
+test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고 그 폴더로 다시 돌릴 수 있다', async () => {
+  const first = await run({});
+  type PartsJson = { parts: Array<{ name: string; box: { w: number; h: number } }> };
+  const boxOf = async (): Promise<{ w: number; h: number }> => (JSON.parse(await readFile(join(first.dir, 'parts', 'parts.json'), 'utf8')) as PartsJson).parts.find(p => p.name === 'head')!.box;
+  const before = await boxOf();
+  // head.png를 1.4배로 키우고 자홍 배경을 깔아 "AI가 다시 그린 그림"처럼 만든다.
+  const sharp = (await import('sharp')).default;
+  const f = join(first.dir, 'parts', 'head.png');
+  const meta = await sharp(f).metadata();
+  const big = await sharp(f).resize(Math.round((meta.width ?? 100) * 1.4)).extend({ top: 30, bottom: 30, left: 30, right: 30, background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+  await writeFile(f, await sharp(big).flatten({ background: '#ff00ff' }).removeAlpha().png().toBuffer());
+  const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr);
+  process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
+  let code: number;
+  try { code = await cmdRun({ input: join(first.dir, 'parts'), out: first.dir, noAsk: true, noPreview: true, maxRefine: 40 }); }
+  finally { process.stdout.write = write; process.stderr.write = err; }
+  assert.equal(code, EXIT.OK);
+  // 배경이 지워지고, 원래 파츠 크기로 돌아와 있어야 한다.
+  const after = await boxOf();
+  assert.ok(Math.abs(after.w - before.w) <= 4 && Math.abs(after.h - before.h) <= 4, `머리 상자 ${before.w}x${before.h} → ${after.w}x${after.h}`);
+  const head = await readRaster(f);
+  assert.ok(head.data[3] < 10, '다시 쓴 파츠의 모서리는 투명해야 한다');
+});
+
+test('zip: 한글 파일 이름과 CRC', () => {
+  assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
+  const z = buildZip([{ name: '지금/a.txt', data: Buffer.from('hello hello hello hello') }, { name: 'b.txt', data: Buffer.from('x') }]);
+  assert.equal(z.readUInt32LE(0), 0x04034b50);
+  assert.equal(z.readUInt32LE(z.length - 22), 0x06054b50);
+  assert.equal(z.readUInt16LE(z.length - 22 + 10), 2);
+});
+
+test('조사', () => {
+  assert.equal(iGa('머리'), '머리가');
+  assert.equal(iGa('손목'), '손목이');
+  assert.equal(eulReul('prop_4'), 'prop_4를');
+  assert.equal(eulReul('prop_13'), 'prop_13을');
+  assert.equal(waGwa('몸통'), '몸통과');
+});

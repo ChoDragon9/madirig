@@ -9,12 +9,12 @@ export interface View {
 }
 
 /** 텍스처 입힌 삼각형들을 dst에 알파 합성한다. verts는 화면 좌표. */
-export function drawMesh(dst: Raster, tex: Raster, verts: ArrayLike<number>, uvs: ArrayLike<number>, tris: number[], opacity = 1): void {
+export function drawMesh(dst: Raster, tex: Raster, verts: ArrayLike<number>, uvs: ArrayLike<number>, tris: number[], opacity = 1, uvScale = 1): void {
   const W = dst.w, H = dst.h, D = dst.data, T = tex.data, tw = tex.w, th = tex.h;
   for (let i = 0; i < tris.length; i += 3) {
     const ia = tris[i] * 2, ib = tris[i + 1] * 2, ic = tris[i + 2] * 2;
     let x0 = verts[ia], y0 = verts[ia + 1], x1 = verts[ib], y1 = verts[ib + 1], x2 = verts[ic], y2 = verts[ic + 1];
-    let u0 = uvs[ia], v0 = uvs[ia + 1], u1 = uvs[ib], v1 = uvs[ib + 1], u2 = uvs[ic], v2 = uvs[ic + 1];
+    let u0 = uvs[ia] * uvScale, v0 = uvs[ia + 1] * uvScale, u1 = uvs[ib] * uvScale, v1 = uvs[ib + 1] * uvScale, u2 = uvs[ic] * uvScale, v2 = uvs[ic + 1] * uvScale;
     let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if (Math.abs(area) < 1e-9) continue;
     if (area < 0) { // 감는 방향을 맞춘다.
@@ -62,7 +62,8 @@ export function drawMesh(dst: Raster, tex: Raster, verts: ArrayLike<number>, uvs
   }
 }
 
-export type Textures = Map<string, Raster>;
+/** 그림 경로 → 텍스처. uvScale은 텍스처를 미리 줄여 둔 배율 (1/k). */
+export interface Textures { images: Map<string, Raster>; uvScale: number }
 
 /** 리그를 자세대로 dst에 그린다. only가 있으면 그 파츠만. */
 export function drawRig(dst: Raster, player: RigPlayer, textures: Textures, pose: Pose, view: View, only?: Set<string>): Mat[] {
@@ -73,12 +74,12 @@ export function drawRig(dst: Raster, player: RigPlayer, textures: Textures, pose
     if (only && !only.has(slot)) continue;
     const part = byName.get(slot);
     if (!part) continue;
-    const tex = textures.get(part.image);
+    const tex = textures.images.get(part.image);
     if (!tex) continue;
     const sk = player.skin(part, world);
     const scr = new Float32Array(sk.length);
     for (let i = 0; i < sk.length; i += 2) { scr[i] = (sk[i] - view.ox) * view.scale; scr[i + 1] = (sk[i + 1] - view.oy) * view.scale; }
-    drawMesh(dst, tex, scr, part.uvs, part.triangles, part.opacity ?? 1);
+    drawMesh(dst, tex, scr, part.uvs, part.triangles, part.opacity ?? 1, textures.uvScale);
   }
   return world;
 }

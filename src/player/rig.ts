@@ -8,6 +8,11 @@ export interface RigBone {
   /** 부모 뼈에 대한 회전(도). 화면 기준 시계 방향이 +. */
   rot: number;
   len: number;
+  /**
+   * 다른 뼈의 자세 회전을 따라 도는 몫. 자기 회전 = rot + 자세[name] + Σ mix × 자세[bone].
+   * 팔꿈치와 무릎을 두 번에 나눠 굽히는 도움 뼈에 쓴다 (한 번에 꺾으면 안쪽이 조인다).
+   */
+  follow?: Array<{ bone: string; mix: number }>;
 }
 
 export interface RigPart {
@@ -137,7 +142,9 @@ export class RigPlayer {
     for (const i of this.order) {
       const b = this.rig.bones[i];
       const mv = pose.move?.[b.name];
-      const local = trs(b.x + (mv ? mv[0] : 0), b.y + (mv ? mv[1] : 0), b.rot + (pose.rot?.[b.name] ?? 0));
+      let rot = b.rot + (pose.rot?.[b.name] ?? 0);
+      if (b.follow) for (const f of b.follow) rot += f.mix * (pose.rot?.[f.bone] ?? 0);
+      const local = trs(b.x + (mv ? mv[0] : 0), b.y + (mv ? mv[1] : 0), rot);
       out[i] = b.parent === null ? local : mul(out[this.index.get(b.parent)!], local);
     }
     return out;
@@ -154,8 +161,9 @@ export class RigPlayer {
       if (iu === undefined || il === undefined || ie === undefined) continue;
       const w = this.fk(base);
       const o = apply(w[iu], 0, 0);
-      const l1 = Math.hypot(this.rig.bones[il].x, this.rig.bones[il].y);
-      const l2 = Math.hypot(this.rig.bones[ie].x, this.rig.bones[ie].y);
+      // 길이와 기본 각도는 기본 자세의 세계 좌표에서 잰다 (사이에 도움 뼈가 끼어 있어도 되게).
+      const O0 = apply(this.restWorld[iu], 0, 0), K0 = apply(this.restWorld[il], 0, 0), A0 = apply(this.restWorld[ie], 0, 0);
+      const l1 = Math.hypot(K0[0] - O0[0], K0[1] - O0[1]), l2 = Math.hypot(A0[0] - K0[0], A0[1] - K0[1]);
       const dx = target[0] - o[0], dy = target[1] - o[1];
       const d = Math.max(Math.abs(l1 - l2) + 1e-3, Math.min(l1 + l2 - 1e-3, Math.hypot(dx, dy)));
       const aim = Math.atan2(dy, dx);
@@ -164,14 +172,11 @@ export class RigPlayer {
       // 위 뼈가 향할 세계 각도와, 아래 뼈가 위 뼈에 대해 꺾이는 각도.
       const upper = (aim - ik.bend * a1) * 180 / Math.PI;
       const lowerRel = ik.bend * (180 - a2 * 180 / Math.PI);
-      // 위 뼈: 무릎(아래 뼈 시작점)이 놓일 방향으로 돌린다.
-      const kneeRest = Math.atan2(this.rig.bones[il].y, this.rig.bones[il].x) * 180 / Math.PI; // 위 뼈 좌표계에서 무릎 방향
+      const kneeRest = Math.atan2(K0[1] - O0[1], K0[0] - O0[0]) * 180 / Math.PI - this.restAngle[iu]; // 위 뼈 방향에서 본 무릎 방향
+      const restBend = norm(Math.atan2(A0[1] - K0[1], A0[0] - K0[0]) * 180 / Math.PI - Math.atan2(K0[1] - O0[1], K0[0] - O0[0]) * 180 / Math.PI); // 기본 자세에서의 꺾임
       const curUpper = Math.atan2(w[iu][1], w[iu][0]) * 180 / Math.PI;
       rot[ik.bones[0]] = (rot[ik.bones[0]] ?? 0) + norm(upper - (curUpper + kneeRest));
-      // 아래 뼈: 발목(끝 뼈 시작점) 방향이 위 뼈 방향에서 lowerRel만큼 꺾이게.
-      const ankleRest = Math.atan2(this.rig.bones[ie].y, this.rig.bones[ie].x) * 180 / Math.PI; // 아래 뼈 좌표계에서 발목 방향
-      const restLower = this.rig.bones[il].rot + ankleRest - kneeRest; // 기본 자세에서의 꺾임
-      rot[ik.bones[1]] = norm(lowerRel - restLower);
+      rot[ik.bones[1]] = norm(lowerRel - restBend);
     }
     return base;
   }
@@ -215,7 +220,7 @@ export class RigPlayer {
 }
 
 /** 세계 좌표의 뼈 정보를 부모 기준 값으로 바꿔 RigBone 목록을 만든다. */
-export function bonesFromWorld(list: Array<{ name: string; parent: string | null; x: number; y: number; angle: number; len: number }>): RigBone[] {
+export function bonesFromWorld(list: Array<{ name: string; parent: string | null; x: number; y: number; angle: number; len: number; follow?: Array<{ bone: string; mix: number }> }>): RigBone[] {
   const world = new Map<string, Mat>();
   const out: RigBone[] = [];
   for (const b of list) {
@@ -226,7 +231,7 @@ export function bonesFromWorld(list: Array<{ name: string; parent: string | null
     if (!pm) throw new Error(`뼈 ${b.name}보다 부모 ${b.parent}가 먼저 와야 해요.`);
     const [lx, ly] = apply(invert(pm), b.x, b.y);
     const pa = Math.atan2(pm[1], pm[0]) * 180 / Math.PI;
-    out.push({ name: b.name, parent: b.parent, x: r3(lx), y: r3(ly), rot: r3(norm(b.angle - pa)), len: r3(b.len) });
+    out.push({ name: b.name, parent: b.parent, x: r3(lx), y: r3(ly), rot: r3(norm(b.angle - pa)), len: r3(b.len), ...(b.follow ? { follow: b.follow } : {}) });
   }
   return out;
 }
