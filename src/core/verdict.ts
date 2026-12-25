@@ -123,5 +123,15 @@ export function judge(lines: CheckLine[], answers: Record<string, string | undef
   return j;
 }
 
+/** 한 안에서 사람이 볼 것의 수: 오류(문제가 있다고 답한 것 포함), 답할 것, 재지 못한 것. 보고서와 한눈에 보기가 같이 쓴다. */
+export function countLines(checks: ReadonlyArray<CheckLine & { look?: { state: string } }>): { errors: number; open: number; unjudged: number } {
+  const on = checks.filter(l => !l.pass && l.grade !== 'info');
+  return {
+    errors: on.filter(l => !l.unjudged && !(l.allowed && EXCUSABLE.includes(l.id)) && (l.look ? l.look.state === 'rejected' : l.grade === 'error')).length,
+    open: on.filter(l => !l.unjudged && l.look?.state === 'open').length,
+    unjudged: on.filter(l => l.unjudged).length,
+  };
+}
+
 /** 좋은 결과가 앞에 오게 견주는 값. */
 export const verdictRank = (v: Verdict): number => ({ pass: 0, review: 1, unjudged: 2, fail: 3 })[v];

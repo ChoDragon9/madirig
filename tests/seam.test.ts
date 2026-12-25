@@ -113,6 +113,8 @@ test('다4 계단: 옷깃(살이 아닌 색)이 목을 덮고 가운데선이 �
   const fine = look({ ...o, shift: 0 }).items.step; assert.ok(fine.pass, fine.text); assert.equal(fine.unseen, undefined);
   // 덮이지 않아 그대로 보이는 어긋남은, 목폴라처럼 한쪽이 옷이어도 묻는다.
   const open = look({ ...o, capped: false }).items.step; assert.equal(open.pass, false); assert.equal(open.grade, 'warn', open.text);
+  // 묻는 줄이 '알리기만 해요'라고 반대로 말하지 않는다.
+  assert.doesNotMatch(open.text!, /알리기만/); assert.match(open.text!, /보고 정해야/);
 });
 
 test('다4 계단: 가늘어지는 팔에 이어지는 손목은 통과하고, 굵기만 다르면 막지 않고 보고 정하게 한다', () => {

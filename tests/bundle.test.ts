@@ -147,7 +147,8 @@ test('한눈에 보기: 보고서가 깨진 캐릭터가 하나 있어도 나머
 
 test('한눈에 보기: 오류, 답할 것, 재지 못한 것을 보고서와 같은 수로 세고, 알림과 이미 답한 것은 세지 않는다', async () => {
   const l = (x: object): RunReport['candidates'][number]['checks'][number] => ({ id: '다4', label: '', grade: 'error', pass: false, text: '', ...x });
-  assert.deepEqual(countLines([l({}), l({ grade: 'warn', look: { id: 'a', state: 'open' } }), l({ grade: 'ask', look: { id: 'b', state: 'rejected' } }), l({ grade: 'warn', look: { id: 'c', state: 'cleared' } }), l({ grade: 'info' }), l({ pass: true }), l({ unjudged: '못 잼' }), l({ allowed: '일부러' })]), { errors: 2, open: 1, unjudged: 1 });
+  assert.deepEqual(countLines([l({}), l({ grade: 'warn', look: { id: 'a', state: 'open' } }), l({ grade: 'ask', look: { id: 'b', state: 'rejected' } }), l({ grade: 'warn', look: { id: 'c', state: 'cleared' } }), l({ grade: 'info' }), l({ pass: true }), l({ unjudged: '못 잼' }), l({ id: '마3', allowed: '일부러' })]), { errors: 2, open: 1, unjudged: 1 });
+  assert.equal(countLines([l({ allowed: '일부러' })]).errors, 1, '봐줄 수 없는 번호에 달린 까닭은 판정처럼 오류로 센다');
   const rep = JSON.parse(await readFile(join(bare, 'report.json'), 'utf8')) as RunReport, r = await cli('overview', bare, '--out', join(base, 'one.webp')), c = countLines(rep.candidates[0].checks);
   assert.ok(c.open > 0); assert.deepEqual({ errors: r.out.characters![0].errors, open: r.out.characters![0].open, unjudged: r.out.characters![0].unjudged }, c);
   const md = await readFile(join(bare, 'REPORT.md'), 'utf8'); assert.match(md, new RegExp(`오류 ${c.errors}건, 보고 답할 것 ${c.open}건.*판정 못 한 것 ${c.unjudged}건`));

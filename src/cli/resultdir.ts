@@ -1,7 +1,7 @@
 // run이 낸 결과 폴더를 읽는다. 보고서와 질문이 가리키는 파일이 모두 있는지도 여기서 본다 (묶음과 한눈에 보기가 같이 쓴다).
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { EXCUSABLE } from '../core/verdict.js';
+import { countLines } from '../core/verdict.js';
 import type { AnatomyReport, Question, RunReport } from './report.js';
 
 /** 리깅까지 간 결과의 상태와, 리깅하지 않고 멈춘 결과의 상태. */
@@ -72,12 +72,4 @@ export async function referenceOf(r: ResultDir): Promise<{ path: string; half: b
   return given && await isFile(resolve(given)) ? { path: resolve(given), half: false } : null;
 }
 
-/** 한 안에서 사람이 볼 것의 수: 오류(문제가 있다고 답한 것 포함), 답할 것, 재지 못한 것. */
-export function countLines(checks: RunReport['candidates'][number]['checks']): { errors: number; open: number; unjudged: number } {
-  const on = checks.filter(l => !l.pass && l.grade !== 'info');
-  return {
-    errors: on.filter(l => !l.unjudged && !(l.allowed && EXCUSABLE.includes(l.id)) && (l.look ? l.look.state === 'rejected' : l.grade === 'error')).length,
-    open: on.filter(l => !l.unjudged && l.look?.state === 'open').length,
-    unjudged: on.filter(l => l.unjudged).length,
-  };
-}
+export { countLines };

@@ -58,7 +58,8 @@ async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, name = 
 /** 눈 확인 질문에 모두 답한 답 파일을 같이 주고 run을 돌린다. more로 답을 더한다. */
 async function runSeen(opts: PuppetOptions, extra: Partial<RunOptions> = {}, ref: PuppetRefOptions | null = {}, into?: string, more: Record<string, string> = {}, looks: Looks = LOOKS_OK): ReturnType<typeof run> {
   const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
-  await writeFile(answers, JSON.stringify({ checks: { ...SEEN, ...(opts.prop ? { place_prop_11: 'ok' } : {}), ...more } }));
+  // 이름 없는 소품(11번)은 이름까지 답해야 합격이다 (가5).
+  await writeFile(answers, JSON.stringify({ ...(opts.prop ? { parts: { '11': 'stick' } } : {}), checks: { ...SEEN, ...(opts.prop ? { place_stick: 'ok' } : {}), ...more } }));
   return run(opts, { answers, ...extra }, 'puppet', ref, into, looks);
 }
 

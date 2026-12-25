@@ -4,7 +4,7 @@ import { SplitResult } from '../core/split.js';
 import { PROBLEMS } from '../core/problems.js';
 import { PlaceResult } from '../solve/place.js';
 import { SolveResult, SolvedRig, jointKo, partKo } from '../solve/solve.js';
-import { CheckLine, GRADE_KO, VERDICT_KO, Verdict, lookId, verdictRank } from '../core/verdict.js';
+import { CheckLine, GRADE_KO, VERDICT_KO, Verdict, countLines, lookId, verdictRank } from '../core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 
@@ -122,6 +122,12 @@ export function lineProblems(r: Pick<SolvedRig, 'lines' | 'judged'>, id: number,
     });
   }
   return out;
+}
+
+/** 한 안의 검사 줄 요약. 오류, 답할 것, 판정 못 한 것은 한눈에 보기(countLines)와 같은 수다. */
+export function checkSummary(checks: RunReport['candidates'][number]['checks']): string {
+  const c = countLines(checks), cleared = checks.filter(l => !l.pass && l.look?.state === 'cleared').length;
+  return `검사 ${checks.length}줄: 오류 ${c.errors}건, 보고 답할 것 ${c.open}건, 보고 괜찮다고 답한 것 ${cleared}건, 판정 못 한 것 ${c.unjudged}건`;
 }
 
 /** 질문은 따로 없지만 그림을 보고 확인해 달라고 하는 것. 할 일이 있으므로 알림으로 보내지 않는다. */
@@ -262,8 +268,7 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
     L.push(`### ${c.id}안`, '');
     L.push(`- 리그: \`${c.files.rig}\``);
     if (c.files.preview) L.push(`- 동작: \`${c.files.preview}\`, 자세 표: \`${c.files.poses}\`, 이음매 확대: \`${c.files.seams}\`, 굽힌 관절: \`${c.files.bends}\``);
-    const n = (g: string, st?: string): number => c.checks.filter(l => !l.pass && l.grade === g && !l.unjudged && (!st || l.look?.state === st)).length, un = c.checks.filter(l => l.unjudged && l.grade !== 'info').length;
-    L.push(`- 검사 ${c.checks.length}줄: 오류 ${n('error')}건, 보고 답할 것 ${n('warn', 'open') + n('ask', 'open')}건, 보고 괜찮다고 답한 것 ${n('warn', 'cleared') + n('ask', 'cleared')}건, 판정 못 한 것 ${un}건`);
+    L.push(`- ${checkSummary(c.checks)}`);
     L.push('');
   }
 

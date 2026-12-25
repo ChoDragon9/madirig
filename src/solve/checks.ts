@@ -381,7 +381,7 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
     items.step = seamItem('step', s ? sh : v, {
       pass: hidden ? !covered : !s && !n, grade: covered || doubt || kind === 'neck' && s && !skinSeam ? 'warn' : !skinSeam || hidden ? 'info' : n ? 'warn' : 'error', // 옷깃이 목을 덮었다는 것은 못 봤다는 뜻이지 괜찮다는 뜻이 아니다. 알림으로 내리지 않고 묻는다.
       ...(step.px === null && !hidden ? { unjudged: '관절 둘레에서 두 파츠의 끝을 찾지 못해 윤곽선을 견주지 못했어요' } : {}),
-      text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : doubt ? (s || n ? ' (옅은 옷인지 살갗인지 확신하지 못해 보고 정해야 해요)' : '') : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
+      text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : doubt ? (s || n ? ' (옅은 옷인지 살갗인지 확신하지 못해 보고 정해야 해요)' : '') : kind === 'neck' && s ? ' (옷깃이나 목폴라의 색이 달라도 목이 옆으로 밀린 것일 수 있어 보고 정해야 해요)' : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
     });
     if (covered) { items.step.label = '가려서 보고 정해야 함'; items.step.unseen = true; }
     if (step.px === null && !skinSeam && !doubt && !covered) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
