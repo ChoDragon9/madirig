@@ -2,6 +2,7 @@
   "name": "madirig",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "파츠 이미지에서 스켈레탈 리그 3안과 webp 미리보기를 만드는 CLI",
   "type": "module",
   "bin": {

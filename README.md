@@ -279,3 +279,7 @@ npm test        # 빌드 후 테스트 (가짜 파츠 시트와 가짜 기준 �
 ```
 
 코드 구조는 `src/core`(순수 계산), `src/solve`(검수와 3안 고르기), `src/guide`(수정 가이드), `src/io`(이미지 입출력), `src/render`(그리기), `src/motion`(동작 입히기와 검사, 동작 파일 읽기), `src/player`(재생기), `src/cli`(명령), `motions/`(기본 동작)예요.
+
+## 라이선스
+
+코드는 MIT 라이선스예요 (`LICENSE`). `models/`의 파일은 따로 Apache-2.0 라이선스를 따라요 (`models/LICENSE`).
