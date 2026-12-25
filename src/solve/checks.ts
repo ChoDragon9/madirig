@@ -3,7 +3,7 @@ import { PartPiece } from '../core/split.js';
 import { Lab, deltaE } from '../core/color.js';
 import { JointPick, xfAbout, xfInvert, Xf } from '../core/assemble.js';
 import { CheckLine, Grade, Limit, isProvisional } from '../core/verdict.js';
-import { COLOR_LIMIT, SKIN_FAR, sideColor, skinDelta } from './seamcolor.js';
+import { COLOR_LIMIT, bareSkin, sideColor, skinDelta } from './seamcolor.js';
 import { SEAM_LIMITS, HoleResult, StepResult, HOLE_SHORT_PX, MEASURE_ERROR_PX, measureHoles, measureStep } from './seam.js';
 
 export interface CheckItem {
@@ -271,7 +271,7 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
       return [D[o], D[o + 1], D[o + 2]];
     }, w, dir);
     const lc = side(inp.child, (x, y) => xfInvert(cx, x, y), inp.childDir), lp = inp.parentDir ? side(inp.parent, (x, y) => [x / inp.parentScale, y / inp.parentScale], inp.parentDir) : null;
-    if (lc && lp) { tone = deltaE(lc, lp); parentSkin = !!inp.skin && deltaE(lp, inp.skin) < SKIN_FAR; }
+    if (lc && lp) { tone = deltaE(lc, lp); parentSkin = bareSkin(lp, inp.skin); }
     // 자리를 고를 때는 두 쪽 다 살색일 때만 색을 비교한다 (옷과 살이 만나는 곳은 색이 다른 게 정상).
     const dE = skinDelta(lc, lp, inp.skin);
     if (dE !== null) { colorV = dE; colorSkipped = false; }
@@ -365,15 +365,17 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
   // 소매나 어깨처럼 한 파츠가 다른 파츠 위에 얹히는 곳은 원래 계단이 있어서 알리기만 한다.
   // 살갗끼리 만나는 곳인지는 기준 그림에서도 본다: 리그의 색만 보면 색이 많이 틀린 살갗을 옷으로 보고 지나친다.
   // 손목은 아래팔 쪽이 소매면 원래 다른 색이다 (기준 그림에서는 소매 위로 나온 손목 살이 그 자리를 덮는다).
-  const skinSeam = (kind === 'neck' || kind === 'wrist') && (!!rep.skin || typeof ref.color === 'number' && (kind === 'neck' || !!rep.parentSkin));
+  const skinSeam = (kind === 'neck' || kind === 'wrist' && !!rep.parentSkin) && (!!rep.skin || typeof ref.color === 'number');
   if (kind === 'neck' || kind === 'wrist') {
     // 옆으로 밀린 것은 오류다. 폭이 달라 한쪽에 턱이 진 것은 맞는 그림(원래 벌어진 손)에도 있어서 확실히 넘을 때만 경고로 두고 보고 정한다.
-    const lim = SEAM_LIMITS.step.value, sh = step.shift ?? 0, s = sh >= lim, near = !s && sh >= lim - MEASURE_ERROR_PX, jut = !s && (step.px ?? 0) >= lim + MEASURE_ERROR_PX, n = near || jut;
+    // 목은 양쪽이 다 목(폭이 비슷한 관)인 구간에서만 잰다. 턱이나 옷깃이 목을 덮은 그림에는 그런 구간이 없어서 윤곽선에 계단이 드러나는지 숫자로 알 수 없다.
+    // 맞는 가히리 18벌 중 13벌의 목이 이래서 1px를 넘으므로, 넘으면 오류가 아니라 보고 답하게 한다.
+    const hidden = kind === 'neck' && step.tubeShift === null, lim = SEAM_LIMITS.step.value, covered = hidden && (step.shift ?? 0) >= lim, sh = (kind === 'neck' ? step.tubeShift : step.shift) ?? 0, s = sh >= lim, near = !s && sh >= lim - MEASURE_ERROR_PX, jut = !s && (step.px ?? 0) >= lim + MEASURE_ERROR_PX, n = near || jut;
     const v = near && !jut ? sh : Math.max(sh, step.px ?? 0), why = jut ? '폭이 달라서 생긴 턱이라' : `재는 오차 ${MEASURE_ERROR_PX}px 안이라`;
-    items.step = seamItem('step', s ? step.shift! : v, {
-      pass: !s && !n, grade: skinSeam ? (n ? 'warn' : 'error') : 'info',
-      ...(step.px === null ? { unjudged: '관절 둘레에서 두 파츠의 끝을 찾지 못해 윤곽선을 견주지 못했어요' } : {}),
-      text: step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(step.shift!)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
+    items.step = seamItem('step', s ? sh : v, {
+      pass: hidden ? !covered : !s && !n, grade: !skinSeam || hidden && !covered ? 'info' : n || covered ? 'warn' : 'error',
+      ...(step.px === null && !hidden ? { unjudged: '관절 둘레에서 두 파츠의 끝을 찾지 못해 윤곽선을 견주지 못했어요' } : {}),
+      text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
     });
     if (step.px === null && !skinSeam) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
   }

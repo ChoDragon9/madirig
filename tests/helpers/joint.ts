@@ -43,6 +43,8 @@ export interface JointDraw {
   /** 부모가 이 관절에서 끝나지 않는다 (어깨, 골반의 몸통). */
   body?: boolean;
   childInFront?: boolean;
+  /** 겹치는 곳을 넓은 것이 덮는다: 자식(머리)의 턱이 목 앞을 가려, 두 목이 함께 보이는 곳이 없다. */
+  capped?: boolean;
 }
 
 /** 위에서 내려오는 부모와 아래로 이어지는 자식. 관절은 부모의 (200, 260), 자식의 (200, 140)이고 끝은 둥글다. */
@@ -58,6 +60,7 @@ export function joint(o: JointDraw = {}): { inp: RigidInput; height: number } {
   }, o.parentColor ?? SKIN);
   const child = piece(S, S, (x, y) => {
     if (holed(x, y, CY)) return false;
+    if (o.capped && y < CY + 60 * k && y > CY - 60 * k && Math.abs(x - JX) <= cw) return true;
     return y >= CY ? y < 390 * k && Math.abs(x - JX) <= half(cw, y - CY) : y >= CY - ov && inDisc(x, y, JX, CY, cw / 2);
   }, o.childColor ?? SKIN);
   const s = (o.shift ?? 0) * k;

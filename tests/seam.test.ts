@@ -98,6 +98,13 @@ test('다4 계단: 옆으로 밀린 거리는 폭이 달라도 그대로 재진�
   }
 });
 
+test('다4 계단: 턱이 목을 덮어 두 목이 이어지는 곳이 안 보이면, 가운데선이 달라도 막지 않고 보고 답하게 한다', () => {
+  const o: JointDraw = { name: 'neck', capped: true, shift: 9, range: [-25, 25] }, r = look(o);
+  assert.ok(r.fine!.step.shift! > 2, `가운데선은 3px쯤 다르다: ${r.fine!.step.shift}`); assert.equal(r.items.step.grade, 'warn', r.items.step.text); assert.equal(r.items.step.pass, false); assert.ok(r.pass, '불합격은 아니다');
+  assert.equal(look({ ...o, shift: 0 }).items.step.grade, 'info'); assert.ok(look({ ...o, shift: 0 }).items.step.pass, '어긋나지 않았으면 묻지도 않는다');
+  assert.equal(look({ ...o, capped: false }).items.step.grade, 'error', '덮이지 않았으면 그대로 보이므로 오류다'); assert.equal(look({ ...o, capped: false }).pass, false);
+});
+
 test('다4 계단: 가늘어지는 팔에 이어지는 손목은 통과하고, 굵기만 다르면 막지 않고 보고 정하게 한다', () => {
   const ok = look({ taper: 0.08 });
   assert.ok(ok.items.step.pass, ok.items.step.text);
@@ -109,6 +116,12 @@ test('다4 계단: 소매 끝처럼 옷이 얹히는 곳은 원래 계단이 있
   assert.equal(r.items.step.grade, 'info'); assert.ok(r.pass, JSON.stringify(r.fails));
   // 어깨에는 계단 항목이 없다.
   assert.equal(look({ name: 'shoulder_R', body: true, range: [-90, 45] }).items.step, undefined);
+});
+
+test('다4 계단, 다7 색: 크림색이나 흰 소매를 살로 보지 않는다. 그늘진 살은 살로 본다', () => {
+  const CREAM: RGBA = [240, 228, 208, 255], WHITE: RGBA = [236, 236, 240, 255], SHADE: RGBA = [222, 178, 146, 255];
+  for (const parentColor of [CREAM, WHITE]) { const r = look({ shift: 9, parentColor, childInFront: false }); assert.equal(r.items.step.grade, 'info', r.items.step.text); assert.equal(r.items.color.grade, 'info', r.items.color.text); assert.ok(r.pass); }
+  assert.equal(look({ shift: 9, parentColor: SHADE }).items.step.grade, 'error');
 });
 
 test('다4 계단: 옆으로 옮기면 이어지는 관절은 얼마나 옮길지 알아낸다', () => {
