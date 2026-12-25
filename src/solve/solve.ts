@@ -17,6 +17,7 @@ import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx, toScreenPx } from '../core/screen.js';
 import { BendCost, DISTINCT_PX, Shape, Shortage, WANTED, costFree, pickDistinct, searchBend, separationPx, shortage, shownScore } from './candidates.js';
+import { scaleLines } from '../core/received.js';
 
 /** 기준 그림에서 손을 찾았다고 믿는 맞춤 점수 (임시. 가히리 18벌에서 이 위로 맞춘 손은 모두 제자리였다). */
 export const HAND_REF_SCORE = 0.6;
@@ -159,6 +160,8 @@ export interface SolveOptions {
   /** 기준 그림과, 거기서 찾은 파츠의 변환(시트 → 기준 그림)과 맞은 점수. 색과 관절점을 견준다. */
   refView?: { ref: Raster; found: Record<string, Xf>; score: Record<string, number> };
   progress?: (msg: string) => void;
+  /** 받은 그림을 본 결과 줄 (가1, 2, 3, 5, 7). 어느 안에나 똑같이 들어간다. */
+  received?: CheckLine[];
 }
 
 export interface SolveResult {
@@ -205,7 +208,7 @@ const BLENDS = { elbow: [0.55, 0.62, 0.7, 0.78, 0.85, 0.92, 1, 1.15, 1.3], knee:
 const BEND_WANT: Record<string, [number, number]> = { elbow: [-125, 5], knee: [-5, 125] };
 
 /** run의 판정에 꼭 있어야 하는 검사 (기준표의 번호). 다4, 다5, 다7은 목이나 손목이 있을 때만 있다. */
-export const RUN_NEEDS = ['다1', '다2', '다3', '다6', '다9', '라2', '라3', '라4', '라6', '라7', '라8', '라9', '마1', '마2', '차9'] as const;
+export const RUN_NEEDS = ['가1', '가2', '가3', '가5', '가7', '가8', '가9', '다1', '다2', '다3', '다6', '다9', '라2', '라3', '라4', '라6', '라7', '라8', '라9', '마1', '마2', '차9'] as const;
 
 /** 고른 관절 자리. */
 export function pickOf(c: RigChoice, joint: string): JointPick | undefined {
@@ -586,7 +589,8 @@ export class Solver {
       const pick = pickOf(r.choice, j.joint), about = `${seal}|${this.scaleKey(j.joint, r.choice.scale)}|${pick?.child.map(v => v.toFixed(1)) ?? ''}|${pick?.parent.map(v => v.toFixed(1)) ?? ''}`;
       for (const it of Object.values(j.items)) if (!it.skipped) out.push(itemLine(it, where, about, 'seams.webp'));
     }
-    out.push(...extra, ...integrityLines(r.built.rig), this.rangeLine(r));
+    const used = r.built.rig.parts.flatMap(p => (p.place ? [{ name: p.name, scale: Math.hypot(p.place[0], p.place[1]) }] : []));
+    out.push(...(this.opt.received ?? []), ...scaleLines(used, -r.built.rig.bounds.y0, seal), ...extra, ...integrityLines(r.built.rig), this.rangeLine(r));
     for (const g of r.global) {
       out.push({ ...checkLine({
         id: g.id ?? g.key, label: g.label, grade: g.grade ?? (g.kind === 'fail' ? 'error' : 'info'), pass: g.pass, text: `${g.value}. ${g.detail}`,

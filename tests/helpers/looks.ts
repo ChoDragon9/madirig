@@ -3,7 +3,7 @@
 // 인형의 팔은 무늬 없는 곧은 팔이라, 기준 그림으로는 좌우 방향을 가릴 수 없다 (검사 기준표 나5: 가리지 못하면 묻는다).
 // 다른 것을 시험하는 테스트가 이 질문에서 멈추지 않게, 그림을 보고 "같은 방향"이라고 답한 것으로 넣어 준다.
 // 질문 이름에는 넣은 그림들의 지문이 들어가서 그림마다 다르다. 그래서 그림 파일을 쓴 뒤에 이름을 만든다.
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sha256File } from '../../src/io/image.js';
 import { lookAbout } from '../../src/cli/run.js';
@@ -41,6 +41,23 @@ export async function lookNames(looks: Looks, sheet: string, refPath: string | n
     else for (const id of ids) out[gateLookId(table, where, about, [id])] = v;
   }
   return out;
+}
+
+/**
+ * 인형은 주먹의 손목이 팔보다 가늘어서 madirig가 손을 1.35배로 키우고, 파츠 배율(가9)을 보고 답하라고 한다.
+ * 결과에 남은 것이 그 질문과 눈 확인(차9)뿐이면, 가9 질문에만 "괜찮다"고 답을 더하고 true를 준다 (그러면 한 번 더 돌린다).
+ * 다른 것이 하나라도 남아 있으면 건드리지 않는다. 가9 질문은 잰 값에 묶여 있어서 돌리기 전에는 이름을 알 수 없다.
+ */
+export async function seeScale(dir: string, answers: string): Promise<boolean> {
+  type Lines = Array<{ id: string; look?: { id: string; state: string } }>;
+  const report = await readFile(join(dir, 'report.json'), 'utf8').then(s => JSON.parse(s) as { candidates?: Array<{ checks: Lines }> }).catch(() => null);
+  const open = (v: Lines): Lines => v.filter(l => l.look?.state === 'open');
+  if (!report?.candidates?.length || !open(report.candidates[0].checks).every(l => l.id === '가9' || l.id === '차9')) return false;
+  const ids = report.candidates.flatMap(c => open(c.checks)).filter(l => l.id === '가9').map(l => l.look!.id);
+  if (!ids.length) return false;
+  const given = JSON.parse(await readFile(answers, 'utf8')) as { checks?: Record<string, string> };
+  await writeFile(answers, JSON.stringify({ ...given, checks: { ...(given.checks ?? {}), ...Object.fromEntries(ids.map(i => [i, 'ok'])) } }));
+  return true;
 }
 
 /** 답 파일을 dir에 쓰고 그 경로를 돌려준다. --answers로 넘긴다. more는 이름을 아는 질문(눈 확인)의 답이다. */

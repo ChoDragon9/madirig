@@ -3,6 +3,7 @@ import { Analysis, Placement, Xf, xfApply, xfInvert, SIDES } from '../core/assem
 import { PartPiece } from '../core/split.js';
 import { iGa, eulReul, eunNeun } from '../core/ko.js';
 import { RefImage, RefMatch, RefContext, matchPart, claim, newClaim, frontOf, layerVotes } from '../core/refmatch.js';
+import { RECEIVED_LIMITS } from '../core/received.js';
 
 export interface PlaceResult {
   placements: Placement[];
@@ -378,7 +379,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
         // 머리에 쓴 것: 기준 그림에서 겹치는 곳의 색으로 앞뒤를 가린다. 머리보다 뒤면 머리 뒤로, 앞머리보다 앞이면 앞머리 앞으로.
         const v = mh ? layerVotes(piece(n), m, piece('head'), mh, ref) : null;
         const tot = v ? v.front + v.behind : 0;
-        if (v && tot >= 200 && Math.min(v.front, v.behind) / tot >= 0.25) {
+        if (v && tot >= 200 && Math.min(v.front, v.behind) / tot >= RECEIVED_LIMITS.layerMix.value) {
           // 일부는 머리 앞, 일부는 머리 뒤: 한 장으로는 못 맞춘다. 많은 쪽을 따르고 그림 문제로 알린다.
           const chosen = v.behind >= v.front ? 'behind' : 'front';
           layer = chosen;

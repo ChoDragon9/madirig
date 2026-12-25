@@ -24,6 +24,7 @@ import { RigidInput } from '../solve/checks.js';
 import { renderPreview, sideBySide, posesSheet, seamsSheet, bendsSheet, FrameSet } from '../render/preview.js';
 import { GRADE_KO, LOOK_OPTIONS, lookId } from '../core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
+import { sheetLines, nameLines, layerLines } from '../core/received.js';
 import { buildReport, reportMarkdown, blockedMarkdown, bestStatus, Question, Answers, RunReport } from './report.js';
 import { writeFixGuide, HandWrong } from '../guide/guide.js';
 import { out, log, EXIT, version } from './main.js';
@@ -123,6 +124,9 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
   return qs;
 }
 
+/** 보고 답할 그림. 시트를 두고 한 말은 안마다의 그림이 아니라 debug 폴더의 그림을 본다. */
+const lookShow = (l: { show?: string }, candidate: number): string => l.show?.startsWith('debug/') ? l.show : `candidates/${candidate}/${l.show ?? 'poses.webp'}`;
+
 /** 경고와 묻기마다, 그림을 보고 답할 질문. 잰 값이나 그림이 바뀌면 이름이 바뀌어 옛 답은 쓰이지 않는다. */
 function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
   const out = new Map<string, Question>();
@@ -132,7 +136,7 @@ function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
       if (l.settledAt) continue;
       const id = lookId(l), answer = answers.checks?.[id];
       if (!out.has(id)) out.set(id, {
-        id, type: 'choice', blocking: false, options: [...LOOK_OPTIONS], show: `candidates/${i + 1}/${l.show ?? 'poses.webp'}`, answered: answer === 'ok' || answer === 'problem', answer,
+        id, type: 'choice', blocking: false, options: [...LOOK_OPTIONS], show: lookShow(l, i + 1), answered: answer === 'ok' || answer === 'problem', answer,
         ask: `[${l.id} ${GRADE_KO[l.grade]}] ${l.where ? `${l.where}: ` : ''}${l.label}. ${l.text}. 그림을 크게 보고, 이상해 보이지 않으면 ok, 이상하면 problem이라고 답해 주세요. 보지 않고 답하지 말고, 모르겠으면 unsure로 두세요. problem이면 불합격이 돼요.`,
       });
     }
@@ -545,7 +549,15 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     log(`[run] 몸과 다른 배율로 그린 파츠를 기준 그림에 맞춤: ${what}`);
   }
   const joinedProps = place.found.torso ? joinedInReference(ref, Object.entries(place.found).filter(([n]) => analysis.parts.has(n) && analysis.parts.get(n)!.named.role !== 'prop').map(([n, xf]) => ({ piece: analysis.parts.get(n)!.piece, xf })), place.placements.filter(p => analysis.parts.get(p.part)?.named.role === 'prop' && place.found[p.part]).map(p => ({ name: p.part, piece: analysis.parts.get(p.part)!.piece, xf: place.found[p.part] }))) : {};
+  // 받은 그림 검사 (가1, 2, 3, 5, 7). 배율(가8, 가9)은 리그마다 솔버가 잰다.
+  const sure = names.parts.filter(p => p.role !== 'prop').map(p => p.confidence);
+  const received = [
+    ...sheetLines({ sheet: input.kind === 'sheet', size: split.sheet, uniform: split.uniform ?? null, parts: split.parts.map(p => ({ name: labels.get(p.id)!, box: p.box, mask: p.mask, area: p.area })) }, about),
+    ...nameLines(openNames(names, answers).length, Math.min(1, ...sure), about),
+    ...layerLines(place.layerConflicts, about),
+  ];
   const solver = new Solver({
+    received,
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
     namesOpen: openNames(names, answers).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
@@ -617,7 +629,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     status, out: dir, best: 1,
     candidates: solved.rigs.map((r, i) => ({ id: i + 1, score: r.score, pass: r.pass, verdict: r.verdict, rig: join(dir, 'candidates', String(i + 1), 'rig.json') })),
     // 1안을 합격시키려면 보고 답해야 하는 것.
-    look: solved.rigs[0].judged.open.filter(l => !l.settledAt).map(l => ({ id: lookId(l), check: l.id, where: l.where ?? '', text: l.text, show: join(dir, 'candidates', '1', l.show ?? 'poses.webp') })),
+    look: solved.rigs[0].judged.open.filter(l => !l.settledAt).map(l => ({ id: lookId(l), check: l.id, where: l.where ?? '', text: l.text, show: join(dir, lookShow(l, 1)) })),
     show: report.show.map(s => join(dir, s)), report: join(dir, 'REPORT.md'), questions: join(dir, 'questions.json'),
     fix_guide: guide ? join(dir, guide.file) : null,
     next: report.next, shortage: report.shortage?.why ?? null,

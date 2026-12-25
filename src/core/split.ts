@@ -1,5 +1,6 @@
 // 파츠 시트를 배경에서 떼어 내고 파츠별로 나눈다. 파일 입출력 없음.
 import { Raster, newRaster } from './raster.js';
+import { RECEIVED_LIMITS } from './received.js';
 
 export interface SplitOptions {
   /** 배경색과의 거리(|dr|+|dg|+|db|)가 이 값보다 크면 파츠로 본다. */
@@ -32,6 +33,8 @@ export interface SplitResult {
   parts: PartPiece[];
   dropped: Array<{ area: number; x: number; y: number }>;
   warnings: Array<{ code: string; message: string }>;
+  /** 테두리 픽셀 가운데 배경색에 가까운 몫 (가1). 투명 배경이면 없다. */
+  uniform?: number;
 }
 
 const median = (a: number[]): number => { a.sort((p, q) => p - q); return a[a.length >> 1] ?? 0; };
@@ -156,7 +159,7 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
   const mask = back?.mask ?? new Uint8Array(N);
   const key = back?.key ?? null;
   if (!back) for (let p = 0; p < N; p++) mask[p] = data[p * 4 + 3] >= 128 ? 1 : 0;
-  else if (back.uniform < 0.9) {
+  else if (back.uniform < RECEIVED_LIMITS.bgUniform.value) {
     const off = `테두리 픽셀의 ${(100 - back.uniform * 100).toFixed(0)}%가 배경색과 달라요.`;
     warnings.push({ code: 'BG_NOT_UNIFORM', message: back.fitted
       ? `${off} 서서히 바뀌는 배경으로 보고 자리마다 배경색을 어림해 지웠어요. debug/numbered.webp에서 빠지거나 잘린 파츠가 없는지 확인해 주세요.`
@@ -189,8 +192,8 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
   const kept = comps.filter(c => c.area >= minArea);
   const dropped = comps.filter(c => c.area < minArea && c.area >= 12).map(c => ({ area: c.area, x: Math.round(c.sx / c.area), y: Math.round(c.sy / c.area) }));
   for (const c of kept) {
-    if (c.x0 <= 0 || c.y0 <= 0 || c.x1 >= W - 1 || c.y1 >= H - 1) warnings.push({ code: 'PART_TOUCHES_EDGE', message: `(${Math.round(c.sx / c.area)}, ${Math.round(c.sy / c.area)}) 근처 조각이 시트 가장자리에 닿아 있어요. 잘린 파츠일 수 있어요.` });
-    if (c.area > N * 0.35) warnings.push({ code: 'PART_TOO_BIG', message: `시트의 ${(c.area / N * 100).toFixed(0)}%를 차지하는 조각이 있어요. 파츠가 서로 붙었거나 배경 제거가 틀렸을 수 있어요.` });
+    if (Math.min(c.x0, c.y0, W - 1 - c.x1, H - 1 - c.y1) < RECEIVED_LIMITS.edgeGap.value) warnings.push({ code: 'PART_TOUCHES_EDGE', message: `(${Math.round(c.sx / c.area)}, ${Math.round(c.sy / c.area)}) 근처 조각이 시트 가장자리에 닿아 있거나 빈칸이 ${RECEIVED_LIMITS.edgeGap.value}px보다 좁아요. 잘린 파츠일 수 있어요.` });
+    if (c.area > N * RECEIVED_LIMITS.pieceArea.value) warnings.push({ code: 'PART_TOO_BIG', message: `시트의 ${(c.area / N * 100).toFixed(0)}%를 차지하는 조각이 있어요. 파츠가 서로 붙었거나 배경 제거가 틀렸을 수 있어요.` });
   }
   // 넓게 남긴 곳만 알린다 (눈의 흰자 같은 작은 곳은 말하지 않는다).
   for (const c of kept) if (c.inner >= minArea) warnings.push({ code: 'BG_LIKE_PART', message: `(${Math.round(c.sx / c.area)}, ${Math.round(c.sy / c.area)}) 근처 조각의 ${(c.inner / c.area * 100).toFixed(0)}%가 배경과 거의 같은 색이에요. 그림에 둘러싸여 있어 지우지 않고 파츠로 남겼어요. 흰 옷이 아니라 뚫린 구멍이면 #00FF00이나 #FF00FF 배경으로 다시 받아 주세요.` });
@@ -228,7 +231,7 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
     return { id: idx + 1, box: { x, y, w, h }, image: img, mask: pm, area: c.area, cx: c.sx / c.area, cy: c.sy / c.area };
   });
 
-  return { mode: alphaMode ? 'alpha' : 'key', key, sheet: { w: W, h: H }, parts, dropped, warnings };
+  return { mode: alphaMode ? 'alpha' : 'key', key, sheet: { w: W, h: H }, parts, dropped, warnings, ...(back ? { uniform: back.uniform } : {}) };
 }
 
 /** 마스크 안쪽으로의 거리 (체스판 거리 근사, 최대 cap). */
