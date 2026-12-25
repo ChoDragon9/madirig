@@ -23,8 +23,9 @@ export function drawMesh(dst: Raster, tex: Raster, verts: ArrayLike<number>, uvs
     const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2))), maxX = Math.min(W - 1, Math.ceil(Math.max(x0, x1, x2)));
     const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2))), maxY = Math.min(H - 1, Math.ceil(Math.max(y0, y1, y2)));
     if (minX > maxX || minY > maxY) continue;
-    // 왼쪽 위 규칙: 이웃 삼각형과 겹쳐 그리지 않게.
-    const bias = (ax: number, ay: number, bx: number, by: number): number => ((by - ay < 0) || (by - ay === 0 && bx - ax > 0) ? 0 : -1e-7);
+    // 왼쪽 위 규칙: 이웃 삼각형과 겹쳐 그리지 않게. 변 위에 놓인 점은 두 삼각형이 -0과 +0으로 엇갈리게 재서 둘 다 빠뜨릴 수 있다
+    // (한 점짜리 구멍). 그래서 가져가는 쪽은 그만큼 넉넉히, 넘기는 쪽은 그만큼 모자라게 본다.
+    const bias = (ax: number, ay: number, bx: number, by: number): number => ((by - ay < 0) || (by - ay === 0 && bx - ax > 0) ? 1e-7 : -1e-7);
     const b0 = bias(x1, y1, x2, y2), b1 = bias(x2, y2, x0, y0), b2 = bias(x0, y0, x1, y1);
     const inv = 1 / area;
     for (let y = minY; y <= maxY; y++) {

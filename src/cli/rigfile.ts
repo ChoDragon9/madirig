@@ -2,8 +2,12 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { Rig, RigPlayer } from '../player/rig.js';
-import { previewClips } from '../player/clips.js';
-import { checkMeshJoint, sampleAngles, LIMITS } from '../solve/checks.js';
+import { rangeLine, jointKo } from '../solve/solve.js';
+import { bendLines, drawnShare, measureBend, pivotLine } from '../solve/meshcheck.js';
+import { restLine } from '../solve/restcheck.js';
+import { integrityLines, normalizeWeights, structureFaults, dataFaults } from '../core/integrity.js';
+import { CheckLine, Judged, LOOK_OPTIONS, Verdict, checkLine, judge, lookId, verdictRank } from '../core/verdict.js';
+import { unitsPerScreenPx } from '../core/screen.js';
 import { Raster } from '../core/raster.js';
 import { readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
 import { renderPreview, posesSheet, RigSource } from '../render/preview.js';
@@ -12,11 +16,25 @@ import { out, log, EXIT } from './main.js';
 export async function loadRig(path: string): Promise<Rig> {
   const rig = JSON.parse(await readFile(path, 'utf8')) as Rig;
   if (rig.format !== 'madirig-rig-1') throw new Error(`madirig 리그 파일이 아니에요 (format: ${String(rig.format)}).`);
+  // 소수로 줄여 적어 생긴 오차만 바로잡는다. 크게 벗어난 웨이트는 그대로 둬서 검사에서 걸리게 한다.
+  return normalizeWeights(rig);
+}
+
+/** 그리거나 내보내거나 동작을 입히려고 읽는다. 뼈나 숫자, 웨이트가 깨진 리그는 엉뚱한 그림이 나오기 전에 무엇이 틀렸는지 말하고 멈춘다. */
+export async function openRig(path: string): Promise<Rig> {
+  const rig = await loadRig(path), bad = integrityLines(rig).filter(l => !l.pass && !l.unjudged);
+  if (bad.length) throw new Error(`리그 파일이 깨져 있어요. ${bad.map(l => `${l.id} ${l.label}: ${l.text}`).join(' / ')}. madirig check ${path}로 자세히 볼 수 있어요.`);
   return rig;
 }
 
+/** 손으로 고친 리그가 run이 낸 판정을 그대로 달고 지나가지 못하게 다시 잰다. 경고는 run이 이미 물었으므로 오류와 재지 못한 것만 돌려준다. */
+export function rigFaults(rig: Rig, images: Map<string, Raster>): CheckLine[] {
+  const j = judge(checkRig(rig, images, new Set(rig.parts.filter(p => images.has(p.name)).map(p => p.image))), {}, CHECK_NEEDS);
+  return [...j.errors, ...j.unjudged];
+}
+
 async function loadSource(path: string): Promise<RigSource> {
-  const rig = await loadRig(path);
+  const rig = await openRig(path);
   const pieces = new Map<string, { image: Raster }>();
   const cache = new Map<string, Raster>();
   for (const p of rig.parts) {
@@ -27,58 +45,52 @@ async function loadSource(path: string): Promise<RigSource> {
   return { rig, pieces };
 }
 
-export interface CheckLine { key: string; label: string; value: string; pass: boolean }
+/** check의 판정에 꼭 있어야 하는 검사 (기준표의 번호). */
+const CHECK_NEEDS = ['마1', '마2', '라2', '라7', '라8', '다9', '다10'] as const;
 
-/** 리그 파일만 보고 할 수 있는 검사: 구조, 웨이트, 가동 범위, 굽힘 변형. 이음매 검수는 파츠 그림이 필요해서 run에서만 한다. */
-export function checkRig(rig: Rig): CheckLine[] {
-  const lines: CheckLine[] = [];
-  const names = new Set(rig.bones.map(b => b.name));
-  const roots = rig.bones.filter(b => b.parent === null).length;
-  const orphans = rig.bones.filter(b => b.parent !== null && !names.has(b.parent)).map(b => b.name);
-  let player: RigPlayer | null = null, err = '';
-  try { player = new RigPlayer(rig); } catch (e) { err = (e as Error).message; }
-  const structOk = roots === 1 && !orphans.length && !!player && names.size === rig.bones.length;
-  lines.push({ key: 'structure', label: '뼈 구조', value: structOk ? `뼈 ${rig.bones.length}개, 뿌리 1개` : (err || `뿌리 ${roots}개, 부모 없는 뼈 ${orphans.join(', ') || '없음'}`), pass: structOk });
-  let badW = 0, badT = 0, badI = 0;
-  for (const p of rig.parts) {
-    const nv = p.vertices.length / 2;
-    if (p.uvs.length !== p.vertices.length || p.weights.length !== nv) badI++;
-    for (const w of p.weights) { let s = 0; for (let k = 1; k < w.length; k += 2) s += w[k]; if (Math.abs(s - 1) > 0.002) badW++; for (let k = 0; k < w.length; k += 2) if (w[k] < 0 || w[k] >= rig.bones.length) badW++; }
-    for (let i = 0; i < p.triangles.length; i += 3) {
-      const A = p.triangles[i] * 2, B = p.triangles[i + 1] * 2, C = p.triangles[i + 2] * 2;
-      if (A / 2 >= nv || B / 2 >= nv || C / 2 >= nv) { badI++; continue; }
-      const s = (p.vertices[B] - p.vertices[A]) * (p.vertices[C + 1] - p.vertices[A + 1]) - (p.vertices[C] - p.vertices[A]) * (p.vertices[B + 1] - p.vertices[A + 1]);
-      if (Math.abs(s) < 1e-6) badT++;
-    }
-    if (!names.has(p.bone)) badI++;
+/**
+ * 리그 파일을 검사한다: 자료(마1, 마2, 라7, 라8), 메시(라2~라9), 검사한 각도(다9), 가만히 세운 그림(다10).
+ * 이음매(다1~다7)는 파츠를 돌려 봐야 해서 run에서만 하고, run이 남긴 판정을 읽어 온다. images는 파츠 이름 → 그림.
+ */
+export function checkRig(rig: Rig, images?: Map<string, Raster>, files?: Set<string>): CheckLine[] {
+  const lines = integrityLines(rig, files);
+  // 뼈나 숫자가 깨져 있으면 움직여 볼 수 없다. 나머지는 재지 못했다고 적는다.
+  if (structureFaults(rig.bones ?? []).length || dataFaults(rig).length) {
+    for (const [id, label] of [['라2', '뒤집힌 삼각형'], ['다9', '검사한 각도와 쓰는 각도'], ['다10', '가만히 세운 그림']]) lines.push(checkLine({ id, label, grade: 'error', pass: false, unjudged: '리그 자료가 깨져 있어 재지 못했어요', text: '재지 못함' }));
+    return lines;
   }
-  lines.push({ key: 'mesh', label: '메시와 웨이트', value: `웨이트 합이 1이 아닌 정점 ${badW}개, 넓이 없는 삼각형 ${badT}개, 잘못된 번호 ${badI}건`, pass: badW + badT + badI === 0 });
-  const slotOk = rig.slots.every(s => rig.parts.some(p => p.name === s)) && rig.parts.every(p => rig.slots.includes(p.name));
-  lines.push({ key: 'slots', label: '그리는 순서', value: slotOk ? `파츠 ${rig.parts.length}개가 모두 순서에 있음` : '순서와 파츠 목록이 안 맞음', pass: slotOk });
-  if (player) {
-    let viol = 0; const which = new Set<string>();
-    for (const clip of previewClips(rig, player)) for (const f of clip.frames) for (const v of player.limitViolations(f)) { viol++; which.add(v.bone); }
-    lines.push({ key: 'limits', label: '가동 범위 위반', value: viol ? `${viol}건 (${[...which].join(', ')})` : '0건', pass: viol === 0 });
-    for (const j of rig.joints) {
-      if (j.kind !== 'mesh') continue;
-      const part = rig.parts.find(p => p.name === j.childPart), range = rig.limits[j.bone];
-      if (!part || !range) continue;
-      const bent = sampleAngles(range, 4).filter(d => Math.abs(d) > 1).map(d => player!.skin(part, player!.world({ rot: { [j.bone]: d } })));
-      const rep = checkMeshJoint(j.name, part.vertices, bent, part.triangles, j.x, j.y, j.width, 0.8, '', new Array(part.triangles.length / 3).fill(0));
-      const d = rep.items.deform;
-      lines.push({ key: `deform_${j.name}`, label: `굽힘 변형 ${j.name}`, value: `${(d.value * 100).toFixed(1)}% (합격선 ${(LIMITS.deform * 100).toFixed(0)}%)`, pass: d.pass });
-    }
+  const player = new RigPlayer(rig), px = unitsPerScreenPx(Math.max(1, -rig.bounds.y0)), meta = (rig.meta ?? {}) as { checked?: Record<string, [number, number]>; verdict?: Verdict };
+  const bend = (name: string, kind: string, j: Parameters<typeof measureBend>[2], only?: number): void => {
+    const part = rig.parts.find(p => p.name === j.childPart), range = rig.limits[j.bone];
+    if (!part || !range) return;
+    const m = measureBend(rig, player, j, range, drawnShare(part, images?.get(part.name)), px, images?.get(part.name));
+    if (m) lines.push(...bendLines(kind, m, range, name, '').slice(0, only));
+  };
+  for (const j of rig.joints) if (j.kind === 'mesh') {
+    bend(jointKo(j.name), j.name.split('_')[0], j);
+    const part = rig.parts.find(p => p.name === j.childPart), pv = part && pivotLine(part, j, images?.get(part.name), jointKo(j.name), ''); if (pv) lines.push(pv);
   }
+  const torso = rig.parts.find(p => p.name === 'torso');
+  if (torso && player.index.has('chest')) { const xs = torso.vertices.filter((_, i) => i % 2 === 0), at = player.bonePoint('chest', player.restWorld); bend('허리', 'waist', { bone: 'chest', childPart: 'torso', x: at[0], y: at[1], width: Math.max(...xs) - Math.min(...xs) }, 1); }
+  lines.push(rangeLine(rig, meta.checked), restLine(rig, p => images?.get(p.name)));
   return lines;
 }
 
-export async function cmdCheck(path: string | undefined): Promise<number> {
+export async function cmdCheck(path: string | undefined, answersPath?: string): Promise<number> {
   if (!path) { out({ status: 'error', error: 'rig.json 경로를 주세요.' }); return EXIT.ERROR; }
-  const rig = await loadRig(path);
-  const lines = checkRig(rig);
-  const pass = lines.every(l => l.pass);
-  out({ status: pass ? 'ok' : 'below', rig: path, name: rig.name, checks: lines, note: '리그 파일만으로 하는 검사예요. 이음매 틈, 끝 노출, 폭, 색 검수는 파츠 그림을 돌려 봐야 해서 madirig run에서 해요.' });
-  return pass ? EXIT.OK : EXIT.BELOW;
+  const rig = await loadRig(path), images = new Map<string, Raster>(), files = new Set<string>();
+  for (const p of Array.isArray(rig.parts) ? rig.parts : []) { try { images.set(p.name, await readRaster(resolve(dirname(path), p.image))); files.add(p.image); } catch { /* 없는 그림은 마2에서 걸린다 */ } }
+  const answers = answersPath ? (JSON.parse(await readFile(answersPath, 'utf8')) as { checks?: Record<string, string> }).checks ?? {} : {};
+  const lines = checkRig(rig, images, files), j: Judged = judge(lines, answers, CHECK_NEEDS), made = (rig.meta as { verdict?: Verdict } | undefined)?.verdict;
+  // 이음매와 눈 확인은 여기서 다시 재지 못한다. run이 낸 판정이 더 나쁘면 그것을 따르고, 판정이 적혀 있지 않으면 판정 못 함이다.
+  const worst = [j.verdict, made ?? 'unjudged'].sort((a, b) => verdictRank(b) - verdictRank(a))[0];
+  const status = { pass: 'ok', review: 'review', unjudged: 'unjudged', fail: 'below' }[worst];
+  out({
+    status, verdict: j.verdict, made_verdict: made ?? null, rig: path, name: rig.name, checks: [...lines, ...j.unjudged.filter(l => !lines.includes(l))],
+    look: j.open.map(l => ({ id: lookId(l), check: l.id, where: l.where ?? '', text: l.text, options: LOOK_OPTIONS })),
+    note: '리그 파일로 하는 검사예요. 이음매의 구멍, 계단, 색은 파츠를 돌려 봐야 해서 madirig run에서 해요. made_verdict는 run이 그때 낸 판정이고, status는 둘 가운데 나쁜 쪽이에요.',
+  });
+  return { ok: EXIT.OK, review: EXIT.REVIEW, unjudged: EXIT.UNJUDGED, below: EXIT.BELOW }[status]!;
 }
 
 export async function cmdPreview(path: string | undefined, outPath: string | undefined, posesPath: string | undefined, width: number, height: number): Promise<number> {
@@ -97,7 +109,7 @@ export async function cmdPreview(path: string | undefined, outPath: string | und
 /** 다른 도구가 읽기 쉬운 형식으로 내보낸다. joints = 파츠 그림(입력 시트) 좌표의 관절 자리. */
 export async function cmdExport(path: string | undefined, format: string | undefined): Promise<number> {
   if (!path) { out({ status: 'error', error: 'rig.json 경로를 주세요.' }); return EXIT.ERROR; }
-  const rig = await loadRig(path);
+  const rig = await openRig(path);
   if (format === 'joints') {
     const sj = (rig.meta as Record<string, unknown> | undefined)?.sheet_joints;
     if (!sj) { out({ status: 'error', error: '이 리그에는 시트 좌표 관절 정보가 없어요. madirig run으로 만든 리그여야 해요.' }); return EXIT.ERROR; }

@@ -171,7 +171,7 @@ test('사13 나아가는 동작: 나아간 만큼을 넣어 재고, 디딘 동�
 });
 
 test('라2 접힌 그림: 관절 밖에서 몸의 삼각형이 하나라도 뒤집히면 불합격, 관절 안쪽과 천은 넓이의 2%를 넘으면 경고', async () => {
-  const r = await spoil(idle(), c => { every(c, 'arm_R_lo', () => -178); every(c, 'arm_L_lo', () => 178); }); caught(r, '라2', 'warn'); assert.match(line(r, '라2').where!, /arm_/); fine(await check(idle()), '라2');
+  const r = await spoil(idle(), c => { every(c, 'arm_R_lo', () => -220); every(c, 'arm_L_lo', () => 220); }); caught(r, '라2', 'warn'); /* 도움 뼈가 셋이라 180도까지는 거의 접히지 않는다 */ assert.match(line(r, '라2').where!, /arm_/); fine(await check(idle()), '라2');
   // 관절에서 먼 점 하나가 엉뚱한 뼈를 따르면, 팔꿈치를 굽힐 때 그 둘레의 삼각형이 뒤집힌다.
   const { d } = await setup(), rig = JSON.parse(JSON.stringify(d.rig)) as Dressed['rig'], part = rig.parts.find(p => p.name === 'arm_R')!, up = d.player.bonePoint('arm_R_up', d.player.restWorld), lo = rig.bones.findIndex(b => b.name === 'arm_R_lo'), elbow = d.player.bonePoint('arm_R_lo', d.player.restWorld), mid = [up[0] * 0.75 + elbow[0] * 0.25, up[1] * 0.75 + elbow[1] * 0.25];
   let pick = 0, near = 1e9; for (let i = 0; i < part.vertices.length / 2; i++) { const q = Math.hypot(part.vertices[i * 2] - mid[0], part.vertices[i * 2 + 1] - mid[1]); if (q < near) { near = q; pick = i; } } part.weights[pick] = [lo, 1];

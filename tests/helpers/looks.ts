@@ -37,9 +37,9 @@ export async function lookNames(looks: Looks, sheet: string, refPath: string | n
   return out;
 }
 
-/** 답 파일을 dir에 쓰고 그 경로를 돌려준다. --answers로 넘긴다. */
-export async function writeLookAnswers(dir: string, sheet: string, refPath: string | null, looks: Looks = LOOKS_OK): Promise<string> {
+/** 답 파일을 dir에 쓰고 그 경로를 돌려준다. --answers로 넘긴다. more는 이름을 아는 질문(눈 확인)의 답이다. */
+export async function writeLookAnswers(dir: string, sheet: string, refPath: string | null, looks: Looks = LOOKS_OK, more: Record<string, string> = {}): Promise<string> {
   const file = join(dir, 'look-answers.json');
-  await writeFile(file, JSON.stringify({ checks: await lookNames(looks, sheet, refPath) }));
+  await writeFile(file, JSON.stringify({ checks: { ...(await lookNames(looks, sheet, refPath)), ...more } }));
   return file;
 }

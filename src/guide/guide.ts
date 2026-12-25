@@ -32,7 +32,7 @@ export interface GuideArgs {
 export interface HandWrong { part: string; id: number; is: 'right' | 'left'; /** 무엇으로 판정했는지: model, model+answer, answer, human. */ by?: string }
 
 type Kind = 'shape' | 'width' | 'color';
-const KIND_OF: Record<string, Kind> = { gap: 'shape', exposed: 'shape', cover: 'shape', contour: 'shape', width: 'width', color: 'color' };
+const KIND_OF: Record<string, Kind> = { gap: 'shape', exposed: 'shape', cover: 'shape', step: 'width', width: 'width', color: 'color' };
 
 const pngBuffer = encodePng;
 
@@ -137,7 +137,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   const items: Item[] = [];
   for (const g of groups.values()) {
     if (!solved || !solver) break;
-    const rig = solved.rigs.find(r => r.joints.some(j => j.joint === g.joint && !j.pass)) ?? solved.rigs[0];
+    const rig = solved.rigs.find(r => r.joints.some(j => j.joint === g.joint && !j.clean)) ?? solved.rigs[0];
     const rep: JointReport | undefined = rig.joints.find(j => j.joint === g.joint);
     const pick = pickOf(rig, g.joint);
     const inp: RigidInput | null = pick ? solver.rigidInput(g.joint, pick, rig.choice.scale) : null;
@@ -149,7 +149,8 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     const n = items.length + 1;
     const seamRel = `지금/${g.joint}_이음매.png`;
     await put(seamRel, await pngBuffer(seamTile(rig.built, new RigPlayer(rig.built.rig), bj, inp, rep.worstAngle, 320)));
-    const values = g.lims.map(l => { const it = rep.items[l.item]; return `${it?.label ?? l.item} ${l.item === 'color' ? l.best.toFixed(1) : `${(l.best * 100).toFixed(1)}%`} (합격선 ${l.item === 'color' ? l.limit : `${(l.limit * 100).toFixed(1)}%`} 이하, ${l.mixed ? `자리를 ${l.attempts}번 바꿔 봐도 모든 항목을 함께 통과한 자리가 없었음` : `시도 ${l.attempts}번 가운데 가장 좋았던 값`})`; }).join(', ');
+    const show = (item: string, v: number): string => (item === 'color' ? v.toFixed(1) : item === 'gap' || item === 'step' ? `화면에서 ${v.toFixed(1)}px` : `${(v * 100).toFixed(1)}%`);
+    const values = g.lims.map(l => { const it = rep.items[l.item]; return `${it?.label ?? l.item} ${show(l.item, l.best)} (${it?.provisional ? '임시 기준' : '기준'} ${show(l.item, l.limit)} 이하, ${l.mixed ? `자리를 ${l.attempts}번 바꿔 봐도 모든 항목을 함께 통과한 자리가 없었음` : `시도 ${l.attempts}번 가운데 가장 좋았던 값`})`; }).join(', ');
 
     if (g.kind === 'shape') {
       // 관절 원판을 덜 덮는 쪽이 고칠 파츠.

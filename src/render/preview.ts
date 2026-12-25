@@ -125,9 +125,31 @@ export function seamsSheet(built: Built, reports: JointReport[], inputs: Map<str
       blit(out, fr, col * tile, 22 + row * tile);
       strokeLine(out, col * tile, 22, col * tile, 22 + tile * 2, 1, BG);
     });
-    const ok = rep?.pass ?? true;
-    fillRect(out, col * tile, 0, tile, 22, ok ? [44, 110, 70, 255] : [150, 50, 50, 255]);
+    // 초록은 걸린 것 없음, 노랑은 보고 답할 경고, 빨강은 오류.
+    fillRect(out, col * tile, 0, tile, 22, !rep || rep.clean ? [44, 110, 70, 255] : rep.pass ? [150, 110, 30, 255] : [150, 50, 50, 255]);
     drawText(out, `${SEAM_LABEL[j.name] ?? j.name.toUpperCase()} ${rep ? Math.round(rep.score) : ''}`, col * tile + 6, 5, 2, [255, 255, 255, 255]);
+  });
+  return out;
+}
+
+const BEND_LABEL: Record<string, string> = { elbow: 'ELBOW', knee: 'KNEE', ankle: 'ANKLE' };
+/** 굽는 관절마다 확대 그림 세 장: 기본 자세, 절반, 쓰는 각도의 끝. 경고에 답할 때 본다. */
+export function bendsSheet(built: Built, reports: JointReport[], tile = 200): Raster {
+  const player = new RigPlayer(built.rig), joints = built.joints.filter(j => j.kind === 'mesh');
+  const out = newRaster(Math.max(1, joints.length) * tile, tile * 3 + 22, BG);
+  joints.forEach((j, col) => {
+    const rep = reports.find(r => r.joint === j.name), l = built.rig.limits[j.bone] ?? j.range, end = Math.abs(l[0]) > Math.abs(l[1]) ? l[0] : l[1];
+    const res = tile * 0.22 / Math.max(4, j.width), view: View = { scale: res, ox: j.x - tile / 2 / res, oy: j.y - tile / 2 / res }, tex = texturesFor(built, res);
+    [0, end / 2, end].forEach((deg, row) => {
+      const fr = newRaster(tile, tile, [52, 55, 70, 255]);
+      drawRig(fr, player, tex, { rot: { [j.bone]: deg } }, view, new Set([j.childPart]));
+      drawText(fr, row === 0 ? 'REST' : `${Math.round(deg)} DEG`, 6, tile - 16, 1, [210, 214, 230, 255]);
+      blit(out, fr, col * tile, 22 + row * tile);
+      strokeLine(out, col * tile, 22, col * tile, 22 + tile * 3, 1, BG);
+    });
+    const [kind, side] = j.name.split('_');
+    fillRect(out, col * tile, 0, tile, 22, !rep || rep.clean ? [44, 110, 70, 255] : rep.pass ? [150, 110, 30, 255] : [150, 50, 50, 255]);
+    drawText(out, `${BEND_LABEL[kind] ?? kind.toUpperCase()} ${side ?? ''}`, col * tile + 6, 5, 2, [255, 255, 255, 255]);
   });
   return out;
 }

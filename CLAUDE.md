@@ -44,6 +44,9 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 브라우저에서 그리기 (`src/player/webgl.ts`, `canvas.ts`, `stage.ts`), 재생기 한 파일로 잇기 (`src/io/bundle.ts`), 확인용 페이지 (`src/io/demo.ts`) | `tests/renderers.test.ts` |
 | 게임 재생기 (`src/player/actor.ts`, `clip.ts`), 그림 모으기 (`src/motion/pack.ts`), 동작 미리보기 (`src/render/motion.ts`) | `tests/player.test.ts` |
 | 검사 결과를 모아 합격, 확인 필요, 불합격, 판정 못 함을 정하는 공통 틀 (`src/core/verdict.ts`), 화면 최대 키 (`src/core/screen.ts`) | `tests/verdict.test.ts` |
+| 붙는 관절의 이음매: 구멍, 계단, 관절점, 색, 검사한 각도 (`src/solve/seam.ts`, `seamcolor.ts`, `checks.ts`) | `tests/seam.test.ts` (그림은 `tests/helpers/joint.ts`의 `joint()`로 그림) |
+| 굽는 관절의 메시와 가만히 세운 그림 (`src/solve/meshcheck.ts`, `restcheck.ts`) | `tests/mesh.test.ts` (리그는 `tests/helpers/strip.ts`의 `strip()`) |
+| 리그 자료 검사 (`src/core/integrity.ts`), `check` 명령 (`src/cli/rigfile.ts`) | `tests/integrity.test.ts` |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |
 
 - 파일 이름은 `tests/*.test.ts`여야 `npm test`가 찾아요. 여러 테스트가 같이 쓰는 코드는 `tests/helpers/`에 둬요.
@@ -53,7 +56,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 
 - 입력 그림은 `tests/helpers/puppet.ts`의 `drawPuppetSheet()`가 그리는 가짜 파츠 시트와, 같은 옵션으로 `drawPuppetReference()`가 그리는 가짜 기준 그림(조립된 모습)을 써요. 실제 캐릭터 그림은 저장소에 넣지 않고, 테스트는 네트워크를 쓰지 않아요.
 - 새로운 망가진 입력이 필요하면 `PuppetOptions`에 옵션을 더해요 (지금 있는 것: `cutArmTop`, `thinWrist`, `offColorHand`, `prop`, `thumbs`, `bentArm`, `marks`(좌우를 가릴 무늬), `hat`, `mirror`(좌우로 뒤집을 파츠), `taperedArm`, `upsideDownArm`). 기준 그림 쪽은 `PuppetRefOptions`예요 (`hideNearHand`, `noProp`, `floatingProp`, `mirrored`(반대쪽을 보는 기준 그림), `at`(파츠를 다른 자리에)).
-- `run`을 끝까지 돌리는 테스트는 `tests/run.test.ts`의 `run()` 도우미를 써요. 임시 폴더에 쓰고, 시트 옆에 가짜 기준 그림을 같이 두고(넷째 인자에 `null`을 주면 기준 그림 없이, 다섯째 인자에 앞선 실행의 폴더를 주면 그 폴더에 다시), 표준 출력을 막고, 빨리 돌도록 손 인식 모델과 미리보기를 꺼요 (`noVision`, `noPreview`). 모델이나 미리보기를 확인하는 테스트에서만 켜요.
+- `run`을 끝까지 돌리는 테스트는 `tests/run.test.ts`의 `run()` 도우미를 써요. 합격(종료 코드 0)을 보려면 눈 확인에 답한 `runSeen()`을 써요. 답이 없으면 확인 필요(5)가 맞아요. 임시 폴더에 쓰고, 시트 옆에 가짜 기준 그림을 같이 두고(넷째 인자에 `null`을 주면 기준 그림 없이, 다섯째 인자에 앞선 실행의 폴더를 주면 그 폴더에 다시), 표준 출력을 막고, 빨리 돌도록 손 인식 모델과 미리보기를 꺼요 (`noVision`, `noPreview`). 모델이나 미리보기를 확인하는 테스트에서만 켜요.
 - 기준 그림에서 찾기는 한 번에 10초쯤 걸려요. 규칙의 경계값은 그림 없이 값만 넣어 시험해요 (사전 검수는 `anatomyGate()`, 소품 붙일 곳은 `chooseAnchor()`, 보는 쪽은 `referenceFacesOtherWay()`). 그림을 쓰는 테스트는 경우마다 하나씩만 둬요.
 - 리깅하지 않고 멈추는 경로를 넣거나 바꾸면, 합격한 결과가 있는 폴더에 다시 돌려 옛 결과가 남지 않는지도 테스트해요 (`'옛 결과: ...'` 테스트).
 - 손 인식 모델의 판정이 필요한 사전 검수 테스트는 `tests/vision.test.ts`처럼 판정 값을 직접 만들어 `anatomyGate()`에 넣어요.
