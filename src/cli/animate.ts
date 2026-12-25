@@ -144,7 +144,8 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await writeFile(join(game, `${name}.json`), JSON.stringify(pk.data)); await writeFile(join(game, `${name}.webp`), atlas);
   // 게임에 넘길 파일을 다시 읽어서 검사한다. 적는 동안 달라진 것도 잡게.
   const shipped = { data: JSON.parse(await readFile(join(game, `${name}.json`), 'utf8')) as CharacterData, atlas: await decodeImage(await readFile(join(game, `${name}.webp`))) };
-  const cx = checkContext(x.rig, ch, solids, images, fitter.ground), set = checkMotions(cx, fits, shipped), reports = set.motions;
+  const cx = checkContext(x.rig, ch, solids, images, fitter.ground); if (setup.heightM) cx.heightM = setup.heightM;
+  const set = checkMotions(cx, fits, shipped), reports = set.motions;
   log(`[animate] 동작 ${clips.length}개를 입히고 검사했어요 (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
   await writeFile(join(game, 'madirig-player.mjs'), bundle.esm); await writeFile(join(game, 'madirig-player.js'), bundle.classic);
   await writeFile(join(dir, 'demo.html'), demoPage({ title: name, player: bundle.classic, data: pk.data, image: `data:image/webp;base64,${atlas.toString('base64')}` }));

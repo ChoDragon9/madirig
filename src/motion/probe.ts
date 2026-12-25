@@ -16,6 +16,8 @@ export interface CheckContext {
   images: Map<string, Raster>;
   ground: Record<Side, number>;
   H: number;
+  /** 캐릭터의 키 (m). setup.json의 heightM에 적었을 때만 있다. 빠르기와 중력은 이것 없이는 판정하지 않는다. */
+  heightM?: number;
   /** 두 다리 길이의 평균. */
   leg: number;
   /** 얼굴 살갗 점. */
@@ -126,6 +128,8 @@ export interface Frames {
   low: Array<Record<'foot' | 'body' | 'arm' | 'soft', { d: number; part: string }>>;
   /** 바닥에 닿은 곳의 왼쪽 끝과 오른쪽 끝 (닿은 곳이 없으면 null), 무게중심의 x. */
   touch: Array<P2 | null>; com: number[];
+  /** 무게중심의 y (아래가 +). */
+  comY: number[];
   /** 뒤집힌 삼각형: 몸과 천에서 넓이의 몫이 가장 큰 파츠, 관절 밖에서 뒤집힌 몸의 삼각형. */
   fold: Array<{ body: { share: number; part: string }; soft: { share: number; part: string }; away: { count: number; part: string } }>;
   face: number[];
@@ -141,7 +145,7 @@ export function probeClip(cx: CheckContext, clip: RigClip): Probe {
   const n = clip.loop ? clip.frames : clip.frames + 1, sub = Math.max(1, Math.round(120 / clip.fps)), dt = 1 / clip.fps / sub, total = clip.loop ? n * sub : (n - 1) * sub + 1, a: Actor = character.actor();
   a.play(clip.name, { fade: 0 });
   if (clip.loop) for (let f = 0; f < n * 2; f++) a.update(1 / clip.fps); // 흔들림이 자리 잡게 두 바퀴 돌린다.
-  const fine: Fine = { sub, rate: clip.fps * sub, joints: [], soles: [], turns: [], gone: [] }, fr: Frames = { world: [], low: [], touch: [], com: [], fold: [], face: [], cross: [] };
+  const fine: Fine = { sub, rate: clip.fps * sub, joints: [], soles: [], turns: [], gone: [] }, fr: Frames = { world: [], low: [], touch: [], com: [], comY: [], fold: [], face: [], cross: [] };
   const names = JOINTS.filter(j => player.index.has(j)), T = MOTION_MEASURES.touch.value * H, near = Math.max(cx.floor.R, cx.floor.L);
   for (let i = 0; i < total; i++) {
     if (i > 0) a.update(dt);
@@ -168,11 +172,11 @@ export function probeClip(cx: CheckContext, clip: RigClip): Probe {
     }
     // 발바닥 점은 윤곽에서 고른 점보다 정확하므로 디딘 곳에 넣는다.
     for (const s of SIDES) for (const k of ['heel', 'toe'] as const) { const q = soles[s]?.[k]; if (q && q[1] > cx.ground[s] - T) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); } }
-    let sx = 0, sw = 0; for (const m of cx.mass) { const p = partAt.get(m.part); if (!p) continue; const v = a.positions.subarray(p.vertexStart * 2, (p.vertexStart + p.vertexCount) * 2); for (let k = 0; k < m.points.n; k++) { sx += solidAt(m.points, k, v)[0] * m.each; sw += m.each; } }
+    let sx = 0, sy = 0, sw = 0; for (const m of cx.mass) { const p = partAt.get(m.part); if (!p) continue; const v = a.positions.subarray(p.vertexStart * 2, (p.vertexStart + p.vertexCount) * 2); for (let k = 0; k < m.points.n; k++) { const q = solidAt(m.points, k, v); sx += q[0] * m.each; sy += q[1] * m.each; sw += m.each; } }
     let hit = 0; if (cx.face?.n) { const hp = partAt.get('head')!, hv = a.positions.subarray(hp.vertexStart * 2, (hp.vertexStart + hp.vertexCount) * 2); for (let k = 0; k < cx.face.n; k++) { const [x, y] = solidAt(cx.face, k, hv); if (cx.covers.some(c => insidePart(c, partAt.get(c.name)!, a.positions, images.get(c.name), x, y))) hit++; } }
     let over = 0, all = 0; for (const t of cx.trunk) { const p = partAt.get(t.part); if (!p) continue; const v = a.positions.subarray(p.vertexStart * 2, (p.vertexStart + p.vertexCount) * 2); for (let k = 0; k < t.points.n; k++) { const [x, y] = solidAt(t.points, k, v); all++; if (cx.limbs.some(c => insidePart(c, partAt.get(c.name)!, a.positions, images.get(c.name), x, y))) over++; } }
     fr.cross.push(all ? over / all : 0);
-    fr.low.push(low); fr.touch.push(x1 >= x0 ? [x0, x1] : null); fr.com.push(sw ? sx / sw : 0); fr.fold.push(fold); fr.face.push(cx.face?.n ? hit / cx.face.n : 0);
+    fr.low.push(low); fr.touch.push(x1 >= x0 ? [x0, x1] : null); fr.com.push(sw ? sx / sw : 0); fr.comY.push(sw ? sy / sw : 0); fr.fold.push(fold); fr.face.push(cx.face?.n ? hit / cx.face.n : 0);
   }
   return { clip, n, H, fine, frames: fr };
 }

@@ -43,6 +43,8 @@ export interface Setup {
   style?: string;
   /** 주로 쓰는 무기를 쥔 손. */
   main?: Side;
+  /** 캐릭터의 키 (m). 걷는 빠르기(사11)와 점프 중력(아5)을 잴 때만 쓴다. */
+  heightM?: number;
 }
 
 export interface ExtrasNote { code: string; part?: string; message: string }
@@ -367,7 +369,7 @@ export function addExtras(inp: ExtrasInput): ExtrasResult {
     rig.parts.push({ ...head, name: `face_${face}`, face, slot: 'head', image: `faces/${face}`, size: [im.w, im.h], uvs: head.uvs.map(v => Math.round(v * k * 100) / 100) });
     (rig.faces ??= []).push(face);
   }
-  done.style = inp.setup.style; done.main = inp.setup.main;
+  done.style = inp.setup.style; done.main = inp.setup.main; if (inp.setup.heightM !== undefined) done.heightM = inp.setup.heightM;
   // 테두리 상자를 새 파츠까지 넓힌다. 키(바닥에서 정수리)는 run이 잰 값을 그대로 쓴다.
   for (const p of rig.parts) for (let i = 0; i < p.vertices.length; i += 2) { rig.bounds.x0 = Math.min(rig.bounds.x0, Math.floor(p.vertices[i])); rig.bounds.x1 = Math.max(rig.bounds.x1, Math.ceil(p.vertices[i])); rig.bounds.y0 = Math.min(rig.bounds.y0, Math.floor(p.vertices[i + 1])); rig.bounds.y1 = Math.max(rig.bounds.y1, Math.ceil(p.vertices[i + 1])); }
   return { rig, notes: b.notes, setup: done, guessed };

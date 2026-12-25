@@ -313,6 +313,7 @@ test('기준표: 모든 검사와 기준에 설명이 있고, 출처 없는 기�
     turn: 180, exportShift: 1, exportFine: 0.000056, atlas: 0.2, elbowFlex: 166, kneeFlex: 164, hipFlex: 159, hipBack: 42, shoulderUp: 192, ankleUp: 48, ankleLoaded: 60, ankleDown: 90, neck: 45, trunkFront: 90, trunkBack: 30, cut: 0.5, range: 0.5, backWarn: 10, elbowBack: 22, kneeBack: 19, straightLeg: 115, wristFlex: 80, wristExt: 70,
     flight: 0.06, armPhase: 90, slowWarn: 0.016, fastWarn: 0.028, slowBad: 0.029, fastBad: 0.115, soleGap: 0.003, soleSink: 0.003, floor: 0.02, floorSoft: 0.12, thighWalk: 60, thighRun: 90, bob: 0.01, uneven: 0.13, slideSpeed: 0.118, slideTotal: 0.0124, fixSlide: 0.12, fixHeight: 0.04, fixSlow: 0.65, fixFast: 1.15, foldBody: 0, fold: 0.02, lean: 0, float: 0.01, floatTime: 0.2, lieGap: 0.003,
     lengthWarn: 0.027, stretchBad: 0.069, shrinkBad: 0.197, jump: 30, jumpFast: 45, snap: 60, snapArm: 120, snapMove: 0.2, seam: 1.5, groundShift: 1, comeBack: 0.05, windup: 0.03, face: 0.3, grip: 1,
+    ankleStraightLoaded: 40, ankleStraightUp: 30, duty: 0.5, stanceKnee: 50, froude: 0.5, froudeBig: 1, trunkWalk: 15, trunkRun: 25, headSwing: 20, arcNoise: 0.01, arcWindow: 0.1, gravityLow: 9, gravityHigh: 12.7, landKnee: 27, landDrop: 0.129, landTime: 0.5, landTogether: 0.1,
   });
 });
 
