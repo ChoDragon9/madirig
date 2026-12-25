@@ -4,6 +4,10 @@
 
 import { Grade, GRADE_KO } from '../core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
+import { GAIT2_LIMITS, GAIT2_RULES } from './rules-later-gait.js';
+import { ACT2_LIMITS, ACT2_RULES } from './rules-later-act.js';
+import { FACE_LIMITS, FACE_RULES } from './rules-face.js';
+import { CLOTH_LIMITS, CLOTH_RULES } from './rules-cloth.js';
 /** 틀렸을 때 어떻게 하는지. 리그 검사와 같은 등급을 쓴다: error 불합격, warn과 ask 그림을 보고 답해야 합격, info 숫자만 적기. */
 export type { Grade };
 export const GRADE_NAMES = GRADE_KO;
@@ -41,6 +45,10 @@ export const MOTION_RULES = {
   차2: { label: '얼굴 가림', grade: 'warn', allow: 'cover' },
   차3: { label: '손에 쥔 무기', grade: 'warn', allow: 'release' },
   차4: { label: '움직이는 동안의 앞뒤', grade: 'ask' },
+  ...GAIT2_RULES,
+  ...ACT2_RULES,
+  ...FACE_RULES,
+  ...CLOTH_RULES,
 } as const satisfies Record<string, Rule>;
 export type RuleId = keyof typeof MOTION_RULES;
 export const RULE_IDS = Object.keys(MOTION_RULES) as RuleId[];
@@ -130,6 +138,10 @@ export const MOTION_LIMITS = {
   windup: { rule: '차1', value: 0.03, unit: '키', about: '때리기 전에 반대쪽으로 물러난 거리', basis: '준비 동작은 Lasseter 1987이 옮긴 애니메이션 원칙. 거리의 근거는 찾지 못함' },
   face: { rule: '차2', value: 0.3, unit: '초', about: '팔이나 무기가 얼굴 절반을 가린 채 이어진 시간' },
   grip: { rule: '차3', value: 1, unit: 'px', about: '손잡이가 손 그림 밖으로 나가거나 손안에서 옮겨간 거리', source: PX },
+  ...GAIT2_LIMITS,
+  ...ACT2_LIMITS,
+  ...FACE_LIMITS,
+  ...CLOTH_LIMITS,
 } as const satisfies Record<string, MotionLimit>;
 export type MotionLimitKey = keyof typeof MOTION_LIMITS;
 

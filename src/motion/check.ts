@@ -6,6 +6,10 @@ import { normDeg } from '../player/rig.js';
 import { checkAct } from './check-act.js';
 import { checkBalance, checkFlow } from './check-flow.js';
 import { checkGait, checkGround } from './check-gait.js';
+import { checkGaitLater } from './check-later-gait.js';
+import { checkActLater } from './check-later-act.js';
+import { checkFace } from './check-face.js';
+import { checkCloth } from './check-cloth.js';
 import { checkPose } from './check-pose.js';
 import { atlasMismatch, checkJoining, exportShift, standings } from './check-set.js';
 import type { FitResult } from './fit.js';
@@ -24,6 +28,7 @@ export const resultOf = (checks: CheckLine[]): MotionResult => { const o = openL
 export function checkClip(cx: CheckContext, clip: RigClip, fit?: Pick<FitResult, 'asked' | 'stats' | 'knee'>): MotionReport {
   const p = probeClip(cx, clip), out = new Lines(clip.allow);
   checkPose(cx, p, out, fit); checkGait(cx, p, out); checkGround(cx, p, out); checkBalance(cx, p, out); checkFlow(cx, p, out); checkAct(cx, p, out);
+  checkGaitLater(cx, p, out); checkActLater(cx, p, out); checkFace(cx, p, out); checkCloth(cx, p, out);
   // 맞추기가 바로잡은 것 가운데 받은 동작의 잘못일 수 있는 것을 알린다. 각도가 180도를 넘어가며 적힌 것은 흔한 적는 법이라 숫자만 적는다.
   const got = fit?.stats;
   if (got?.leaps) out.note('마3', `받은 동작의 ${got.leaps.channel}이 한 프레임에 ${got.leaps.deg.toFixed(0)}도 건너뛰어, 가까운 길 ${Math.abs(normDeg(got.leaps.deg)).toFixed(0)}도로 이음`, got.leaps.deg, false, `${got.leaps.channel} ${got.leaps.f}프레임`);
