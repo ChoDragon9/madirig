@@ -1,6 +1,7 @@
 // animate: 리그에 동작을 입혀 게임에서 바로 쓰는 폴더를 만든다. 그림을 주면 run부터 한다.
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { jsonPath } from '../io/paths.js';
 import { fileURLToPath } from 'node:url';
 import { newRaster, Raster } from '../core/raster.js';
 import { decodeImage, encodeWebp, rasterHash, readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
@@ -157,7 +158,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await writeFile(join(dir, 'demo.html'), demoPage({ title: name, player: bundle.classic, data: pk.data, image: `data:image/webp;base64,${atlas.toString('base64')}` }));
 
   // 다음에 고쳐 쓸 설정과, 무기와 흔들리는 곳을 확인하는 그림.
-  await writeFile(join(dir, 'setup.json'), JSON.stringify({ ...x.setup, style, main, ...(setup.flip ? { flip: setup.flip } : {}), ...(setup.faces ? { faces: Object.fromEntries(Object.entries(setup.faces).map(([k, f]) => { const to = (q: string): string => relative(dir, resolve(dirname(o.setup!), q)); return [k, typeof f === 'string' ? to(f) : Object.fromEntries(Object.entries(f).map(([s, q]) => [s, q === null ? null : to(q)]))]; })) } : {}) }, null, 1));
+  await writeFile(join(dir, 'setup.json'), JSON.stringify({ ...x.setup, style, main, ...(setup.flip ? { flip: setup.flip } : {}), ...(setup.faces ? { faces: Object.fromEntries(Object.entries(setup.faces).map(([k, f]) => { const to = (q: string): string => jsonPath(relative(dir, resolve(dirname(o.setup!), q))); return [k, typeof f === 'string' ? to(f) : Object.fromEntries(Object.entries(f).map(([s, q]) => [s, q === null ? null : to(q)]))]; })) } : {}) }, null, 1));
   await writeWebp(join(dir, 'setup.webp'), setupPicture(ch, pk.atlas, o.height), 88);
   const shown = [join(dir, 'setup.webp')];
   if (!o.noPreview) {

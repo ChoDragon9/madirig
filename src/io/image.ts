@@ -5,8 +5,9 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { Raster } from '../core/raster.js';
 
+/** 경로를 sharp에 바로 주면 webp는 파일을 연 채로 남겨서, 같은 이름으로 다시 써도 옛 그림이 나오고 Windows에서는 덮어쓰거나 지울 때 막힌다. 그래서 읽어서 준다. */
 export async function readRaster(path: string): Promise<Raster> {
-  const { data, info } = await sharp(path).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(await readFile(path)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { w: info.width, h: info.height, data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) };
 }
 
@@ -82,7 +83,7 @@ export async function sha256File(path: string): Promise<string> {
 }
 
 export async function imageInfo(path: string): Promise<{ width: number; height: number; pages: number; format: string }> {
-  const m = await sharp(path, { animated: true }).metadata();
+  const m = await sharp(await readFile(path), { animated: true }).metadata();
   return { width: m.width ?? 0, height: m.pageHeight ?? m.height ?? 0, pages: m.pages ?? 1, format: m.format ?? '' };
 }
 
