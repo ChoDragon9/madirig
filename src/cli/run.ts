@@ -333,11 +333,26 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     return tpl;
   };
   const blocking = firstQs.filter(q => q.type === 'name_parts' && q.blocking && !q.answered);
+  /** 파츠 그림에서 찾은 팔과 다리의 자리 (사전 검수에 넣는 꼴). */
+  const limbsOf = (a: Analysis, kind: 'arm' | 'leg'): LimbInput[] => SIDES.flatMap(sd => {
+    const lm = a[kind][sd], info = a.parts.get(`${kind}_${sd}`);
+    return lm && info && !a.shared.has(`${kind}_${sd}`) ? [{ name: `${kind}_${sd}`, id: info.named.id, side: sd, landmarks: lm }] : [];
+  });
+  const analyzeParts = (): Analysis => analyze(names.parts.map((n): PartInfo => ({ piece: split.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! })), { share: new Set(bodyRoster.filter(r => r.state === 'shared').map(r => r.name)), flipHands: new Set(names.parts.filter(p => p.role === 'hand' && wristFlipped(p.id)).map(p => p.name)) });
   if (blocking.length && !o.noAsk) {
+    // 이름을 묻느라 멈춰도 파츠 그림만으로 볼 수 있는 사전 검수는 해서 같이 알린다.
+    // 그림을 다시 받아야 하는 것을 이름에 답한 다음 실행에서야 알리면 한 번을 헛돈다. 기준 그림과 견주는 검사는 오래 걸리고 이름에 기대서, 이름을 정한 뒤에 한다.
+    const a = analyzeParts(), early = anatomyGate(handInputs(), limbsOf(a, 'arm'), limbsOf(a, 'leg'), answers.checks, { human, about });
+    await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, stage: 'before_names', verdict: early.verdict, hands_swapped: handsSwapped, items: early.items }, null, 1));
+    const bad = early.items.filter(i => i.blocking && i.verdict === 'fail'), hand = early.items.filter(i => i.check === 'hand_side' && i.blocking && i.verdict === 'unknown');
+    const said = ['파츠 이름에 답이 필요해서 리깅을 시작하지 않았어요.'];
+    if (bad.length) said.push(`파츠 그림만으로 먼저 본 사전 검수에서 불합격이 ${bad.length}건 있어요. ${bad.map(i => `${itemPartKo(i.part)}: ${i.why}`).join(' ')} 이름에 답해도 여기서 리깅이 막히고, 그림이 틀린 것이면 그 파츠를 다시 받아야 해요. 이름이 바뀌면 이 결과도 바뀔 수 있으니, 그 파츠의 이름이 맞는지 먼저 보세요. 다시 받는 요청서는 이름에 답한 다음 실행에서 나와요.`);
+    if (hand.length) said.push(`${hand.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 사용자가 확인해야 해요. 사용자에게 debug/hands.webp를 보여 주고, 정해 준 쪽을 --human-hand ${hand.map(i => `${i.id}=<right|left>`).join(',')}로 주세요.`);
+    said.push('그림을 보고 답할 나머지 질문은 이름을 정한 뒤에 물어요.');
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. --no-ask를 주면 지금 추정대로 끝까지 가요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(rosterTemplate(), null, 1));
     log('[run] 파츠 이름에 답이 필요해서 멈춰요');
-    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), show: [join(dir, 'debug', 'numbered.webp')], ...warned, reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
+    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), message: said.join(' '), anatomy: [...bad, ...hand].map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), show: [join(dir, 'debug', 'numbered.webp'), ...(hasHands && (bad.length || hand.length) ? [join(dir, 'debug', 'hands.webp')] : [])], ...warned, reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
     return EXIT.NEEDS_INPUT;
   }
   // 이름을 다 정하고도(또는 --no-ask로 묻지 않고) 부위가 없거나 겹치면 리깅하지 않는다.
@@ -363,15 +378,11 @@ export async function cmdRun(o: RunOptions): Promise<number> {
 
   // 분석과 자리 찾기.
   t = Date.now();
-  const infos: PartInfo[] = names.parts.map(n => ({ piece: split.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! }));
-  const analysis = analyze(infos, { share: new Set(bodyRoster.filter(r => r.state === 'shared').map(r => r.name)), flipHands: new Set(names.parts.filter(p => p.role === 'hand' && wristFlipped(p.id)).map(p => p.name)) });
+  const analysis = analyzeParts();
   if (!analysis.torso) { out({ status: 'error', error: '몸통 파츠를 찾지 못했어요. answers.json의 parts에서 몸통 번호에 torso를 지정해 주세요.', show: [join(dir, 'debug', 'numbered.webp')] }); return EXIT.ERROR; }
 
   // 해부학 사전 검수: 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 본다. 통과하지 못하면 리깅하지 않는다.
-  const limbIn = (kind: 'arm' | 'leg'): LimbInput[] => SIDES.flatMap(sd => {
-    const lm = analysis[kind][sd], info = analysis.parts.get(`${kind}_${sd}`);
-    return lm && info && !analysis.shared.has(`${kind}_${sd}`) ? [{ name: `${kind}_${sd}`, id: info.named.id, side: sd, landmarks: lm }] : [];
-  });
+  const limbIn = (kind: 'arm' | 'leg'): LimbInput[] => limbsOf(analysis, kind);
   /** 사전 검수를 통과하지 못했을 때: 답이 필요하면 needs_input으로, 정상이 아니면 blocked로 멈춘다. */
   const stopAtGate = async (gate: AnatomyResult, anatomy: { verdict: AnatomyResult['verdict']; hands_swapped: boolean; items: AnatomyResult['items'] }, extraShow: string[], placed: PlaceResult | null = null): Promise<number> => {
     // 모델과 답이 다르거나 다른 손을 기다리는 손도 물어본다.
