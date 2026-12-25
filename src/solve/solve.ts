@@ -128,6 +128,8 @@ export interface SolveOptions {
   dropped?: string[];
   /** 기준 그림에서 찾은 파츠의 배율 (몸통을 1로 보고)과 맞춤 점수. 손 크기를 정할 때 쓴다. */
   refScales?: Record<string, { score: number; scale: number }>;
+  /** 기준 그림에서 재서 이미 정한 배율의 파츠 (가9). 손목 폭에 맞춘다고 다시 바꾸지 않는다. */
+  fixedScales?: string[];
   /** 보고 답한 것 (answers.json의 checks). */
   answers?: Record<string, string | undefined>;
   /** 입력 그림의 지문. 그림이 바뀌면 앞서 보고 한 답은 쓰지 않는다. */
@@ -792,6 +794,7 @@ export class Solver {
     for (const side of SIDES) {
       const al = a.arm[side], hd = a.hand[side], name = `hand_${side}`;
       if (!al || !hd || a.shared.has(name)) continue;
+      if (this.opt.fixedScales?.includes(name)) { why.add('손 크기는 기준 그림에서 잰 대로'); continue; }
       const wp = al.distalWidth * (out[`arm_${side}`] ?? 1), s0 = out[name] ?? 1, wc = hd.wristWidth * s0, off = Math.abs(wp - wc) / Math.max(wp, wc);
       const log = (note: string): void => { if (scaleName) this.log({ phase: 'refine', scale: scaleName, joint: `wrist_${side}`, cue: '손 크기', score: 0, fails: [], note }); };
       let s1 = s0, because = '';
@@ -812,7 +815,7 @@ export class Solver {
     // 폭은 비슷해도 화면에서 1px 넘게 어긋날 수 있다. 눈에 띄지 않을 만큼만 손 크기를 바꿔 윤곽선을 잇는다.
     for (const side of SIDES) {
       const n = `hand_${side}`, s0 = out[n] ?? 1, joint = `wrist_${side}`;
-      if (!a.arm[side] || !a.hand[side] || a.shared.has(n)) continue;
+      if (!a.arm[side] || !a.hand[side] || a.shared.has(n) || this.opt.fixedScales?.includes(n)) continue;
       const picks = this.pool(joint, out, scaleName).slice(0, LOOK_AT);
       if (!picks.length || !picks[0].report.skin) continue;
       const h = this.heightOf(out), px = unitsPerScreenPx(h);

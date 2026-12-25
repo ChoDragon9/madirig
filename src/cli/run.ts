@@ -16,6 +16,7 @@ import { mirrorRaster } from '../core/raster.js';
 import { classifyHandSide, handDirection } from '../vision/handside.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
+import { SCALE_GAP, measureProportions } from '../solve/proportion.js';
 import { Solver, SolveResult, SolvedRig, pickOf } from '../solve/solve.js';
 import { RigidInput } from '../solve/checks.js';
 import { renderPreview, sideBySide, posesSheet, seamsSheet, bendsSheet, FrameSet } from '../render/preview.js';
@@ -482,10 +483,30 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     scaleSets.reference = place.scaleHints;
     scaleNotes.reference = `기준 그림의 비율로 (${Object.entries(place.scaleHints).filter(([k]) => !k.endsWith('_L')).map(([k, v]) => `${k.replace('_R', '')} ${v.toFixed(2)}배`).join(', ')})`;
   }
+  // 가9: 손이나 머리가 몸보다 크게 그려졌으면 기준 그림의 비율로 줄인다.
+  const proportion = measureProportions(analysis, place.placements, ref, skin, name);
+  if (proportion.measured.length) log(`[run] 배율 재기 (몸 = 1): ${proportion.measured.map(m => `${m.part} ${m.scale.toFixed(2)} (점수 ${m.score.toFixed(2)})`).join(', ')}`);
+  const bigger = proportion.measured.filter(m => m.scale > 1 + SCALE_GAP);
+  if (bigger.length) {
+    const what = bigger.map(m => `${m.part === 'head' ? '머리' : '손'} ${m.scale.toFixed(2)}배`).join(', ');
+    place.notes.push({ code: 'PART_SCALE', message: `기준 그림과 견주면 몸보다 작게 그려진 것으로 재졌어요: ${what} (가9, 차이 11% 넘음). 키우는 쪽은 잘못 재기 쉬워 고치지 않았어요. 미리보기에서 크기를 확인해 주세요.` });
+    log(`[run] 몸보다 작게 그려진 것으로 재짐, 고치지 않음: ${what}`);
+  }
+  if (Object.keys(proportion.fix).length) {
+    const what = Object.entries(proportion.fix).filter(([k]) => k !== 'hand_L' || proportion.fix.hand_R === undefined).map(([k, v]) => `${k === 'head' ? '머리' : '손'} ${v.toFixed(2)}배`).join(', ');
+    for (const set of Object.values(scaleSets)) {
+      // 손을 기준 그림에서 쟀으면, 틀에 맞춰 찾은 손에서 어림한 팔 배율도 버린다.
+      if (proportion.fix.hand_R !== undefined || proportion.fix.hand_L !== undefined) { delete set.arm_R; delete set.arm_L; }
+      Object.assign(set, proportion.fix);
+    }
+    for (const k of Object.keys(scaleNotes)) scaleNotes[k] = `${scaleNotes[k]}, 몸과 다른 배율로 그린 파츠를 기준 그림에 맞춤 (${what})`;
+    place.notes.push({ code: 'PART_SCALE', message: `파츠 시트에서 몸과 다른 배율로 그려진 것이 있어 기준 그림의 비율에 맞췄어요: ${what} (가9, 차이 11% 넘음). 미리보기에서 크기를 확인해 주세요.` });
+    log(`[run] 몸과 다른 배율로 그린 파츠를 기준 그림에 맞춤: ${what}`);
+  }
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
-    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     refView: { ref: refRaster, found: place.found, score: Object.fromEntries(Object.entries(place.matches).map(([n, m]) => [n, m.score])) },
     progress: m => log(`[solve] ${m}`),
   });

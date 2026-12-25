@@ -753,3 +753,38 @@ test('조사', () => {
   assert.equal(eulReul('prop_13'), 'prop_13을');
   assert.equal(waGwa('몸통'), '몸통과');
 });
+
+/** 1안의 배율. */
+async function scales(r: { dir: string; report: RunReport | null }): Promise<Record<string, number>> {
+  return JSON.parse(await readFile(join(r.dir, r.report!.candidates[0].files.rig), 'utf8')).meta.scale as Record<string, number>;
+}
+
+// 앞머리가 따로인 시트는 얼굴이 가려 재지 않는다. 긴 옷을 입혀 살은 얼굴과 손에만 남긴다.
+const BARE: PuppetOptions = { sleeves: true, creamClothes: true, omit: ['hair_front', 'hair_back'] };
+
+test('가9 파츠 배율: 손을 몸의 1.3배로 그린 시트는 손을 기준 그림의 크기로 줄인다', async () => {
+  const r = await run({ ...BARE, sheetHandScale: 1.3 }), m = await scales(r);
+  assert.ok(near(m.hand_R, 1 / 1.3, 0.1) && m.hand_R === m.hand_L, `손 배율 ${m.hand_R}, ${m.hand_L}`);
+  assert.ok(r.report!.problems.some(p => p.code === 'PART_SCALE'));
+});
+
+test('가9 파츠 배율: 머리를 몸의 1.3배로 그린 시트는 머리를 기준 그림의 크기로 줄인다', async () => {
+  const r = await run({ ...BARE, sheetHeadScale: 1.3 }), m = await scales(r);
+  assert.ok(near(m.head, 1 / 1.3, 0.1), `머리 배율 ${m.head}`);
+  assert.ok(r.report!.problems.some(p => p.code === 'PART_SCALE'));
+});
+
+test('가9 파츠 배율: 머리를 몸의 0.75배로 그린 시트는 키우지 않고 알려 주기만 한다', async () => {
+  const r = await run({ ...BARE, sheetHeadScale: 0.75 }), m = await scales(r);
+  assert.equal(m.head ?? 1, 1);
+  assert.ok(r.report!.problems.some(p => p.code === 'PART_SCALE'));
+});
+
+test('가9 파츠 배율: 모두 같은 배율로 그린 시트와, 앞머리가 얼굴을 가린 시트는 건드리지 않는다', async () => {
+  // 하나씩 돌린다 (run은 표준 출력을 가로챈다).
+  const same = await run(BARE), hidden = await run({ sleeves: true, sheetHeadScale: 0.75 });
+  for (const r of [same, hidden]) {
+    assert.ok(!r.report!.problems.some(p => p.code === 'PART_SCALE'));
+    assert.equal((await scales(r)).head ?? 1, 1);
+  }
+});

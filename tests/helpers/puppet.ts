@@ -61,6 +61,10 @@ export interface PuppetOptions {
   extraArm?: boolean;
   /** 몸통, 두 팔, 두 다리를 크림색 옷으로 덮는다. 살은 얼굴과 두 손에만 남는다 (맞는 그림: 긴 소매와 긴 바지). */
   creamClothes?: boolean;
+  /** 두 손만 시트에 이 배율로 그린다 (기준 그림은 그대로). 파츠마다 배율이 다른 시트. */
+  sheetHandScale?: number;
+  /** 머리만 시트에 이 배율로 그린다 (기준 그림은 그대로). 목 아래 끝은 제자리에 둔다. */
+  sheetHeadScale?: number;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
@@ -203,6 +207,13 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
   const img = newRaster(W, H, KEY);
   for (const name of partList(opts)) {
+    // 배율을 바꿔 그릴 때는 붙는 쪽 끝(손목, 목 아래)이 제자리에 있게 한다.
+    const k = /^hand_/.test(name) ? opts.sheetHandScale ?? 1 : name === 'head' ? opts.sheetHeadScale ?? 1 : 1;
+    if (k !== 1) {
+      const [ax, ay] = name === 'head' ? [170, 290] : [name === 'hand_R' ? 740 : 860, 412];
+      stamp(img, drawPart(name, opts, S * k, Math.ceil(W * Math.max(1, k)), Math.ceil(H * Math.max(1, k))), Math.round(ax * (1 - k) * S), Math.round(ay * (1 - k) * S));
+      continue;
+    }
     const part = drawPart(name, opts, S, W, H);
     if (name === 'arm_R' && opts.upsideDownArm) flipInPlace(part, true);
     if (opts.mirror?.includes(name)) flipInPlace(part, false);
