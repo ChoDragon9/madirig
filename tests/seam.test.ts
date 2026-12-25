@@ -124,6 +124,15 @@ test('다4 계단, 다7 색: 크림색이나 흰 소매를 살로 보지 않는�
   assert.equal(look({ shift: 9, parentColor: SHADE }).items.step.grade, 'error');
 });
 
+test('다4 계단, 다7 색: 그늘진 크림색 소매와 금색 소매는 색이 진해도 붉은 기가 없으면 살로 보지 않는다', () => {
+  // 실제 그림에서 살로 읽혀 맞는 시트를 떨어뜨린 소매 끝과 같은 색: 진하기는 살색의 0.7배에서 1.5배, 붉은 기는 0.2배 아래.
+  const SHADED_CREAM: RGBA = [205, 190, 165, 255], BEIGE: RGBA = [212, 196, 160, 255], GOLD: RGBA = [222, 196, 140, 255];
+  for (const parentColor of [SHADED_CREAM, BEIGE, GOLD]) {
+    const r = look({ shift: 9, parentColor, childInFront: false });
+    assert.equal(r.items.step.grade, 'info', `${parentColor}: ${r.items.step.text}`); assert.equal(r.items.color.grade, 'info', r.items.color.text); assert.ok(r.pass, JSON.stringify(r.fails));
+  }
+});
+
 test('다4 계단: 옆으로 옮기면 이어지는 관절은 얼마나 옮길지 알아낸다', () => {
   const { inp, height } = joint({ shift: 6 }), s = sideShift(measureStep(inp, height), 100)!;
   assert.ok(Math.abs(Math.abs(s.shift) - 6) < 1.2, `${s.shift}`); assert.ok(s.left < 1);

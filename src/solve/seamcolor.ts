@@ -37,9 +37,13 @@ export function sideColor(sample: (vx: number, vy: number) => [number, number, n
  * 두 쪽 다 살갗이면 색 차이, 아니면 null (옷과 살이 만나는 곳은 색이 다른 것이 정상).
  * 이것만으로 볼지 말지 정하면 안 된다: 목만 샛노랗게 그려지면 살색에서 멀어서 옷으로 보인다. 기준 그림에서 살갗인 자리면 리그의 색이 멀어도 견준다.
  */
-/** 받는 쪽(아래팔, 목)이 맨살인지. 크림색이나 흰 소매는 살색과의 차이는 작아도 색이 옅다 (가히리의 소매 6벌: 살색의 절반 아래). 그늘진 살은 어두워져도 색의 진하기가 남는다. */
+/**
+ * 받는 쪽(아래팔, 목)이 맨살인지. 크림색이나 흰 소매는 살색과의 차이는 작아도 색이 옅다. 그늘진 살은 어두워져도 색의 진하기가 남는다.
+ * 그늘진 크림색, 베이지색 소매는 색의 진하기만으로는 살과 비슷해서, 붉은 기(a*)도 그 캐릭터 살색의 PALE배는 되어야 살로 본다.
+ * 가히리 시트 18벌에서 잰 손목: 맨살은 살색의 0.86배에서 1.11배, 옅은 소매와 금색 소매는 0.62배 아래였다 (임시).
+ */
 export const bareSkin = (side: Lab | null, skin: Lab | null | undefined): boolean =>
-  !!side && !!skin && deltaE(side, skin) < SKIN_FAR && Math.hypot(side[1], side[2]) >= PALE * Math.hypot(skin[1], skin[2]);
+  !!side && !!skin && deltaE(side, skin) < SKIN_FAR && Math.hypot(side[1], side[2]) >= PALE * Math.hypot(skin[1], skin[2]) && side[1] >= PALE * skin[1];
 
 export function skinDelta(child: Lab | null, parent: Lab | null, skin: Lab | null): number | null {
   return child && parent && skin && deltaE(child, skin) < SKIN_FAR && deltaE(parent, skin) < SKIN_FAR ? deltaE(child, parent) : null;
