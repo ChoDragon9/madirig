@@ -56,6 +56,35 @@ export const BODY_NAMES = ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L'
 const hueDiff = (a: number, b: number): number => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 const within = (a: number, b: number, tol: number): boolean => Math.abs(a - b) / Math.max(a, b, 1e-9) <= tol;
 
+/** 이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮았다고 보는 범위. 팔다리는 짝을 찾을 때 쓰는 범위와 같다 (길이 15%, 넓이 28%, 폭 25%). 출처 없는 임시 값이고, 묻기만 정한다. */
+export const EXTRA_LIKE = { length: 0.15, area: 0.28, width: 0.25, handLength: 0.2, handSkin: 0.2 } as const;
+
+export interface ExtraPart { id: number; name: string; like: string; likeId: number }
+
+/**
+ * 더 있는 부위 (검사 기준표 가4의 "더 있지 않은가"): 이름 없는 조각(prop_번호) 가운데 이미 찾은 팔, 다리, 손과 모양과 크기가 닮은 것.
+ * 팔이 셋인 시트의 세 번째 팔은 이름 붙일 자리가 없어 소품이 되고, 그대로 두면 아무 말 없이 리깅된다.
+ * 사람이 이름을 붙인 소품(staff 등)은 보고 정한 것이라 따지지 않는다.
+ */
+export function extraParts(feats: PartFeatures[], parts: NamedPart[]): ExtraPart[] {
+  const f = new Map(feats.map(x => [x.id, x]));
+  const out: ExtraPart[] = [];
+  for (const p of parts) {
+    if (p.role !== 'prop' || !/^prop_\d+$/.test(p.name)) continue;
+    const a = f.get(p.id);
+    if (!a) continue;
+    for (const q of parts) {
+      const b = f.get(q.id);
+      if (!b || (q.role !== 'arm' && q.role !== 'leg' && q.role !== 'hand')) continue;
+      const like = q.role === 'hand'
+        ? within(a.area, b.area, EXTRA_LIKE.area) && within(a.length, b.length, EXTRA_LIKE.handLength) && Math.abs(a.skin - b.skin) <= EXTRA_LIKE.handSkin
+        : within(a.length, b.length, EXTRA_LIKE.length) && within(a.area, b.area, EXTRA_LIKE.area) && within(a.medianWidth, b.medianWidth, EXTRA_LIKE.width);
+      if (like) { out.push({ id: p.id, name: p.name, like: q.name, likeId: q.id }); break; }
+    }
+  }
+  return out;
+}
+
 export function nameParts(feats: PartFeatures[]): NamingResult {
   const named = new Map<number, NamedPart>();
   const free = (): PartFeatures[] => feats.filter(f => !named.has(f.id));

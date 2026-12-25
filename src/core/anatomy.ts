@@ -13,14 +13,15 @@ import { LimbLandmarks, HandLandmarks } from './landmarks.js';
 import { iGa } from './ko.js';
 import { checkLine, lookId } from './verdict.js';
 import type { CheckLine, Limit, Grade } from './verdict.js';
-import type { RosterEntry } from './naming.js';
+import type { RosterEntry, ExtraPart } from './naming.js';
+import { EXTRA_LIKE } from './naming.js';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
   /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
-  check: 'roster' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
+  check: 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
   part: string;
   id: number;
   verdict: Verdict;
@@ -188,6 +189,7 @@ const LIMITS = {
   handReversed: { value: HAND_REVERSED, unit: '도', about: '윤곽에서 찾은 손끝 방향과 모델이 찾은 방향이 벌어진 각도', source: '정의: 손끝이 팔 쪽을 보게 붙으면 틀렸다 (검사 기준표 나15)' },
   handWrist: { value: HAND_WRIST_WARN, unit: '도', about: '손끝 방향이 팔과 벌어져 붙은 각도 (넘으면 그림을 보고 답해야 합격)', source: '[15] AAOS 관절 가동 범위: 손목 굽힘 80도' },
   torsoMatch: { value: TORSO_MATCH, unit: '', about: '몸통이라고 이름 붙인 조각이 기준 그림에 맞은 점수', basis: '기준 그림에서 파츠를 찾았다고 치는 기존 값과 같음. 묻기만 정함' },
+  extraLike: { value: EXTRA_LIKE.area, unit: '', about: '이름 없는 조각이 팔, 다리, 손과 닮았다고 보는 범위 (넓이 28%, 길이 15%, 폭 25%)', basis: '팔다리의 짝을 찾을 때 쓰는 범위와 같음. 묻기만 정함' },
   handSeen: { value: HAND_SEEN, unit: '', about: '모델이 손으로 알아본 정도', basis: '손 49장 가운데 0.5 이상인 37장은 모두 손끝 방향이 60도 안으로 맞음 (직접 잰 값)' },
   armEndRatio: { value: ARM_END_RATIO, unit: '배', about: '팔 아래쪽 끝 폭 ÷ 위쪽 끝 폭', basis: '맞는 팔 0.47~1.25배, 루미노 팔을 뒤집으면 1.81배 (직접 잰 값)' },
   armTopWrist: { value: ARM_TOP_WRIST, unit: '배', about: '팔 위쪽 끝 폭 ÷ 손목 폭', basis: '맞는 팔 1.47배 이상, 뒤집은 팔 0.96배 (직접 잰 값)' },
@@ -207,17 +209,25 @@ const LOOK_TEXT: Record<string, string> = {
   '나7': '시트가 오른쪽을 보는지 가리지 못함',
   '나15': '손목을 맞는 끝에서 찾았는지 가리지 못함',
   '가5': '몸통이라고 이름 붙인 조각이 기준 그림에서 맞지 않고, 이름 없는 더 넓은 조각이 있음',
+  '가4': '이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮음',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
 
 /**
  * 눈으로 보고 답할 질문의 이름. 공통 틀의 lookId로 만든다: look_<표 번호>_<어디>_<지문>.
  * about은 입력 그림들의 지문이다. 파츠 그림이나 기준 그림이 바뀌면 이름이 달라져서, 옛 그림을 보고 한 답으로 새 그림이 통과하지 못한다.
  * where: 파츠 이름. 두 발끝(나4)은 'feet', 시트가 보는 쪽(나7)은 'sheet'.
+ * pieces: 그 질문이 본 조각의 번호. 답은 이름이 아니라 조각에 묶인다: 답한 뒤 parts에서 이름을 다른 조각으로 옮기면
+ * 질문 이름이 달라져서, 보지 않은 조각이 옛 답으로 통과하지 못한다. 파츠 하나를 묻는 질문은 그 조각 하나, 두 발끝과 보는 쪽은 두 다리 조각.
+ * 번호가 where에 이미 들어 있는 질문(hand_<번호>, wrist_<번호>, torso_<번호>)은 비워 둔다.
  */
-export function gateLookId(table: string, where: string, about = ''): string {
-  return lookId({ id: table, label: '', grade: 'ask', pass: false, text: LOOK_TEXT[table] ?? '', where, about });
+export function gateLookId(table: string, where: string, about = '', pieces: number[] = []): string {
+  return lookId({ id: table, label: '', grade: 'ask', pass: false, text: LOOK_TEXT[table] ?? '', where, about: boundAbout(about, pieces) });
+}
+/** 그림들의 지문에 조각 번호를 더한다 (번호는 작은 것부터). */
+function boundAbout(about: string, pieces: number[]): string {
+  return pieces.length ? `${about}#${[...pieces].sort((a, b) => a - b).join(',')}` : about;
 }
 
 /** 사전 검수의 결과를 공통 판정 틀의 줄 목록으로 낸다. judge(anatomyLines(결과), answers.checks)로 판정할 수 있다. */
@@ -259,6 +269,8 @@ export interface GateOptions {
   roster?: RosterEntry[];
   /** 몸통 이름이 의심스러운 까닭 (torsoDoubt의 결과). 주면 리깅하기 전에 몸통이 어느 조각인지 묻는다. */
   torsoDoubt?: TorsoDoubt;
+  /** 이미 찾은 팔, 다리, 손과 닮은 이름 없는 조각 (naming.ts의 extraParts). 주면 리깅하기 전에 부위가 더 그려진 시트인지 묻는다. */
+  extras?: ExtraPart[];
 }
 
 export interface TorsoDoubt { id: number; score: number; bigger: Array<{ id: number; name: string; times: number }> }
@@ -346,9 +358,11 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
    * 눈으로 보고 답하는 항목. 답이 ok면 통과, problem이면 불합격(막음), 답이 없으면 등급대로 남는다:
    * ask는 답이 있어야 리깅하고(막음), warn은 리깅은 하되 답이 있어야 합격한다.
    */
-  const look = (base: Omit<AnatomyItem, 'verdict' | 'why' | 'blocking'>, grade: 'ask' | 'warn', where: string, limits: Limit | Limit[] | undefined, o: { ask: string; openCode: string; open: string; ok: string; problemCode: string; problem: string }): void => {
+  const look = (base: Omit<AnatomyItem, 'verdict' | 'why' | 'blocking'>, grade: 'ask' | 'warn', where: string, limits: Limit | Limit[] | undefined, o: { ask: string; openCode: string; open: string; ok: string; problemCode: string; problem: string }, pieces?: number[]): void => {
     const table = base.table ?? CHECK_TABLE[base.check];
-    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' ? 'debug/reference.webp' : base.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', about: opts.about ?? '', limits });
+    // 답을 조각에 묶는다: 파츠 하나를 묻는 질문은 그 조각의 번호, 여러 조각을 묻는 질문은 넘겨받은 번호들.
+    const about = boundAbout(opts.about ?? '', pieces ?? (where === base.part ? [base.id] : []));
+    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' ? 'debug/reference.webp' : base.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', about, limits });
     const key = lookId(line);
     const ans = lookAnswer(checks, key);
     const measured = { ...base.measured, ...(ans ? { answer: ans } : {}) };
@@ -401,6 +415,17 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
         ok: '', problemCode: 'HAND_WRIST_UNSURE', problem: '',
       });
     }
+  }
+
+  // 더 있는 부위(가4): 이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮았으면, 부위가 하나 더 그려진 시트인지 묻는다 (--no-ask로도 못 건너뛴다).
+  for (const e of opts.extras ?? []) {
+    const kind = /^arm/.test(e.like) ? '팔' : /^leg/.test(e.like) ? '다리' : '손';
+    look({ check: 'extra_part', part: e.name, id: e.id, measured: { like: e.like, like_id: e.likeId }, table: '가4' }, 'ask', `extra_${e.id}`, LIMITS.extraLike, {
+      ask: `이름 없는 ${e.id}번 조각이 ${e.likeId}번 ${e.like}와 모양과 크기가 닮았어요. ${kind}이 하나 더 그려진 시트일 수 있어요. debug/numbered.webp를 보고, ${e.id}번이 ${kind}이 아니라 소품이면 ok, ${kind}이 하나 더 그려진 것이면 problem.`,
+      openCode: 'PART_EXTRA_UNSURE', open: `이름 없는 ${e.id}번 조각이 ${e.likeId}번 ${e.like}와 모양과 크기가 닮았어요. ${kind}이 하나 더 그려진 시트인지 그림을 보고 답해야 리깅해요.`,
+      ok: `${e.id}번 조각은 ${e.like}와 닮았지만, 그림을 보고 ${kind}이 아니라 소품이라고 답했어요.`,
+      problemCode: 'PART_EXTRA', problem: `그림을 보고 ${e.id}번 조각은 하나 더 그려진 ${kind}이라고 답했어요. 사람형 리그에는 ${kind}이 좌우 하나씩만 있어요. 쓰지 않을 ${kind}을 시트에서 빼고 다시 받거나, 쓸 조각이 이것이면 answers.json의 parts에서 이름을 바꿔 주세요.`,
+    });
   }
 
   // 몸통 이름(가5): 몸통이 기준 그림에서 맞지 않고 이름 없는 더 넓은 조각이 있으면, 리깅하기 전에 몸통이 어느 조각인지 묻는다.
@@ -475,6 +500,8 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
 
   // 발끝 방향(나4)과 보는 쪽(나7). 발끝 쪽이 또렷한 발(lean이 FOOT_CLEAR 이상)만 계산으로 판정하고, 둥근 발은 묻는다.
   const feet = legs.filter(l => l.landmarks.foot);
+  /** 두 발끝과 보는 쪽을 묻는 질문은 두 다리 조각에 묶는다. */
+  const legIds = legs.map(l => l.id);
   /** 발끝이 또렷이 오른쪽을 향한 다리: 이 다리는 좌우가 뒤집히지 않았다고 볼 수 있다. */
   const footRight = new Set<string>();
   if (legs.length === 2 && feet.length < 2) {
@@ -485,13 +512,13 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
       openCode: 'FOOT_DIR_UNSURE', open: `${names}에서 발을 찾지 못해 두 발끝이 같은 쪽을 향하는지 재지 못했어요. 그림을 보고 답해야 리깅해요.`,
       ok: '발을 찾지 못해 계산으로는 재지 못했고, 그림을 보고 두 발끝이 같은 쪽을 향한다고 답했어요.',
       problemCode: 'FOOT_BACKWARD', problem: `${names}: 그림을 보고 발끝이 다른 발과 반대쪽이거나 발이 없다고 답했어요. 발이 달린 다리를 발끝이 캐릭터가 보는 쪽을 향하게 다시 받아 주세요.`,
-    });
+    }, legIds);
     look({ check: 'facing', part: legs[0].name, id: legs[0].id, measured: { foot: 'not_found', facing: 'unknown' }, table: '나7' }, 'ask', 'sheet', GATE_LIMITS.footClear, {
       ask: `이 시트가 오른쪽을 보는 캐릭터가 맞나요? ${names}에서 발을 찾지 못해 발끝으로는 가리지 못했어요. debug/numbered.webp를 보고, 오른쪽을 보면 ok, 왼쪽을 보면 problem.`,
       openCode: 'FACING_UNSURE', open: `${names}에서 발을 찾지 못해 시트가 어느 쪽을 보는지 발끝으로는 가리지 못했어요. 그림을 보고 답해야 리깅해요.`,
       ok: '그림을 보고 오른쪽을 보는 시트라고 답했어요.',
       problemCode: 'FACING_LEFT', problem: '그림을 보고 왼쪽을 보는 시트라고 답했어요. 왼쪽을 보는 캐릭터로 그려진 시트예요. madirig는 오른쪽을 보는 그림만 리깅해요 (앞쪽 팔다리와 오른손, 왼손을 그 기준으로 정해요).',
-    });
+    }, legIds);
   }
   if (feet.length === 2) {
     const [a, b] = feet, fa = a.landmarks.foot!.forward, fb = b.landmarks.foot!.forward;
@@ -514,7 +541,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
         openCode: 'FOOT_DIR_UNSURE', open: `${bad.name}의 발끝이 다른 발과 반대쪽을 향해 보이지만 또렷하지 않아요 (또렷한 정도 ${badLean.toFixed(2)}, ${FOOT_BACKWARD_CLEAR} 미만). 두 발을 벌리고 선 그림일 수 있어, 그림을 보고 답해야 리깅해요.`,
         ok: '발끝이 서로 조금 다른 쪽을 향해 보였지만, 그림을 보고 뒤집힌 다리가 아니라고(벌리고 선 그림) 답했어요.',
         problemCode: 'FOOT_BACKWARD', problem: `${backward} 그림을 보고 그렇다고 답했어요.`,
-      });
+      }, legIds);
       footOk = items[items.length - 1].verdict === 'pass';
     } else if (clear) { footOk = true; for (const f of feet) items.push({ check: 'foot_dir', part: f.name, id: f.id, blocking: true, verdict: 'pass', measured: { forward: f.landmarks.foot!.forward, foot_lean: +leanOf(f).toFixed(2) }, table: '나4', why: f.landmarks.foot!.forward === 1 ? '발끝이 캐릭터가 보는 쪽(화면 오른쪽)을 향해요.' : '발끝이 화면 왼쪽을 향해요. 두 발이 같은 쪽이라 한쪽 다리만 뒤집힌 것은 아니에요.' }); }
     else {
@@ -523,7 +550,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
         openCode: 'FOOT_DIR_UNSURE', open: `발 모양이 좌우로 거의 같아서(또렷한 정도 ${lean.toFixed(2)}, ${FOOT_CLEAR} 이상이어야 계산으로 판정) 두 발끝이 같은 쪽을 향하는지 가리지 못했어요. 그림을 보고 답해야 리깅해요.`,
         ok: '발 모양이 둥글어 계산으로는 가리지 못했고, 그림을 보고 두 발끝이 같은 쪽을 향한다고 답했어요.',
         problemCode: 'FOOT_BACKWARD', problem: `${backward} 그림을 보고 그렇다고 답했어요.`,
-      });
+      }, legIds);
       footOk = items[items.length - 1].verdict === 'pass';
     }
     // 나7: 캐릭터가 오른쪽을 보는가. 발끝이 서로 다르면 나4가 먼저 가려야 해서 여기서는 따지지 않는다.
@@ -539,7 +566,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
         openCode: 'FACING_UNSURE', open: allLeft && clear ? `두 발끝이 모두 화면 왼쪽을 향해 보여요. 왼쪽을 보는 시트일 수 있어, 그림을 보고 답해야 리깅해요.` : `발 모양이 좌우로 거의 같아서 시트가 어느 쪽을 보는지 발끝으로는 가리지 못했어요. 그림을 보고 답해야 리깅해요.`,
         ok: '그림을 보고 오른쪽을 보는 시트라고 답했어요.',
         problemCode: 'FACING_LEFT', problem: `그림을 보고 왼쪽을 보는 시트라고 답했어요. ${leftWhy}`,
-      });
+      }, legIds);
       if (items[items.length - 1].verdict === 'pass' && footOk) for (const f of feet) footRight.add(f.name);
     } else items.push({ ...facing, blocking: true, verdict: 'pass', why: '두 발끝의 방향이 달라 보는 쪽은 발끝 검사에서 따로 가려요.' });
   }

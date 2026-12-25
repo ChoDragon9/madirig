@@ -46,6 +46,8 @@ export interface PuppetOptions {
   omit?: PuppetPart[];
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그리고, 시트에서 위아래를 뒤바꿔 놓는다 (어깨 쪽 끝이 아래로 간 망가뜨린 입력). */
   upsideDownArm?: boolean;
+  /** 팔을 하나 더 그린다 (팔이 셋인 시트). 뒤쪽 팔과 같은 그림을 시트의 빈 곳에 놓는다. 기준 그림에는 없다. */
+  extraArm?: boolean;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
@@ -180,6 +182,8 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
     if (opts.mirror?.includes(name)) flipInPlace(part, false);
     stamp(img, part, 0, 0);
   }
+  // 세 번째 팔: 손 아래, 뒤쪽 다리 오른쪽의 빈 곳.
+  if (opts.extraArm) stamp(img, drawPart('arm_L', opts, S, W, H), Math.round(290 * S), Math.round(300 * S));
   return img;
 }
 

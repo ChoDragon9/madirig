@@ -24,7 +24,17 @@ export const LOOKS_OK: Looks = {
 /** 시트와 기준 그림 파일에서 질문 이름을 만든다 (run이 만드는 이름과 같다). */
 export async function lookNames(looks: Looks, sheet: string, refPath: string | null): Promise<Record<string, string>> {
   const about = lookAbout([await sha256File(sheet)], refPath ? await sha256File(refPath) : '');
-  return Object.fromEntries(Object.entries(looks).map(([k, v]) => { const [table, where] = k.split(':'); return [gateLookId(table, where, about), v]; }));
+  // 답은 조각 번호에 묶인다. 인형의 파츠가 몇 번인지는 시트마다 달라서, 있을 만한 번호(1~24)를 모두 넣어 둔다:
+  // 파츠 하나를 묻는 질문은 번호 하나, 두 발끝(feet)과 보는 쪽(sheet)은 두 다리의 번호 쌍. 번호가 이름에 들어 있는 질문(hand_<번호> 등)은 그대로.
+  const ids = Array.from({ length: 24 }, (_, i) => i + 1);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(looks)) {
+    const [table, where] = k.split(':');
+    if (/_\d+$/.test(where)) out[gateLookId(table, where, about)] = v;
+    else if (where === 'feet' || where === 'sheet') { for (const a of ids) for (const b of ids) if (a < b) out[gateLookId(table, where, about, [a, b])] = v; }
+    else for (const id of ids) out[gateLookId(table, where, about, [id])] = v;
+  }
+  return out;
 }
 
 /** 답 파일을 dir에 쓰고 그 경로를 돌려준다. --answers로 넘긴다. */

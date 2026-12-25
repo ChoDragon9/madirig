@@ -5,7 +5,7 @@ import { loadInput } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
 import { findSkinReference, measurePart } from '../core/measure.js';
-import { nameParts, applyNameAnswers, NamingResult, roster, RosterEntry } from '../core/naming.js';
+import { nameParts, applyNameAnswers, NamingResult, roster, RosterEntry, extraParts } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
 import { anatomyGate, rosterItems, gateLookId, lookAnswer, torsoDoubt, HAND_SEEN, HAND_REVERSED, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
@@ -366,7 +366,10 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   };
 
   // 1) 그림만으로 볼 수 있는 것: 손 좌우, 팔꿈치가 꺾인 방향, 발끝 방향, 보는 쪽.
-  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { about, roster: bodyRoster });
+  // 더 있는 부위(가4): 이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮았으면 묻는다.
+  const extras = extraParts(feats, names.parts);
+  if (extras.length) log(`[run] 이미 찾은 부위와 닮은 이름 없는 조각이 있어요: ${extras.map(e => `${e.id}번(${e.like}와 닮음)`).join(', ')}`);
+  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { about, roster: bodyRoster, extras });
   let anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
   await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
   // 불합격이면 바로 멈춘다. 답이 필요한 것만 있으면 기준 그림과 견준 뒤에 한꺼번에 묻는다 (두 번 왕복하지 않게).
@@ -409,7 +412,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const areaOf = (id: number): number => split.parts.find(q => q.id === id)?.area ?? 0;
     const doubt = torsoDoubt(torsoNamed ? { id: torsoNamed.id, area: areaOf(torsoNamed.id), score: place.matches.torso?.score ?? 0 } : undefined, names.parts.filter(p => p.role === 'prop').map(p => ({ id: p.id, name: p.name, area: areaOf(p.id) })));
     if (doubt) log(`[run] 몸통 이름이 의심스러워요: ${doubt.id}번(맞춤 점수 ${doubt.score})보다 넓은 이름 없는 조각 ${doubt.bigger.map(b => `${b.id}번`).join(', ')}`);
-    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about, roster: bodyRoster, torsoDoubt: doubt });
+    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about, roster: bodyRoster, torsoDoubt: doubt, extras });
     anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
     if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp'], place);

@@ -8,7 +8,13 @@ import { explain } from '../src/core/problems.js';
 import { judge, lookId, isProvisional } from '../src/core/verdict.js';
 
 /** 질문 이름. 표 번호와 어디(파츠 이름, 두 발끝은 feet, 시트는 sheet)로 정해진다. */
-const L = gateLookId;
+/**
+ * 이 파일에서 쓰는 질문 이름. 답은 조각 번호에 묶인다 (run이 만드는 이름과 같은 규칙).
+ * 여기서 만드는 가짜 팔다리는 _R이 1번, _L이 2번이고, 기준 그림과 견준 결과(finding)는 모두 9번이다.
+ * 두 발끝(feet)과 보는 쪽(sheet)은 두 다리(1, 2번)에 묶이고, 번호가 이름에 들어 있는 질문(hand_5 등)은 따로 묶지 않는다.
+ */
+const piecesOf = (table: string, where: string): number[] => where === 'feet' || where === 'sheet' ? [1, 2] : /_\d+$/.test(where) ? [] : table === '나5' ? [9] : [where.endsWith('_R') ? 1 : 2];
+const L = (table: string, where: string, about = ''): string => gateLookId(table, where, about, piecesOf(table, where));
 
 interface LimbSpec { bend?: number; top?: number; bottom?: number; foot?: 1 | -1; lean?: number }
 /** 잰 값만으로 팔다리 하나를 만든다. bend는 굽은 각도(도, 팔은 양수가 거꾸로), top과 bottom은 두 끝의 폭. */
@@ -325,7 +331,7 @@ test('문제 코드 설명: 사전 검수가 내는 코드마다 뜻과 고치�
 test('질문 이름: 그림에 묶인다. 파츠 그림이나 기준 그림이 바뀌면 이름이 달라져 옛 답이 쓰이지 않는다', () => {
   const gate = (about: string, checks?: Record<string, string>) => anatomyGate([], [limb('arm_R', { bend: 15 })], [], checks, { about });
   const before = ans(gate('그림A'), 'arm_bend').look!;
-  assert.equal(before, gateLookId('나2', 'arm_R', '그림A'));
+  assert.equal(before, L('나2', 'arm_R', '그림A'));
   assert.match(before, /^look_나2_arm_R_[0-9a-z]{8}$/);
   // 같은 그림이면 이름이 같고, 그 이름으로 한 답이 쓰인다.
   assert.equal(ans(gate('그림A', { [before]: 'ok' }), 'arm_bend').verdict, 'pass');
@@ -334,8 +340,8 @@ test('질문 이름: 그림에 묶인다. 파츠 그림이나 기준 그림이 �
   assert.notEqual(ans(after, 'arm_bend').look, before);
   assert.equal(ans(after, 'arm_bend').verdict, 'unknown');
   // 다른 파츠, 다른 검사의 답도 쓰이지 않는다.
-  assert.notEqual(gateLookId('나2', 'arm_R', '그림A'), gateLookId('나2', 'arm_L', '그림A'));
-  assert.notEqual(gateLookId('나2', 'arm_R', '그림A'), gateLookId('나5', 'arm_R', '그림A'));
+  assert.notEqual(L('나2', 'arm_R', '그림A'), L('나2', 'arm_L', '그림A'));
+  assert.notEqual(L('나2', 'arm_R', '그림A'), L('나5', 'arm_R', '그림A'));
 });
 
 test('공통 판정 틀: 사전 검수의 줄을 judge에 넣으면 같은 판정이 나오고, 출처 없는 기준은 임시로 적힌다', () => {
@@ -470,4 +476,31 @@ test('가5 몸통 이름: 몸통이 기준 그림에서 맞지 않고 이름 없
   assert.match(ans(no, 'torso_name').why, /parts에서 진짜 몸통 조각에 torso라고 적고/);
   // 몸통 이름을 다른 조각으로 옮기면(번호가 바뀌면) 질문 이름도 바뀌어 옛 답이 쓰이지 않는다.
   assert.notEqual(L('가5', 'torso_9'), L('가5', 'torso_5'));
+});
+
+test('눈으로 본 답은 이름이 아니라 조각에 묶인다: 답한 뒤 이름을 다른 조각으로 옮기면 다시 묻는다', () => {
+  // 8번 조각을 arm_R이라고 부를 때 "같은 방향"이라고 답했다.
+  const unsure = (id: number): DirectionFinding => ({ ...finding('arm_R', 'unknown'), id });
+  const key8 = gateLookId('나5', 'arm_R', '그림A', [8]);
+  const asked = anatomyGate([], [], [], undefined, { direction: [unsure(8)], about: '그림A' });
+  assert.equal(ans(asked, 'direction').look, key8);
+  assert.equal(anatomyGate([], [], [], { [key8]: 'ok' }, { direction: [unsure(8)], about: '그림A' }).verdict, 'pass');
+  // 틀린 예: parts에서 이름을 바꿔 10번 조각이 arm_R이 됐다. 10번은 본 적이 없으니 옛 답으로 지나가면 안 된다.
+  const moved = anatomyGate([], [], [], { [key8]: 'ok' }, { direction: [unsure(10)], about: '그림A' });
+  assert.equal(moved.verdict, 'unknown');
+  assert.notEqual(ans(moved, 'direction').look, key8);
+  assert.equal(ans(moved, 'direction').look, gateLookId('나5', 'arm_R', '그림A', [10]));
+  // 팔꿈치 경고(나2)도 조각에 묶인다.
+  const arm = (id: number): LimbInput => ({ ...limb('arm_R', { bend: 14 }), id });
+  const k1 = ans(anatomyGate([], [arm(1)], [], undefined), 'arm_bend').look!;
+  assert.equal(ans(anatomyGate([], [arm(1)], [], { [k1]: 'ok' }), 'arm_bend').verdict, 'pass');
+  assert.equal(ans(anatomyGate([], [arm(4)], [], { [k1]: 'ok' }), 'arm_bend').verdict, 'unknown');
+  // 두 발끝 질문은 두 다리 조각에 묶인다: 두 다리의 이름만 서로 바꾸면(같은 두 조각) 답이 그대로 쓰이고, 다른 조각이 다리가 되면 다시 묻는다.
+  const legs = (r: number, l: number): LimbInput[] => [{ ...limb('leg_R', { foot: 1, lean: 0.05 }), id: r }, { ...limb('leg_L', { foot: 1, lean: 0.05 }), id: l }];
+  const feetKey = ans(anatomyGate([], [], legs(1, 2), undefined), 'foot_dir').look!;
+  assert.equal(feetKey, gateLookId('나4', 'feet', '', [1, 2]));
+  assert.equal(ans(anatomyGate([], [], legs(2, 1), { [feetKey]: 'ok' }), 'foot_dir').verdict, 'pass');
+  assert.equal(ans(anatomyGate([], [], legs(1, 7), { [feetKey]: 'ok' }), 'foot_dir').verdict, 'unknown');
+  // 번호가 이름에 들어 있는 질문은 그대로다.
+  assert.equal(gateLookId('나15', 'hand_5', '그림A'), gateLookId('나15', 'hand_5', '그림A', []));
 });

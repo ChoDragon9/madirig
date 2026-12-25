@@ -384,6 +384,48 @@ test('나15 손목: 그림을 보고 손목이 반대쪽 끝이라고 답하면 
   assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) > 20, `손목 자리 ${a} → ${b}`);
 });
 
+test('가4 더 있는 부위: 팔이 셋인 시트는 아무 말 없이 리깅하지 않고, 남는 조각이 팔인지 묻는다 (--no-ask로도 못 건너뛴다)', async () => {
+  const r = await run({ extraArm: true });
+  assert.equal(r.code, EXIT.NEEDS_INPUT);
+  assert.equal(r.out.reason, 'ANATOMY_CHECK_NEEDED');
+  const extra = (r.out.anatomy ?? []).filter(i => i.code === 'PART_EXTRA_UNSURE');
+  assert.equal(extra.length, 1);
+  assert.match(extra[0].why, /arm_[RL]와 모양과 크기가 닮았어요/);
+  assert.ok(!(await exists(join(r.dir, 'candidates'))), '답을 받기 전에는 리깅하지 않는다');
+  const q = JSON.parse(await readFile(join(r.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean }> };
+  const eq = q.questions.find(x => x.id.startsWith(`look_가4_extra_${extra[0].id}_`))!;
+  assert.ok(eq.blocking);
+  // 하나 더 그려진 팔이라고 답하면 막는다 (종료 4).
+  const answers = join(r.dir, 'extra.json');
+  await writeFile(answers, JSON.stringify({ checks: { [eq.id]: 'problem' } }));
+  const bad = await run({ extraArm: true }, { answers });
+  assert.equal(bad.code, EXIT.BLOCKED);
+  assert.ok(bad.report!.anatomy.items.some(i => i.code === 'PART_EXTRA'));
+});
+
+test('눈으로 본 답과 이름 바꾸기: 답한 뒤 parts에서 두 팔의 이름을 서로 바꾸면, 보지 않은 조각이 옛 답으로 통과하지 않고 다시 묻는다', async () => {
+  // 답 없이 돌려 질문을 받는다.
+  const a = await run({}, {}, 'puppet', {}, undefined, false);
+  assert.equal(a.code, EXIT.NEEDS_INPUT);
+  const tpl = JSON.parse(await readFile(join(a.dir, 'answers.template.json'), 'utf8')) as { checks: Record<string, string> };
+  const pj = JSON.parse(await readFile(join(a.dir, 'parts', 'parts.json'), 'utf8')) as { parts: Array<{ id: number; name: string }> };
+  const armKeys = Object.keys(tpl.checks).filter(k => /^look_나5_arm_[RL]_/.test(k));
+  assert.equal(armKeys.length, 2);
+  // 틀린 예: 모든 질문에 ok라고 답한 뒤, 두 팔의 이름만 서로 바꿔 다시 돌린다. 이제 arm_R은 본 적 없는 조각이다.
+  const checks = Object.fromEntries(Object.keys(tpl.checks).filter(k => k.startsWith('look_')).map(k => [k, 'ok']));
+  const swapped = Object.fromEntries(pj.parts.map(p => [String(p.id), p.name === 'arm_R' ? 'arm_L' : p.name === 'arm_L' ? 'arm_R' : p.name]));
+  const answers = join(a.dir, 'swapped.json');
+  await writeFile(answers, JSON.stringify({ parts: swapped, checks: { ...checks, hair: 'ok', view: 'ok' } }));
+  const c = await run({}, { answers }, 'puppet', {}, undefined, false);
+  assert.equal(c.code, EXIT.NEEDS_INPUT, '옛 답으로 지나가면 안 된다');
+  const q = JSON.parse(await readFile(join(c.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; answered?: boolean; blocking: boolean }> };
+  const again = q.questions.filter(x => /^look_나5_arm_[RL]_/.test(x.id));
+  assert.equal(again.length, 2);
+  assert.ok(again.every(x => !armKeys.includes(x.id) && !x.answered && x.blocking), '두 팔의 질문 이름이 달라져 다시 묻는다');
+  // 손목 질문은 처음부터 조각 번호로 물어서, 이름을 바꾸지 않은 손의 답은 그대로 쓰인다.
+  assert.deepEqual((c.out.anatomy ?? []).map(i => i.code), ['DIRECTION_UNSURE', 'DIRECTION_UNSURE']);
+});
+
 test('가5 몸통 이름: 뒷머리를 몸통이라고 부르고 진짜 몸통을 소품으로 두면, 리깅하지 않고 몸통이 어느 조각인지 묻는다', async () => {
   // 조각 번호를 알아낸다 (기준 그림 없이 돌리면 이름만 붙이고 바로 멈춘다).
   const first = await run({}, {}, 'puppet', null);
