@@ -41,9 +41,13 @@ export function sideColor(sample: (vx: number, vy: number) => [number, number, n
  * 받는 쪽(아래팔, 목)이 맨살인지. 크림색이나 흰 소매는 살색과의 차이는 작아도 색이 옅다. 그늘진 살은 어두워져도 색의 진하기가 남는다.
  * 그늘진 크림색, 베이지색 소매는 색의 진하기만으로는 살과 비슷해서, 붉은 기(a*)도 그 캐릭터 살색의 PALE배는 되어야 살로 본다.
  * 가히리 시트 18벌에서 잰 손목: 맨살은 살색의 0.86배에서 1.11배, 옅은 소매와 금색 소매는 0.62배 아래였다 (임시).
+ * 살색 자체에 붉은 기가 없는(a*가 0 이하) 캐릭터는 붉은 기로 가를 수 없어 이 조건을 보지 않는다. 그 캐릭터의 살색과 똑같은 색은 늘 맨살이다.
  */
 export const bareSkin = (side: Lab | null, skin: Lab | null | undefined): boolean =>
-  !!side && !!skin && deltaE(side, skin) < SKIN_FAR && Math.hypot(side[1], side[2]) >= PALE * Math.hypot(skin[1], skin[2]) && side[1] >= PALE * skin[1];
+  !!side && !!skin && nearSkin(side, skin) && Math.hypot(side[1], side[2]) >= PALE * Math.hypot(skin[1], skin[2]) && (skin[1] <= 0 || side[1] >= PALE * skin[1]);
+
+/** 살색에 가까운 색인지. 가까운데 bareSkin이 아니면 옷인지 살인지 확신하지 못하는 곳이라, 알림으로 넘기지 않고 보고 답하게 한다. */
+export const nearSkin = (side: Lab | null, skin: Lab | null | undefined): boolean => !!side && !!skin && deltaE(side, skin) < SKIN_FAR;
 
 export function skinDelta(child: Lab | null, parent: Lab | null, skin: Lab | null): number | null {
   return child && parent && skin && deltaE(child, skin) < SKIN_FAR && deltaE(parent, skin) < SKIN_FAR ? deltaE(child, parent) : null;

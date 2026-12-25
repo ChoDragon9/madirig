@@ -2,8 +2,7 @@ import { join, basename, extname } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { readRaster, writePng, writeWebp } from '../io/image.js';
 import { splitSheet } from '../core/split.js';
-import { findSkinReference, measurePart } from '../core/measure.js';
-import { nameParts } from '../core/naming.js';
+import { readParts } from '../core/naming.js';
 import { numberedSheet } from '../io/debug.js';
 import { out, log, EXIT } from './main.js';
 
@@ -13,9 +12,7 @@ export async function cmdSplit(input: string | undefined, outDir?: string): Prom
   log(`[split] ${input} 읽는 중`);
   const sheet = await readRaster(input);
   const split = splitSheet(sheet);
-  const skin = findSkinReference(split.parts);
-  const feats = split.parts.map(p => measurePart(p, skin));
-  const names = nameParts(feats);
+  const { feats, names } = readParts(split.parts);
   await mkdir(join(dir, 'parts'), { recursive: true });
   const labels = new Map(names.parts.map(n => [n.id, n.name]));
   for (const p of split.parts) await writePng(join(dir, 'parts', `${labels.get(p.id)}.png`), p.image);

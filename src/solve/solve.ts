@@ -47,6 +47,12 @@ export function widthSkin(p: PartPiece, profile: Profile, width: number, ref: La
   return n ? skin / n : 0;
 }
 
+/**
+ * 기준 그림과 닮음이 이 값보다 낮으면 알림으로 넘기지 않고 보고 답하게 한다 (출처 없는 임시 값이고, 묻기만 정한다).
+ * 가히리 시트에서 치마를 몸통이라고 부른 것이 0.12, 이름이 맞는 시트 가운데 가장 낮은 것이 0.39였다.
+ */
+export const LIKE_ASK = 0.25;
+
 export type Preset = 'balanced' | 'tight' | 'cue';
 export interface Variant { scale: string; preset: Preset; feet: 'drawn' | 'level' }
 
@@ -122,6 +128,8 @@ export interface SolveOptions {
   eye: { pending: number; failed: string[] };
   /** 붙일 곳을 믿을 만큼 가리지 못했는데 답도 없는 소품들 (한 줄 설명). 하나라도 있으면 합격으로 치지 않는다. */
   attachOpen?: string[];
+  /** 답을 받지 못한 이름 (확신이 낮은 몸 파츠, 이름 없는 소품). --no-ask로 끝까지 가도 하나라도 있으면 합격으로 치지 않는다. */
+  namesOpen?: string[];
   /** 사전 검수에서 경고로 남아 눈으로 보고 답해야 하는 것들 (기준표의 번호와 한 줄 설명). 하나라도 있으면 합격으로 치지 않는다. */
   reviewOpen?: Array<{ id: string; why: string }>;
   /** 답 파일이 일부러 리그에서 뺀 소품 (attach가 none). 이 밖의 소품이 리그에 들어가지 못했으면 합격으로 치지 않는다. */
@@ -624,7 +632,7 @@ export class Solver {
 
   /** 리그 전체를 보는 검사들. 하나에 함수 하나씩이다. 자기 검사만 고치면 된다. 해당이 없으면 null을 준다. */
   private globalChecks(built: Built, choice: RigChoice): GlobalItem[] {
-    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.proportion(built), this.likeness(built), this.props(built), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
+    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.proportion(built), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. */
@@ -724,7 +732,8 @@ export class Solver {
       }
       if (n) {
         const sim = 1 - sum / n;
-        return ({ key: 'reference', label: '기준 그림과 닮음', value: sim.toFixed(2), pass: sim >= 0.8, kind: 'info', id: '나14', detail: `기준 그림에서 찾은 파츠 중심과의 거리 (몸통 길이 대비): ${errs.join(', ')}. 기준 그림은 자세가 달라서 알림만 해요.` });
+        const off = sim < LIKE_ASK;
+        return ({ key: 'reference', label: '기준 그림과 닮음', value: sim.toFixed(2), pass: sim >= 0.8, kind: off ? 'fail' : 'info', id: '나14', ...(off ? { grade: 'ask' as const, provisional: true as const, code: 'REVIEW_NEEDED' } : {}), detail: `기준 그림에서 찾은 파츠 중심과의 거리 (몸통 길이 대비): ${errs.join(', ')}. ${off ? '아주 많이 달라요. 파츠 이름이 서로 바뀌었을 수 있으니(특히 몸통) debug/numbered.webp와 결과 그림을 보고 답해 주세요.' : '기준 그림은 자세가 달라서 알림만 해요.'}` });
       }
     }
     return null;
@@ -736,10 +745,17 @@ export class Solver {
     // 자리 찾기가 놓쳤더라도, 리그에 들어가지 못한 소품이 있으면 여기서 한 번 더 막는다.
     for (const u of built.unplaced) {
       if (this.opt.analysis.parts.get(u)?.named.role !== 'prop' || (this.opt.dropped ?? []).includes(u) || open.some(o => o.startsWith(`${u}:`))) continue;
-      open.push(`${u}: 붙일 곳이 없어 리그에 들어가지 못했어요. answers.json의 attach에 붙는 곳을 적어 주세요.`);
+      open.push(`${u}: 붙일 곳이 없어 리그에 들어가지 못했어요. questions.json의 attach 질문에 적힌 곳 가운데 하나를 answers.json의 attach에 적어 주세요 (none이면 리그에서 빼요).`);
     }
     if (open.length) return ({ key: 'attach', label: '소품을 붙일 곳', value: `확인 안 됨 ${open.length}건`, pass: false, kind: 'fail', id: '나8', grade: 'ask', code: 'ATTACH_UNSURE', settledAt: 'attach', detail: open.join(' / ') });
     return null;
+  }
+
+  /** 가5: 답하지 않은 이름 질문. 치마가 몸통으로 붙어도 리깅은 되므로, 이름을 확인하기 전에는 합격이 아니다. */
+  private unnamed(): GlobalItem | null {
+    const open = this.opt.namesOpen ?? [];
+    if (!open.length) return null;
+    return ({ key: 'names', label: '파츠 이름', value: `확인 안 됨 ${open.length}건`, pass: false, kind: 'fail', id: '가5', grade: 'ask', code: 'NAMES_UNSURE', settledAt: 'parts', detail: `${open.join(', ')}: debug/numbered.webp를 보고 answers.json의 parts에 번호마다 이름을 적어 주세요. 맞게 붙은 이름도 적어야 확인한 것으로 쳐요.` });
   }
 
   /** 사전 검수의 경고(나2, 나3): 리깅은 하지만, 그림을 보고 답하기 전에는 합격이 아니다. 답은 저마다 제 질문에 적는다. */

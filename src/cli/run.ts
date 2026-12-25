@@ -4,8 +4,7 @@ import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { loadInput } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
-import { findSkinReference, measurePart } from '../core/measure.js';
-import { nameParts, applyNameAnswers, NamingResult, roster, RosterEntry, extraParts } from '../core/naming.js';
+import { readParts, applyNameAnswers, NamingResult, roster, RosterEntry, extraParts } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
 import { anatomyGate, rosterItems, gateLookId, lookAnswer, torsoDoubt, HAND_SEEN, HAND_REVERSED, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
@@ -50,11 +49,21 @@ export function lookAbout(inputShas: string[], refSha: string): string {
 }
 
 /** 지금 상황에서 물어볼 것들을 만든다. */
+/**
+ * 답을 받지 못한 이름: 확신이 낮게 붙인 몸 파츠와 이름 없는 소품. 답으로 적은 파츠는 확신이 1이 되어 빠진다.
+ * 답 틀의 빈 parts({})는 답이 아니다. 남아 있으면 --no-ask로 끝까지 가도 합격으로 치지 않는다.
+ */
+function openNames(names: NamingResult, answers: Answers): number[] {
+  // 앞머리와 뒷머리는 제 질문(hair)에 답하면 확인한 것이다.
+  const hairSeen = answers.checks?.hair === 'ok' || answers.checks?.hair === 'swapped';
+  return names.parts.filter(p => (p.role !== 'prop' && p.confidence < 0.6 && !(hairSeen && /^hair_/.test(p.name))) || (/^prop_\d+$/.test(p.name) && !String(answers.parts?.[String(p.id)] ?? '').trim())).map(p => p.id);
+}
+
 function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResult | null, askHands: Set<number>, looks: AnatomyItem[] = [], rosterBad: RosterEntry[] = []): Question[] {
   const qs: Question[] = [];
   const has = (n: string): boolean => names.parts.some(p => p.name === n);
-  const props = names.parts.filter(p => p.role === 'prop' && /^prop_\d+$/.test(p.name));
-  const unsure = names.missing.length > 0 || names.minConfidence < 0.6 || props.length > 0 || rosterBad.length > 0;
+  const open = openNames(names, answers);
+  const unsure = names.missing.length > 0 || names.minConfidence < 0.6 || names.parts.some(p => p.role === 'prop' && /^prop_\d+$/.test(p.name)) || rosterBad.length > 0;
   const lost = rosterBad.filter(r => r.state === 'missing').map(r => r.name), twice = rosterBad.filter(r => r.state === 'duplicate').map(r => r.name);
   if (unsure) {
     const guess: Record<string, string> = {};
@@ -67,7 +76,7 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
       guess,
       detail: names.parts.map(p => ({ id: p.id, name: p.name, confidence: Math.round(p.confidence * 100) / 100, why: p.why })),
       allowed: ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back', '그 밖의 이름은 소품'],
-      answered: !!answers.parts && props.every(p => answers.parts![String(p.id)] !== undefined),
+      answered: !open.length,
     });
   }
   const check = (id: string, ask: string, options: string[], show: string): void => {
@@ -188,11 +197,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   t = Date.now();
   let answers: Answers = {};
   if (o.answers) answers = JSON.parse(await readFile(o.answers, 'utf8')) as Answers;
-  const skin = findSkinReference(split.parts);
-  const feats = split.parts.map(p => measurePart(p, skin));
-  let names = nameParts(feats);
   const hinted: Record<string, string> = { ...input.nameHints, ...(answers.parts ?? {}) };
-  if (Object.keys(hinted).length) names = applyNameAnswers(names, hinted);
+  const reading = readParts(split.parts, hinted), { skin, feats } = reading;
+  let names = reading.names;
   // 눈 확인 답에 따라 이름을 바꾼다 (이름이 틀렸던 것이지 그림 문제가 아니다).
   const swap = (a: string, b: string): void => {
     const pa = names.parts.find(p => p.name === a), pb = names.parts.find(p => p.name === b);
@@ -511,7 +518,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
-    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    namesOpen: openNames(names, answers).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     refView: { ref: refRaster, found: place.found, score: Object.fromEntries(Object.entries(place.matches).map(([n, m]) => [n, m.score])) },
     progress: m => log(`[solve] ${m}`),
   });

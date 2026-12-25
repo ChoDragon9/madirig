@@ -115,6 +115,11 @@ export function widthAt(p: Profile, t: number): number {
 
 /** 여러 파츠에 두루 나오는 밝은 살구색을 살색 기준으로 삼는다. */
 export function findSkinReference(parts: PartPiece[]): Lab | null {
+  return skinCandidates(parts)[0] ?? null;
+}
+
+/** 살색일 수 있는 색들 (두 파츠 이상에 나오는 것), 먼저 고를 차례대로. 첫 색으로 머리와 손을 못 찾으면 다음 색을 본다 (naming.ts의 readParts). */
+export function skinCandidates(parts: PartPiece[]): Lab[] {
   // 4비트 양자화 색상 칸마다, 그 칸이 15% 이상을 차지하는 파츠 수를 센다.
   const votes = new Map<number, { parts: number; share: number; r: number; g: number; b: number; n: number }>();
   for (const p of parts) {
@@ -142,15 +147,9 @@ export function findSkinReference(parts: PartPiece[]): Lab | null {
   }
   type Vote = { parts: number; share: number; r: number; g: number; b: number; n: number };
   const labOf = (v: Vote): Lab => rgbToLab(v.r / v.n, v.g / v.n, v.b / v.n);
-  const top = (list: Vote[]): Vote | null => {
-    let best: Vote | null = null;
-    for (const v of list) if (!best || v.parts > best.parts || (v.parts === best.parts && v.share > best.share)) best = v;
-    return best && best.parts >= 2 ? best : null;
-  };
   // 베이지색, 크림색 옷은 색상 범위로는 살색과 같고 여러 파츠에 두루 나온다. 살에는 붉은 기(a*)가 있으므로 그런 색을 먼저 고른다.
-  const all = [...votes.values()];
-  const best = top(all.filter(v => labOf(v)[1] >= SKIN_MIN_REDNESS)) ?? top(all);
-  return best ? labOf(best) : null;
+  const red = (v: Vote): number => (labOf(v)[1] >= SKIN_MIN_REDNESS ? 1 : 0);
+  return [...votes.values()].filter(v => v.parts >= 2).sort((a, b) => red(b) - red(a) || b.parts - a.parts || b.share - a.share).map(labOf);
 }
 
 /**

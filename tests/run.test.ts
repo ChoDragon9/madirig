@@ -647,6 +647,8 @@ test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합�
   // 기준 그림에서 못 찾은 소품은 붙는 곳을 적어도 놓을 수 없으므로, 된다고 안내하지 않는다.
   const said = await readFile(join(a.dir, 'REPORT.md'), 'utf8');
   assert.match(said, /놓을 자리를 알 수 없어요.*none/); assert.doesNotMatch(said, /붙는 곳을 적으면 확인됨/);
+  // 같은 보고서의 고치는 법도 반대로 말하지 않는다: 고를 곳이 none뿐인 소품에는 붙는 곳을 적으라고만 하지 않는다.
+  assert.match(said, /고를 수 있는 곳이 none뿐인 소품은 붙는 곳을 적어도 놓을 수 없/); assert.doesNotMatch(said, /적으세요\. 붙는 곳은 head/);
   // 2) 이름은 답했고 붙일 곳은 답하지 않았다: 리깅하지 않고 멈춘다.
   const t = JSON.parse(await readFile(join(a.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string>; attach: Record<string, string>; checks: Record<string, string> };
   for (const [id, name] of Object.entries(t.parts)) if (/^prop_/.test(name)) t.parts[id] = 'stick';
@@ -802,4 +804,36 @@ test('가9 파츠 배율: 모두 같은 배율로 그린 시트와, 앞머리가
     assert.equal((await scales(r)).head ?? 1, 1);
   }
   assert.ok(hidden.report!.problems.some(p => p.code === 'PART_SCALE_UNKNOWN'), '재지 않았으면 그렇게 알린다');
+});
+
+test('가5 이름: 답하지 않은 이름이 있으면 --no-ask로 끝까지 가도 합격이 아니고, 빈 parts는 답이 아니다. 답하면 풀린다', async () => {
+  const named = async (parts: Record<string, string>): ReturnType<typeof run> => {
+    const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
+    await writeFile(answers, JSON.stringify({ parts, checks: { ...SEEN, place_prop_11: 'ok' } }));
+    return run({ prop: true }, { answers });
+  };
+  // 틀린 예: 소품 이름을 하나도 답하지 않았다 (빈 parts, 빈 칸).
+  const unanswered: Array<Record<string, string>> = [{}, { '11': '' }];
+  for (const parts of unanswered) {
+    const r = await named(parts);
+    assert.equal(r.code, EXIT.REVIEW);
+    assert.ok(r.report!.candidates.every(c => !c.pass));
+    assert.ok(r.report!.problems.some(p => p.code === 'NAMES_UNSURE'));
+  }
+  const ok = await named({ '11': 'stick' });
+  assert.ok(!ok.report!.problems.some(p => p.code === 'NAMES_UNSURE'));
+  assert.ok(ok.report!.candidates[0].global.every(g => g.key !== 'names'));
+});
+
+test('가5 몸통 이름: 몸통과 뒷머리의 이름이 서로 바뀌어 기준 그림과 아주 다르면, 다른 답이 다 있어도 보고 답하기 전에는 합격이 아니다', async () => {
+  const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
+  // 틀린 예: 3번(뒷머리)을 몸통, 4번(몸통)을 뒷머리라고 답했다. 고치기 전에는 합격(종료 0)이 나왔다.
+  await writeFile(answers, JSON.stringify({ parts: { '3': 'torso', '4': 'hair_back' }, checks: SEEN }));
+  const r = await run({}, { answers });
+  assert.equal(r.code, EXIT.REVIEW);
+  assert.ok(r.report!.candidates.every(c => !c.pass));
+  assert.ok(r.report!.candidates[0].global.some(g => g.key === 'reference' && !g.pass && g.kind === 'fail'), JSON.stringify(r.report!.candidates[0].global));
+  // 바르게 붙은 인형에는 묻지 않는다.
+  const good = await run({});
+  assert.ok(good.report!.candidates[0].global.every(g => g.key !== 'reference' || g.kind === 'info'));
 });

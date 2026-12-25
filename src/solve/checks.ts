@@ -3,7 +3,7 @@ import { PartPiece } from '../core/split.js';
 import { Lab, deltaE } from '../core/color.js';
 import { JointPick, xfAbout, xfInvert, Xf } from '../core/assemble.js';
 import { CheckLine, Grade, Limit, isProvisional } from '../core/verdict.js';
-import { COLOR_LIMIT, bareSkin, sideColor, skinDelta } from './seamcolor.js';
+import { COLOR_LIMIT, bareSkin, nearSkin, sideColor, skinDelta } from './seamcolor.js';
 import { SEAM_LIMITS, HoleResult, StepResult, HOLE_SHORT_PX, MEASURE_ERROR_PX, measureHoles, measureStep } from './seam.js';
 
 export interface CheckItem {
@@ -52,6 +52,8 @@ export interface JointReport {
   skin?: boolean;
   /** 부모 쪽이 살갗인지 (소매 끝이면 거짓). */
   parentSkin?: boolean;
+  /** 받는 쪽이 살색에 가깝지만 맨살이라고 하기에는 옅다. 옷인지 살인지는 임시 값이 가른 것이라 알림으로 넘기지 않는다. */
+  parentDoubt?: boolean;
   /** 관절 양쪽 색의 차이 (ΔE). 살갗인지 가리지 않은 값이다. 한쪽이라도 못 쟀으면 없다. */
   tone?: number;
   /** 촘촘히 잰 값과, 구멍 없이 돌 수 있는 범위. inspectRigid를 거친 뒤에만 있다. */
@@ -261,7 +263,7 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
   const depth = Math.min(distTo(notP, n)[mid], distTo(notC, n)[mid]) / res / w;
 
   // 폭과 색.
-  let widthV = 0, colorV = 0, colorSkipped = true, tone: number | undefined, parentSkin = false;
+  let widthV = 0, colorV = 0, colorSkipped = true, tone: number | undefined, parentSkin = false, parentDoubt = false;
   if (inp.widths) {
     widthV = Math.abs(inp.widths.parent - inp.widths.child) / Math.max(inp.widths.parent, inp.widths.child, 1e-6);
     const side = (piece: PartPiece, toSheet: (x: number, y: number) => [number, number], dir: [number, number]): Lab | null => sideColor((vx, vy) => {
@@ -271,7 +273,7 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
       return [D[o], D[o + 1], D[o + 2]];
     }, w, dir);
     const lc = side(inp.child, (x, y) => xfInvert(cx, x, y), inp.childDir), lp = inp.parentDir ? side(inp.parent, (x, y) => [x / inp.parentScale, y / inp.parentScale], inp.parentDir) : null;
-    if (lc && lp) { tone = deltaE(lc, lp); parentSkin = bareSkin(lp, inp.skin); }
+    if (lc && lp) { tone = deltaE(lc, lp); parentSkin = bareSkin(lp, inp.skin); parentDoubt = !parentSkin && nearSkin(lp, inp.skin); }
     // 자리를 고를 때는 두 쪽 다 살색일 때만 색을 비교한다 (옷과 살이 만나는 곳은 색이 다른 게 정상).
     const dE = skinDelta(lc, lp, inp.skin);
     if (dE !== null) { colorV = dE; colorSkipped = false; }
@@ -296,7 +298,7 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
     score -= WEIGHT[k] * (Math.min(1, over) * 0.85 + within * 0.15 * (it.value <= it.limit ? 1 : 1));
   }
   score += (inp.pick.prior - 0.5) * 6;
-  return { joint: inp.name, kind: 'rigid', score: Math.max(0, Math.min(100, Math.round(score * 10) / 10)), ...settle(items), items, worstAngle, skin: !colorSkipped, ...(tone === undefined ? {} : { tone, parentSkin }), cue: inp.pick.cue,
+  return { joint: inp.name, kind: 'rigid', score: Math.max(0, Math.min(100, Math.round(score * 10) / 10)), ...settle(items), items, worstAngle, skin: !colorSkipped, ...(tone === undefined ? {} : { tone, parentSkin, parentDoubt }), cue: inp.pick.cue,
     depth: Math.round(depth * 1000) / 1000, coverParent: Math.round(coverP / Math.max(1, discN) * 1000) / 1000, coverChild: Math.round(coverC0 / Math.max(1, discN) * 1000) / 1000 };
 }
 
@@ -365,7 +367,9 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
   // 소매나 어깨처럼 한 파츠가 다른 파츠 위에 얹히는 곳은 원래 계단이 있어서 알리기만 한다.
   // 살갗끼리 만나는 곳인지는 기준 그림에서도 본다: 리그의 색만 보면 색이 많이 틀린 살갗을 옷으로 보고 지나친다.
   // 손목은 아래팔 쪽이 소매면 원래 다른 색이다 (기준 그림에서는 소매 위로 나온 손목 살이 그 자리를 덮는다).
-  const skinSeam = (kind === 'neck' || kind === 'wrist' && !!rep.parentSkin) && (!!rep.skin || typeof ref.color === 'number');
+  // 맨살이라고 하기에는 옅은 색(doubt)은 옷일 수도 살일 수도 있다. 임시 값 하나로 알림이 되어 합격하지 않게, 어긋나면 보고 답하게 한다.
+  const measured = !!rep.skin || typeof ref.color === 'number';
+  const skinSeam = (kind === 'neck' || kind === 'wrist' && !!rep.parentSkin) && measured, doubt = kind === 'wrist' && !!rep.parentDoubt && measured;
   if (kind === 'neck' || kind === 'wrist') {
     // 옆으로 밀린 것은 오류다. 폭이 달라 한쪽에 턱이 진 것은 맞는 그림(원래 벌어진 손)에도 있어서 확실히 넘을 때만 경고로 두고 보고 정한다.
     // 목은 양쪽이 다 목(폭이 비슷한 관)인 구간에서만 잰다. 턱이나 옷깃이 목을 덮은 그림에는 그런 구간이 없어서 윤곽선에 계단이 드러나는지 숫자로 알 수 없다.
@@ -373,11 +377,11 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
     const hidden = kind === 'neck' && step.tubeShift === null, lim = SEAM_LIMITS.step.value, covered = hidden && (step.shift ?? 0) >= lim, sh = (kind === 'neck' ? step.tubeShift : step.shift) ?? 0, s = sh >= lim, near = !s && sh >= lim - MEASURE_ERROR_PX, jut = !s && (step.px ?? 0) >= lim + MEASURE_ERROR_PX, n = near || jut;
     const v = near && !jut ? sh : Math.max(sh, step.px ?? 0), why = jut ? '폭이 달라서 생긴 턱이라' : `재는 오차 ${MEASURE_ERROR_PX}px 안이라`;
     items.step = seamItem('step', s ? sh : v, {
-      pass: hidden ? !covered : !s && !n, grade: !skinSeam || hidden && !covered ? 'info' : n || covered ? 'warn' : 'error',
+      pass: hidden ? !covered : !s && !n, grade: !skinSeam && !doubt || hidden && !covered ? 'info' : n || covered || doubt ? 'warn' : 'error',
       ...(step.px === null && !hidden ? { unjudged: '관절 둘레에서 두 파츠의 끝을 찾지 못해 윤곽선을 견주지 못했어요' } : {}),
-      text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
+      text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : doubt ? (s || n ? ' (옅은 옷인지 살갗인지 확신하지 못해 보고 정해야 해요)' : '') : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
     });
-    if (step.px === null && !skinSeam) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
+    if (step.px === null && !skinSeam && !doubt) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
   }
   // 관절점: 자식 파츠의 폭 가운데. 목과 손목은 부모 파츠의 폭 가운데도 본다. 어깨와 골반의 부모(몸통)는 기준 그림의 자리와 견줘야 한다.
   const w = Math.max(4, inp.width), offs: Array<[string, number]> = [];
@@ -392,7 +396,7 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
   // 색: 기준 그림의 같은 자리와 견준다. 잴 수 없으면 눈에 띄지 않을 만큼 같을 때만 통과시키고, 아니면 보고 정하게 한다.
   if (rep.tone !== undefined) {
     const v = rep.tone, r = ref.color, lim = COLOR_LIMIT.value + (r ?? 0);
-    items.color = !skinSeam ? seamItem('color', v, { pass: true, grade: 'info', limit: lim, text: `색 차이 ${v.toFixed(1)}. 한쪽이 옷이나 장갑이라 견주지 않고 알리기만 해요` })
+    items.color = !skinSeam && !doubt ? seamItem('color', v, { pass: true, grade: 'info', limit: lim, text: `색 차이 ${v.toFixed(1)}. 한쪽이 옷이나 장갑이라 견주지 않고 알리기만 해요` })
       : seamItem('color', v, { limit: Math.round(lim * 100) / 100, text: typeof r === 'number'
         ? `색 차이 ${v.toFixed(1)}, 기준 그림의 같은 자리는 ${r.toFixed(1)} (임시 기준: ${COLOR_LIMIT.value} 넘게 더 다르면 보고 정함)`
         : `색 차이 ${v.toFixed(1)}. 기준 그림에서는 이 자리를 잴 수 없었어요${v > lim ? '. 그림자로 그려진 것인지, 색이 다른 것인지 보고 정해야 해요' : ''}` });

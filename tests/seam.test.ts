@@ -119,19 +119,41 @@ test('다4 계단: 소매 끝처럼 옷이 얹히는 곳은 원래 계단이 있
   assert.equal(look({ name: 'shoulder_R', body: true, range: [-90, 45] }).items.step, undefined);
 });
 
-test('다4 계단, 다7 색: 크림색이나 흰 소매를 살로 보지 않는다. 그늘진 살은 살로 본다', () => {
+test('다4 계단, 다7 색: 크림색이나 흰 소매는 불합격시키지 않고 보고 답하게 한다. 그늘진 살은 살로 본다', () => {
   const CREAM: RGBA = [240, 228, 208, 255], WHITE: RGBA = [236, 236, 240, 255], SHADE: RGBA = [222, 178, 146, 255];
-  for (const parentColor of [CREAM, WHITE]) { const r = look({ shift: 9, parentColor, childInFront: false }); assert.equal(r.items.step.grade, 'info', r.items.step.text); assert.equal(r.items.color.grade, 'info', r.items.color.text); assert.ok(r.pass); }
+  // 살색에 가까운 크림색은 옷인지 살인지 확신하지 못해 묻고, 살색에서 먼 흰 소매는 옷이라 알리기만 한다.
+  for (const [parentColor, grade] of [[CREAM, 'warn'], [WHITE, 'info']] as const) { const r = look({ shift: 9, parentColor, childInFront: false }); assert.equal(r.items.step.grade, grade, r.items.step.text); assert.equal(r.parentSkin, false); assert.ok(r.pass, JSON.stringify(r.fails)); }
   assert.equal(look({ shift: 9, parentColor: SHADE }).items.step.grade, 'error');
 });
 
-test('다4 계단, 다7 색: 그늘진 크림색 소매와 금색 소매는 색이 진해도 붉은 기가 없으면 살로 보지 않는다', () => {
+test('다4 계단, 다7 색: 그늘진 크림색 소매와 금색 소매는 색이 진해도 붉은 기가 없으면 맨살로 치지 않아, 불합격이 아니라 보고 답하게 한다', () => {
   // 실제 그림에서 살로 읽혀 맞는 시트를 떨어뜨린 소매 끝과 같은 색: 진하기는 살색의 0.7배에서 1.5배, 붉은 기는 0.2배 아래.
   const SHADED_CREAM: RGBA = [205, 190, 165, 255], BEIGE: RGBA = [212, 196, 160, 255], GOLD: RGBA = [222, 196, 140, 255];
   for (const parentColor of [SHADED_CREAM, BEIGE, GOLD]) {
     const r = look({ shift: 9, parentColor, childInFront: false });
-    assert.equal(r.items.step.grade, 'info', `${parentColor}: ${r.items.step.text}`); assert.equal(r.items.color.grade, 'info', r.items.color.text); assert.ok(r.pass, JSON.stringify(r.fails));
+    assert.equal(r.items.step.grade, 'warn', `${parentColor}: ${r.items.step.text}`); assert.equal(r.parentSkin, false); assert.ok(r.pass, JSON.stringify(r.fails));
+    // 어긋남이 없으면 묻지 않는다.
+    assert.equal(look({ parentColor, childInFront: false }).items.step.pass, true);
   }
+});
+
+test('다4 계단: 붉은 기가 없는 누런 살의 캐릭터도 맨살이라, 옆으로 밀린 손은 불합격이다', () => {
+  const Y: RGBA = [234, 230, 180, 255], lab = rgbToLab(Y[0], Y[1], Y[2]);
+  assert.ok(lab[1] < 0, `a* ${lab[1]}`);
+  for (const [shift, pass] of [[0, true], [9, false]] as const) {
+    const { inp, height } = joint({ shift, parentColor: Y, childColor: Y }); inp.skin = lab;
+    const r = inspectRigid(checkRigidJoint(inp), inp, height, sweep(inp.range[0], inp.range[1], 15), KEEP_RANGE.wrist, {});
+    assert.equal(r.parentSkin, true); assert.equal(r.items.step.pass, pass, r.items.step.text);
+    if (!pass) assert.equal(r.items.step.grade, 'error');
+  }
+});
+
+test('다4 계단, 다7 색: 아래팔의 살만 누렇게 칠한 것은 옷으로 넘기지 않는다. 밀렸거나 색이 다르면 보고 답하게 한다', () => {
+  const YELLOWED: RGBA = [232, 208, 148, 255];
+  const still = look({ parentColor: YELLOWED }, { color: 0 });
+  assert.equal(still.items.color.pass, false, still.items.color.text); assert.equal(still.items.color.grade, 'warn');
+  const moved = look({ shift: 9, parentColor: YELLOWED }, { color: 0 });
+  assert.equal(moved.items.step.pass, false); assert.equal(moved.items.step.grade, 'warn', moved.items.step.text);
 });
 
 test('다4 계단: 옆으로 옮기면 이어지는 관절은 얼마나 옮길지 알아낸다', () => {

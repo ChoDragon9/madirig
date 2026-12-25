@@ -1,5 +1,7 @@
 // 파츠가 무엇인지 추정한다 (사람형). 파일 입출력 없음.
-import { PartFeatures } from './measure.js';
+import { PartFeatures, measurePart, skinCandidates } from './measure.js';
+import { PartPiece } from './split.js';
+import { Lab } from './color.js';
 
 export type Role = 'head' | 'torso' | 'arm' | 'hand' | 'leg' | 'hair_front' | 'hair_back' | 'prop';
 
@@ -189,6 +191,32 @@ export function nameParts(feats: PartFeatures[]): NamingResult {
   const parts = feats.map(f => named.get(f.id)!);
   const body = parts.filter(p => p.role !== 'prop');
   return { parts, missing, minConfidence: body.length ? Math.min(...body.map(p => p.confidence)) : 0 };
+}
+
+/** 머리와 두 손을 몇 개 찾았는지 (0에서 3). */
+const faceAndHands = (r: NamingResult): number => r.parts.filter(p => p.role === 'head').length + Math.min(2, r.parts.filter(p => p.role === 'hand').length);
+
+/**
+ * 살색을 고르면서 파츠를 재고 이름을 붙인다. 먼저 고른 색으로 머리와 두 손을 다 찾으면 그대로 쓰고, 못 찾으면 다른 후보 색 가운데 더 많이 찾는 것을 쓴다
+ * (살이 창백하면 붉은 기가 있는 가죽옷이 먼저 골라진다). 답 파일이 머리를 가리켰으면 그 파츠가 살색으로 보이는 색을 먼저 친다:
+ * 이름을 답으로 받아 리깅까지 가도 살색이 옷 색이면 손목 검사가 살을 옷으로 보고 지나친다.
+ */
+export function readParts(pieces: PartPiece[], hints: Record<string, string> = {}): { skin: Lab | null; feats: PartFeatures[]; names: NamingResult } {
+  const headId = Number(Object.keys(hints).find(k => String(hints[k]).trim() === 'head') ?? NaN);
+  const read = (skin: Lab | null) => {
+    const feats = pieces.map(p => measurePart(p, skin)), names = nameParts(feats);
+    // 머리에 살색이 30%는 있어야 그 색을 살색으로 친다 (nameParts가 머리를 고르는 값과 같다).
+    const face = (feats.find(f => f.id === headId)?.skin ?? 1) >= 0.3 ? 1 : 0;
+    return { skin, feats, names, face, found: faceAndHands(names) };
+  };
+  const cands: Array<Lab | null> = skinCandidates(pieces);
+  let best = read(cands[0] ?? null);
+  for (const c of cands.slice(1)) {
+    if (best.face && best.found === 3) break;
+    const next = read(c);
+    if (next.face > best.face || (next.face === best.face && next.found > best.found)) best = next;
+  }
+  return { skin: best.skin, feats: best.feats, names: Object.keys(hints).length ? applyNameAnswers(best.names, hints) : best.names };
 }
 
 function torsoScore(f: PartFeatures): number {

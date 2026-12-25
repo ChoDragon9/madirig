@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { drawPuppetSheet } from './helpers/puppet.js';
 import { splitSheet, estimateKey } from '../src/core/split.js';
 import { findSkinReference, measurePart, SKIN_MIN_REDNESS } from '../src/core/measure.js';
-import { nameParts, applyNameAnswers, BODY_NAMES, HAND_SLENDER } from '../src/core/naming.js';
+import { nameParts, readParts, applyNameAnswers, BODY_NAMES, HAND_SLENDER } from '../src/core/naming.js';
+import { rgbToLab, deltaE } from '../src/core/color.js';
 
 test('배경색을 테두리에서 찾는다', () => {
   const { key, uniform } = estimateKey(drawPuppetSheet());
@@ -71,4 +72,34 @@ test('소품은 prop_번호로 남고, 답 파일로 이름을 바꿀 수 있다
   assert.ok(prop && prop.name === `prop_${prop.id}`);
   const fixed = applyNameAnswers(names, { [String(prop.id)]: 'staff' });
   assert.equal(fixed.parts.find(p => p.id === prop.id)!.name, 'staff');
+});
+
+/** 가짜 시트의 색을 바꿔 칠한다 (창백한 살, 가죽옷 같은 다른 배색). */
+const repaint = (img: ReturnType<typeof drawPuppetSheet>, map: Array<[number[], number[]]>): void => {
+  for (let i = 0; i < img.data.length; i += 4) for (const [from, to] of map)
+    if (img.data[i] === from[0] && img.data[i + 1] === from[1] && img.data[i + 2] === from[2]) { [img.data[i], img.data[i + 1], img.data[i + 2]] = to; break; }
+};
+
+test('살색: 살이 창백하고 옷이 붉은 기 있는 가죽색이어도 머리와 두 손을 찾고, 살색을 옷 색으로 삼지 않는다', () => {
+  const SKIN = [248, 216, 184], SHIRT = [70, 110, 200], PALE_SKIN = [250, 236, 222], LEATHER = [176, 124, 86];
+  const img = drawPuppetSheet({ sleeves: true });
+  repaint(img, [[SKIN, PALE_SKIN], [SHIRT, LEATHER]]);
+  const split = splitSheet(img);
+  // 틀린 예가 되는지부터: 먼저 고르는 색은 붉은 기가 있는 가죽색이고, 그 색으로는 손을 못 찾는다.
+  const first = findSkinReference(split.parts)!;
+  assert.ok(first[1] >= SKIN_MIN_REDNESS, `${first}`);
+  assert.ok(nameParts(split.parts.map(p => measurePart(p, first))).missing.includes('hand'));
+  const pale = rgbToLab(PALE_SKIN[0], PALE_SKIN[1], PALE_SKIN[2]), leather = rgbToLab(LEATHER[0], LEATHER[1], LEATHER[2]);
+  const auto = readParts(split.parts);
+  assert.ok(deltaE(auto.skin!, pale) < 3, `${auto.skin}`);
+  assert.equal(auto.names.parts.filter(p => p.role === 'hand').length, 2);
+  // 이름을 모두 답으로 받아도 살색은 얼굴의 색이다. 가죽색을 살색으로 두면 손목에서 살을 옷으로 보고 밀린 손을 지나친다.
+  const answered = readParts(split.parts, Object.fromEntries(auto.names.parts.map(p => [String(p.id), p.name])));
+  assert.ok(deltaE(answered.skin!, pale) < 3, `${answered.skin}`);
+  assert.ok(deltaE(answered.skin!, leather) > 20);
+});
+
+test('살색: 보통 살색 인형은 먼저 고른 색을 그대로 쓴다', () => {
+  const split = splitSheet(drawPuppetSheet({ creamClothes: true }));
+  assert.deepEqual(readParts(split.parts).skin, findSkinReference(split.parts));
 });
