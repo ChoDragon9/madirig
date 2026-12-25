@@ -78,6 +78,8 @@ export interface RigidInput {
   widths?: { parent: number; child: number };
   /** 윤곽 검사를 건너뛴다. 목은 턱과 어깨 사이가 패인 것이 정상이라 뺀다. */
   skipContour?: boolean;
+  /** 부모의 끝이 소맷부리다. 소매는 손목보다 넓어서 끝이 손 둘레로 보이는 것이 맞는 그림이라, 다2를 알리기만 한다. */
+  cuff?: boolean;
   skin: Lab | null;
 }
 
@@ -284,7 +286,7 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
   const items: Record<string, CheckItem> = {
     // 성글게 잰 구멍: 자리를 고르는 데만 쓰고, 고른 뒤에 inspectRigid가 화면 px로 다시 잰다.
     gap: seamItem('gap', gapMax, { limit: LIMITS.gap }),
-    exposed: seamItem('exposed', expMax, { skipped: inp.childInFront && !inp.parentDir }),
+    exposed: seamItem('exposed', expMax, { skipped: inp.childInFront && !inp.parentDir, ...(inp.cuff ? { grade: 'info' as const, text: `소맷부리가 손 둘레로 폭²의 ${(expMax * 100).toFixed(1)}%만큼 보여요. 소매는 손목보다 넓은 것이 보통이라 알리기만 해요` } : {}) }),
     cover: seamItem('cover', cover),
     width: seamItem('width', widthV, { skipped: !inp.widths }),
     color: seamItem('color', colorV, { skipped: colorSkipped, limit: LIMITS.color }),
@@ -385,6 +387,7 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
       text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : doubt ? (s || n ? ' (옅은 옷인지 살갗인지 확신하지 못해 보고 정해야 해요)' : '') : kind === 'neck' && s ? ' (옷깃이나 목폴라의 색이 달라도 목이 옆으로 밀린 것일 수 있어 보고 정해야 해요)' : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
     });
     if (covered) { items.step.label = '가려서 보고 정해야 함'; items.step.unseen = true; }
+    if (doubt) items.step.unseen = true; // 옷일 수 있는 색이다. 답하기 전에 손을 다시 그리라고 하면 소매를 입은 맞는 그림에 엉뚱한 요청이 간다.
     if (step.px === null && !skinSeam && !doubt && !covered) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
   }
   // 관절점: 자식 파츠의 폭 가운데. 목과 손목은 부모 파츠의 폭 가운데도 본다. 어깨와 골반의 부모(몸통)는 기준 그림의 자리와 견줘야 한다.
@@ -404,6 +407,7 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
       : seamItem('color', v, { limit: Math.round(lim * 100) / 100, text: typeof r === 'number'
         ? `색 차이 ${v.toFixed(1)}, 기준 그림의 같은 자리는 ${r.toFixed(1)} (임시 기준: ${COLOR_LIMIT.value} 넘게 더 다르면 보고 정함)`
         : `색 차이 ${v.toFixed(1)}. 기준 그림에서는 이 자리를 잴 수 없었어요${v > lim ? '. 그림자로 그려진 것인지, 색이 다른 것인지 보고 정해야 해요' : ''}` });
+    if (doubt) items.color.unseen = true;
   }
   return { ...rep, items, ...settle(items), fine: { hole, step, range } };
 }

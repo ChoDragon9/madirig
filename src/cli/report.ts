@@ -121,7 +121,7 @@ export function lineProblems(r: Pick<SolvedRig, 'lines' | 'judged'>, id: number,
     out[notice ? 'notices' : 'problems'].push({
       code: l.code, title: d.title, kind: l.grade === 'info' ? 'info' : lim ? 'parts' : d.kind, where: l.where ?? l.label, candidate: id,
       detail: `${l.where ? `${l.label}: ` : ''}${l.unjudged ? `재지 못했어요. ${l.unjudged}` : l.text}${state === 'cleared' ? '. 보고 괜찮다고 답했어요' : state === 'rejected' ? '. 보고 문제가 있다고 답했어요' : ''}${lim ? (lim.mixed ? `. 이 관절은 자리를 ${lim.attempts}번 바꿔 봤지만 걸린 것이 없는 자리가 없었어요. 그림을 고쳐야 해요` : `. 이 관절은 좋은 자리 ${lim.attempts}곳이 모두 이 항목에서 걸렸어요. 그림을 고쳐야 해요`) : ''}${width ? `. 두 파츠의 폭도 달라요: ${width.text}` : ''}.`,
-      fix: notice ? '' : l.unseen && state !== 'rejected' ? 'seams.webp에서 목이 어긋나 보이는지 보고, questions.json의 질문에 ok나 problem으로 답하세요. 답하기 전에는 그림을 고치지 마세요.' : lim ? 'fix-guide 폴더의 수정 가이드를 보세요.' : d.fix,
+      fix: notice ? '' : l.unseen && state !== 'rejected' ? `seams.webp에서 ${l.where ?? '이 관절'}이 이상해 보이는지 보고, questions.json의 질문에 ok나 problem으로 답하세요. 답하기 전에는 그림을 고치지 마세요.` : lim ? 'fix-guide 폴더의 수정 가이드를 보세요.' : d.fix,
     });
   }
   return out;

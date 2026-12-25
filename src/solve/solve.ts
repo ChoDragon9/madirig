@@ -12,7 +12,7 @@ import { measureStep, StepResult } from './seam.js';
 import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, sweep, flippedAt } from './meshcheck.js';
 import { restLine } from './restcheck.js';
 import { contactLines } from './contact.js';
-import { LIKE_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
+import { LIKE_LIMIT, evenAnkles, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx, toScreenPx } from '../core/screen.js';
@@ -87,6 +87,8 @@ export interface GlobalItem {
   detail: string;
   /** 기준표의 번호와 판정. 판정이 없으면 fail은 오류, info는 알림이다. */
   id?: string; grade?: Grade;
+  /** 나11: 기준을 넘은 뼈의 이름. 수정 요청서가 떨어진 쌍만 고르는 데 쓴다. */
+  over?: string[];
   /** 잰 기준. 하나라도 출처가 없으면 결과 줄이 임시로 적힌다. */
   limits?: Limit[];
   /** 출처 없는 기준. */
@@ -275,7 +277,7 @@ export class Solver {
       return {
         name: joint, parent: arm.piece, parentScale: sa, child: hand.piece, childScale: sh, childRot: rot, pick,
         width: Math.min(hd.wristWidth * sh, al.distalWidth * sa), childInFront: true, childDir: [al.profile.ux, al.profile.uy], parentDir: [-al.profile.ux, -al.profile.uy],
-        range: [...JOINT_RANGE.wrist], widths: { parent: al.distalWidth * sa, child: hd.wristWidth * sh }, skipContour: this.sleeve(side), skin: this.opt.skin,
+        range: [...JOINT_RANGE.wrist], widths: { parent: al.distalWidth * sa, child: hd.wristWidth * sh }, skipContour: this.sleeve(side), cuff: this.cuffed(side), skin: this.opt.skin,
       };
     }
     if (kind === 'hip') {
@@ -481,6 +483,8 @@ export class Solver {
       const kn = this.pickBend(o.knee[side], v.preset); if (kn) choice.knee[side] = kn;
       const an = this.pickBend(o.ankle[side], v.preset); if (an) choice.ankle[side] = an;
     }
+    // 무릎의 비율은 발목 자리에서 재므로 발목을 먼저 맞춘다.
+    this.levelAnkles(choice, v.scale);
     this.symmetrise(choice, v.scale);
     if (v.preset === 'high' || v.preset === 'low') for (const kind of ['elbow', 'knee'] as const) this.shiftBend(choice, kind, PRESET_MOVE[v.preset], v.preset === 'high' ? '위로 옮긴 안' : '아래로 옮긴 안');
 
@@ -666,6 +670,21 @@ export class Solver {
     const t0 = profileCoords(lm.profile, prox.child[0], prox.child[1])[0], wr = choice.wrist[side];
     const t1 = kind === 'elbow' ? (wr ? profileCoords(lm.profile, wr.parent[0], wr.parent[1])[0] : lm.profile.L - 1) + (a.hand[side]?.stubLength ?? 0) * 0.45 : choice.ankle[side]?.t ?? lm.profile.L * 0.8;
     return { bend, p: lm.profile, t0, t1 };
+  }
+
+  /** 좌우 발목을 다리 길이의 같은 비율 자리에 놓는다. 한쪽만 바짓단이나 장화 윗단을 발목으로 잡으면 두 정강이의 길이가 크게 달라진다. */
+  private levelAnkles(choice: RigChoice, scaleName: string): void {
+    const a = this.opt.analysis, R = a.leg.R, L = a.leg.L, r = choice.ankle.R, l = choice.ankle.L;
+    if (!R || !L || !r || !l) return;
+    const up = (p: Profile, t: number): number => (p.L - 1 - t) / p.L, spots = (p: Profile, c: Array<{ t?: number; prior: number }>) => c.flatMap(q => (q.t === undefined ? [] : [{ up: up(p, q.t), prior: q.prior }]));
+    const h = evenAnkles([{ up: up(R.profile, r.t), prior: r.prior }, { up: up(L.profile, l.t), prior: l.prior }], [spots(R.profile, R.dist), spots(L.profile, L.dist)]);
+    if (h === null) return;
+    for (const [side, p, old] of [['R', R.profile, r], ['L', L.profile, l]] as Array<[Side, Profile, BendPick]>) {
+      if (Math.abs(up(p, old.t) - h) < 1e-6) continue;
+      const t = p.L - 1 - h * p.L, [x, y] = profilePoint(p, t);
+      choice.ankle[side] = { t, x, y, cue: `${old.cue} (좌우 같은 비율로 맞춤)`, prior: old.prior };
+      this.log({ phase: 'symmetry', scale: scaleName, joint: `ankle_${side}`, cue: old.cue, score: 0, fails: [], note: `발목 높이를 다리 길이의 ${(up(p, old.t) * 100).toFixed(1)}%에서 ${(h * 100).toFixed(1)}%로 옮김` });
+    }
   }
 
   /** 좌우의 굽는 자리를 같은 비율로 맞춘다. */
@@ -898,12 +917,21 @@ export class Solver {
     return { scale: out, why: [...why].join(', ') };
   }
 
-  /** 팔 끝이 소매인지: 살색을 알고, 팔 끝이나 손목 끝, 또는 팔의 폭을 잰 자리의 절반 넘게가 살색이 아니다. */
+  private cuffs = new Map<Side, boolean>();
+  /** 팔 끝이 옷인지 (소맷부리): 팔 끝이나 팔의 폭을 잰 자리의 절반 넘게가 살색이 아니다. 살색을 찾지 못한 그림은 온통 옷이나 갑옷이라 옷으로 본다. */
+  private cuffed(side: Side): boolean {
+    const a = this.opt.analysis, arm = a.parts.get(`arm_${side}`), al = a.arm[side], ref = this.opt.skin, had = this.cuffs.get(side);
+    if (had !== undefined) return had;
+    if (!arm || !al) return false;
+    const v = !ref || endSkin(arm.piece, [al.profile.ux, al.profile.uy], al.distalWidth, ref) < 0.5 || widthSkin(arm.piece, al.profile, al.distalWidth, ref) < 0.5;
+    this.cuffs.set(side, v); return v;
+  }
+
+  /** 손목이 옷에 덮였는지: 팔 끝이 소매이거나 손목 끝이 장갑이다. 그러면 폭과 윤곽을 살갗끼리처럼 맞추지 않는다. */
   private sleeve(side: Side): boolean {
-    const a = this.opt.analysis, arm = a.parts.get(`arm_${side}`), hand = a.parts.get(`hand_${side}`), al = a.arm[side], hd = a.hand[side], ref = this.opt.skin;
-    if (!ref || !arm || !hand || !al || !hd) return false;
-    return endSkin(arm.piece, [al.profile.ux, al.profile.uy], al.distalWidth, ref) < 0.5 || widthSkin(arm.piece, al.profile, al.distalWidth, ref) < 0.5
-      || endSkin(hand.piece, [-hd.dir[0], -hd.dir[1]], hd.wristWidth, ref) < 0.5;
+    const a = this.opt.analysis, hand = a.parts.get(`hand_${side}`), hd = a.hand[side], ref = this.opt.skin;
+    if (!a.parts.has(`arm_${side}`) || !a.arm[side] || !hand || !hd) return false;
+    return this.cuffed(side) || !ref || endSkin(hand.piece, [-hd.dir[0], -hd.dir[1]], hd.wristWidth, ref) < 0.5;
   }
 
   /**

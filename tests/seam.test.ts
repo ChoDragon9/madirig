@@ -265,3 +265,23 @@ test('손 크기: 소매 끝에 살 그루터기가 조금 나온 팔은 폭을 
   assert.ok(c.end >= 0.5, `끝만 보면 살이다: ${c.end}`); assert.ok(c.width < 0.5, `폭을 잰 자리는 소매다: ${c.width}`);
   assert.ok(b.end >= 0.5 && b.width >= 0.5, `맨팔은 둘 다 살이다: ${b.end}, ${b.width}`);
 });
+
+test('다2 소맷부리: 손목보다 넓은 소매가 손 둘레로 보이는 것은 알리기만 하고, 살갗인 팔 끝이 보이면 여전히 보고 답하게 한다', () => {
+  // 손목보다 두 배 넓은 팔 끝. 소매라면 맞는 그림이고, 맨살이면 팔 끝이 삐져나온 것이다.
+  const wide = joint({ childW: 50, parentColor: CLOTH }).inp, bare = joint({ childW: 50 }).inp;
+  const cuff = checkRigidJoint({ ...wide, cuff: true }), was = checkRigidJoint(wide), skin = checkRigidJoint(bare);
+  assert.ok(was.fails.includes('END_EXPOSED'), '예전에는 소매도 걸렸다');
+  assert.equal(cuff.items.exposed.grade, 'info'); assert.equal(cuff.items.exposed.value, was.items.exposed.value); assert.ok(!cuff.fails.includes('END_EXPOSED')); assert.match(cuff.items.exposed.text!, /소맷부리/);
+  assert.equal(skin.items.exposed.grade, 'warn'); assert.ok(skin.fails.includes('END_EXPOSED'));
+});
+
+test('다7 소매일 수 있는 옅은 색: 색이 달라도 보고 문제라고 답하기 전에는 그림을 다시 그리라고 하지 않는다', () => {
+  // 그늘진 크림색 소매 끝과 살갗인 손. 맨살이라고 하기에는 옅어서 도구가 옷인지 살인지 정하지 못한다.
+  const at = (c: RGBA): JointReport => { const { inp, height } = joint({ parentColor: c }); return inspectRigid(checkRigidJoint(inp), inp, height, [-45, 0, 45], [-35, 35]); };
+  const pale = at([226, 214, 196, 255]);
+  assert.equal(pale.parentDoubt, true, '틀린 예가 정말 헷갈리는 색인지');
+  assert.equal(pale.items.color.grade, 'warn'); assert.equal(pale.items.color.pass, false); assert.equal(pale.items.color.unseen, true);
+  // 살갗끼리 색이 다른 것은 그대로 그림 문제다.
+  const skin = at([236, 190, 160, 255]);
+  assert.equal(skin.parentSkin, true); assert.equal(skin.items.color.pass, false); assert.equal(skin.items.color.unseen, undefined);
+});

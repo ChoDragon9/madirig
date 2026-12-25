@@ -39,9 +39,41 @@ export function symmetryCheck(pairs: Array<{ label: string; r: number; l: number
   const art = over.filter(p => (p.drawn ?? 0) > 0.03 && p.d < (p.drawn ?? 0) + 0.04).map(p => p.label);
   return {
     key: 'symmetry', label: '좌우 뼈 길이 차', value: ds.map(p => `${p.label} ${(p.d * 100).toFixed(1)}%`).join(', '), pass: !over.length,
-    kind: 'fail', id: '나11', grade: 'warn', limits: [SYMMETRY_LIMIT], code: 'ASYMMETRY',
+    kind: 'fail', id: '나11', grade: 'warn', limits: [SYMMETRY_LIMIT], code: 'ASYMMETRY', over: over.map(p => p.label),
     detail: `임시 기준은 ${pct(SYMMETRY_LIMIT.value)} 이하예요.${art.length ? ` ${art.join(', ')}의 차이는 파츠 그림의 길이가 좌우로 달라서 생겼어요. 3/4 옆모습의 먼 쪽이라 짧게 그린 것이면 괜찮아요.` : ''}`,
   };
+}
+
+/**
+ * 좌우 길이 차에서 떨어진 쌍 가운데, 그림을 다시 받아야 하는 팔다리와 짧은 쪽.
+ * 뼈 길이가 떨어진 쌍(over)만 본다: 아래팔이 떨어졌는데 다리 그림의 길이도 다르다고 다리를 다시 그리라고 하지 않는다.
+ * 파츠 그림의 길이가 기준 안에서 같으면 그림이 아니라 관절 자리의 문제라 요청하지 않는다. drawn은 배율을 먹인 파츠의 길이.
+ */
+export function shortLimbs(over: string[], drawn: Record<'arm' | 'leg', { R: number; L: number } | null>): Array<{ kind: 'arm' | 'leg'; short: 'R' | 'L'; diff: number }> {
+  const names = { arm: ['위팔', '아래팔'], leg: ['허벅지', '정강이'] };
+  return (['arm', 'leg'] as const).flatMap(kind => {
+    const d = drawn[kind]; if (!d || !d.R || !d.L || !over.some(l => names[kind].includes(l))) return [];
+    const diff = Math.abs(d.R - d.L) / Math.max(d.R, d.L);
+    return diff <= SYMMETRY_LIMIT.value ? [] : [{ kind, short: d.R < d.L ? 'R' as const : 'L' as const, diff }];
+  });
+}
+
+/** 좌우 발목의 높이가 이만큼(다리 길이의 몫) 넘게 다르면 같은 비율 자리로 맞춘다. 정강이 길이로는 4%쯤이다 (잠정. 자리를 고를 때만 쓰고 합격을 정하지 않는다). */
+export const ANKLE_APART = 0.015;
+/** 두 다리의 발목 후보가 이 안에서 가까우면 같은 자리를 찾은 것으로 본다 (잠정. 자리를 고를 때만 쓴다). */
+export const ANKLE_NEAR = 0.03;
+export interface AnkleSpot { /** 바닥에서 잰 높이 ÷ 다리 길이. */ up: number; prior: number }
+/**
+ * 좌우 발목이 놓일 같은 높이 (다리 길이의 몫). 이미 비슷하면 null.
+ * 한쪽이 바짓단이나 장화 윗단을 발목으로 잡은 것이면 가운데 값은 두 쪽 다 틀리게 한다. 그래서 두 다리의 후보 가운데 높이가 서로 맞는 짝을 찾아
+ * 그 짝에서 더 믿을 만한 쪽의 높이를 쓰고, 맞는 짝이 없으면 고른 두 자리 가운데 더 믿을 만한 쪽(같으면 낮은 쪽)을 따른다.
+ */
+export function evenAnkles(picked: [AnkleSpot, AnkleSpot], all: [AnkleSpot[], AnkleSpot[]]): number | null {
+  if (Math.abs(picked[0].up - picked[1].up) <= ANKLE_APART) return null;
+  const surer = (a: AnkleSpot, b: AnkleSpot): number => (a.prior !== b.prior ? (a.prior > b.prior ? a.up : b.up) : Math.min(a.up, b.up));
+  let best: [AnkleSpot, AnkleSpot] | null = null;
+  for (const a of [picked[0], ...all[0]]) for (const b of [picked[1], ...all[1]]) if (Math.abs(a.up - b.up) <= ANKLE_NEAR && (!best || a.prior + b.prior > best[0].prior + best[1].prior + 1e-9)) best = [a, b];
+  return surer(...(best ?? picked));
 }
 
 /** 나12: 두 발바닥의 높이 차. */

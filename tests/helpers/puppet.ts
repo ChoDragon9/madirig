@@ -1,5 +1,5 @@
 // 테스트용 가짜 파츠 시트와 가짜 기준 그림(조립된 전신 그림)을 그린다. 실제 그림 없이도 테스트가 돌게 하려는 것.
-import { Raster, newRaster, fillCircle, strokeLine, RGBA, mirrorRaster } from '../../src/core/raster.js';
+import { Raster, newRaster, fillCircle, fillRect, strokeLine, RGBA, mirrorRaster } from '../../src/core/raster.js';
 
 export const KEY: RGBA = [255, 0, 255, 255];
 const INK: RGBA = [60, 40, 30, 255];
@@ -66,6 +66,11 @@ export interface PuppetOptions {
   redFarArm?: boolean;
   /** 시트에서 두 팔의 자리를 서로 바꿔 그린다 (망가뜨린 입력: 왼쪽 그림이 R이 되므로 두 이름이 바뀐다). 기준 그림은 바르다. */
   swapArms?: boolean;
+  /**
+   * 두 다리를 긴 바지와 신발로 그린다 (맞는 그림). 앞쪽 신발은 옆을, 뒤쪽 신발은 거의 앞을 보고, 뒤쪽 바지는 종아리에서 잘록하다가 바짓단이 벌어진다.
+   * 신발의 높이는 두 다리가 같은데, 뒤쪽 다리에서는 바지의 잘록한 곳을 발목으로 찾게 된다.
+   */
+  trousers?: boolean;
   /** 두 손만 시트에 이 배율로 그린다 (기준 그림은 그대로). 파츠마다 배율이 다른 시트. */
   sheetHandScale?: number;
   /** 앞쪽 손(R)만 시트에 이 배율로 그린다. */
@@ -159,6 +164,15 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     if (opts.thumbs) dot(x + 30, 478, 13, skin);
     // 그루터기 끝은 평평하게
     for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 30) * S, yy * S, (x + 30) * S, yy * S, 2 * S, KEY);
+  } else if ((name === 'leg_R' || name === 'leg_L') && opts.trousers) {
+    const x = first ? 430 : 600, y0 = 665, len = 320, k = len / 600, hem = 0.86, pinch = first ? 34 : 25, flare = first ? 9 : 25, toe = first ? 85 : 20;
+    const mix = (a: number, b: number, t: number): number => a + (b - a) * Math.max(0, Math.min(1, t));
+    for (let y = 0; y < len * S; y++) {
+      const t = y / (len * S), d = 54 - t * 600, e = (t - hem) / (0.95 - hem);
+      const half = t < 0.09 ? Math.sqrt(Math.max(1, 54 * 54 - d * d)) : t < 0.72 ? mix(54, pinch, (t - 0.09) / 0.63) : mix(pinch, pinch + flare, (t - 0.72) / (hem - 0.72));
+      const back = t < hem ? half : pinch + 3, front = t < hem ? half : pinch + 4 + toe * Math.min(1, e * e);
+      fillRect(img, Math.round((x - back * k) * S), Math.round(y0 * S) + y, Math.round((back + front) * k * S), 1, t < hem ? PANTS : BOOT);
+    }
   } else if (name === 'leg_R' || name === 'leg_L') {
     // 다리: 살색 다리와 장화
     const x = first ? 430 : 600;
@@ -273,7 +287,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, trousers: opts.trousers, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;

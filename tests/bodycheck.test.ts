@@ -1,7 +1,7 @@
 // 나10~나14: 몸 비율 검사. 기준표의 틀린 예와 맞는 예, 그리고 경계를 값만 넣어 시험한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FEET_LIMIT, HEADS_LIMITS, LIKE_LIMIT, RATIO_LIMITS, SYMMETRY_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from '../src/solve/bodycheck.js';
+import { FEET_LIMIT, HEADS_LIMITS, LIKE_LIMIT, RATIO_LIMITS, SYMMETRY_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck, shortLimbs, evenAnkles } from '../src/solve/bodycheck.js';
 import { LIKE_ASK, type GlobalItem } from '../src/solve/solve.js';
 import { checkLine, isProvisional, judge } from '../src/core/verdict.js';
 
@@ -76,4 +76,30 @@ test('나10~나14 기준값: 출처가 있는 것은 등신의 아래 한계 하
   assert.equal(isProvisional(HEADS_LIMITS.min), false);
   for (const l of [RATIO_LIMITS.min, RATIO_LIMITS.max, SYMMETRY_LIMIT, FEET_LIMIT, HEADS_LIMITS.max, LIKE_LIMIT]) assert.ok(isProvisional(l), l.about);
   for (const g of [ratioCheck([{ label: '팔 R', up: 1, lo: 1 }])!, symmetryCheck([{ label: '위팔', r: 1, l: 1 }])!, feetCheck(0, 0, 1), headsCheck(5, 1)]) assert.ok(g.limits!.some(isProvisional), g.id);
+});
+
+test('좌우 길이 차 요청서: 떨어진 쌍의 그림만 고르고, 다른 팔다리의 길이가 달라도 고르지 않는다', () => {
+  // 팔이 떨어졌고 다리 그림도 12% 다르다. 다리뼈는 기준 안이라 다리를 늘려 그리라고 하면 엉뚱한 요청이다.
+  const arms = symmetryCheck([{ label: '위팔', r: 100, l: 101 }, { label: '아래팔', r: 80, l: 100 }, { label: '허벅지', r: 200, l: 205 }, { label: '정강이', r: 200, l: 205 }])!;
+  assert.deepEqual(arms.over, ['아래팔']);
+  const legs = { R: 440, L: 500 };
+  assert.deepEqual(shortLimbs(arms.over!, { arm: { R: 200, L: 240 }, leg: legs }).map(q => [q.kind, q.short]), [['arm', 'R']]);
+  // 팔 그림의 길이가 같으면 관절 자리의 문제다: 팔도 다리도 요청하지 않는다.
+  assert.deepEqual(shortLimbs(arms.over!, { arm: { R: 240, L: 240 }, leg: legs }), []);
+  // 다리가 떨어졌으면 다리를 고른다.
+  assert.deepEqual(shortLimbs(['정강이'], { arm: { R: 200, L: 240 }, leg: legs }).map(q => [q.kind, q.short]), [['leg', 'R']]);
+  assert.deepEqual(shortLimbs([], { arm: { R: 200, L: 240 }, leg: legs }), []);
+});
+
+test('좌우 발목: 한쪽만 바짓단에서 찾았으면 서로 맞는 높이로 맞추고, 이미 비슷하면 건드리지 않는다', () => {
+  const shoe = { up: 0.106, prior: 0.8 }, hem = { up: 0.211, prior: 0.5 }, low = { up: 0.109, prior: 0.45 };
+  // 가운데 값(0.16)이 아니라, 두 다리의 후보가 만나는 높이를 쓴다.
+  assert.equal(evenAnkles([shoe, hem], [[shoe], [hem, low]]), 0.106);
+  assert.equal(evenAnkles([hem, shoe], [[hem, low], [shoe]]), 0.106);
+  // 믿는 정도가 높아도, 반대쪽 다리에 맞는 후보가 없는 자리는 고르지 않는다.
+  assert.equal(evenAnkles([shoe, { up: 0.3, prior: 0.95 }], [[shoe], [low]]), 0.106);
+  assert.equal(evenAnkles([shoe, { up: 0.118, prior: 0.8 }], [[shoe], []]), null);
+  // 맞는 짝이 없으면 더 믿을 만한 쪽, 같으면 낮은 쪽.
+  assert.equal(evenAnkles([shoe, hem], [[shoe], [hem]]), 0.106);
+  assert.equal(evenAnkles([{ up: 0.25, prior: 0.5 }, { up: 0.1, prior: 0.5 }], [[], []]), 0.1);
 });

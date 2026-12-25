@@ -1,6 +1,6 @@
 // 수정 가이드: 리깅으로 못 고치는 그림 문제를, 그림을 다시 받기 위한 요청서(md + 그림 + zip)로 만든다.
 // 그림 문제를 리그에서 몰래 때우지 않는다는 것이 이 도구의 약속이다.
-import { SYMMETRY_LIMIT } from '../solve/bodycheck.js';
+import { SYMMETRY_LIMIT, shortLimbs } from '../solve/bodycheck.js';
 import { join, basename, extname } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { Raster, newRaster, blit, blendPixel, strokeCircle, strokeLine } from '../core/raster.js';
@@ -258,14 +258,11 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
 
   // 좌우 한 쌍의 길이가 크게 달라 좌우 뼈 길이 검사에서 떨어진 경우: 짧은 쪽을 다시 받는다.
   const best = solved?.rigs[0];
-  if (best && best.global.some(g => g.key === 'symmetry' && !g.pass)) {
-    for (const [kind, limb] of [['arm', a.analysis.arm], ['leg', a.analysis.leg]] as Array<['arm' | 'leg', typeof a.analysis.arm]>) {
-      const lr = limb.R?.profile.L, ll = limb.L?.profile.L;
-      if (!lr || !ll) continue;
-      const sr = lr * (best.choice.scale[`${kind}_R`] ?? 1), sl = ll * (best.choice.scale[`${kind}_L`] ?? 1);
-      const diff = Math.abs(sr - sl) / Math.max(sr, sl);
-      if (diff <= SYMMETRY_LIMIT.value) continue;
-      const short = sr < sl ? 'R' : 'L', long = short === 'R' ? 'L' : 'R';
+  const uneven = best?.global.find(g => g.key === 'symmetry' && !g.pass);
+  if (best && uneven) {
+    const drawn = (kind: 'arm' | 'leg'): { R: number; L: number } => { const at = (s: 'R' | 'L'): number => (a.analysis[kind][s]?.profile.L ?? 0) * (best.choice.scale[`${kind}_${s}`] ?? 1); return { R: at('R'), L: at('L') }; };
+    for (const { kind, short, diff } of shortLimbs(uneven.over ?? [], { arm: drawn('arm'), leg: drawn('leg') })) {
+      const lr = a.analysis[kind].R!.profile.L, ll = a.analysis[kind].L!.profile.L, { R: sr, L: sl } = drawn(kind), long = short === 'R' ? 'L' : 'R';
       const part = `${kind}_${short}`, other = `${kind}_${long}`;
       const nowLen = Math.round(short === 'R' ? lr : ll), wantLen = Math.round((short === 'R' ? sl : sr) / (best.choice.scale[part] ?? 1));
       const now = await putPart('지금', part), oth = await putPart('참조', other);
