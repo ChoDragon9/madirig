@@ -82,6 +82,8 @@ export interface SolveOptions {
   eye: { pending: number; failed: string[] };
   /** 붙일 곳을 믿을 만큼 가리지 못했는데 답도 없는 소품들 (한 줄 설명). 하나라도 있으면 합격으로 치지 않는다. */
   attachOpen?: string[];
+  /** 사전 검수에서 경고로 남아 눈으로 보고 답해야 하는 것들 (한 줄 설명). 하나라도 있으면 합격으로 치지 않는다. */
+  reviewOpen?: string[];
   /** 답 파일이 일부러 리그에서 뺀 소품 (attach가 none). 이 밖의 소품이 리그에 들어가지 못했으면 합격으로 치지 않는다. */
   dropped?: string[];
   /** 기준 그림에서 찾은 파츠의 배율 (몸통을 1로 보고)과 맞춤 점수. 손 크기를 정할 때 쓴다. */
@@ -463,6 +465,9 @@ export class Solver {
       open.push(`${u}: 붙일 곳이 없어 리그에 들어가지 못했어요.`);
     }
     if (open.length) items.push({ key: 'attach', label: '소품을 붙일 곳', value: `확인 안 됨 ${open.length}건`, pass: false, kind: 'fail', code: 'ATTACH_UNSURE', detail: `${open.join(' / ')} answers.json의 attach에 붙는 곳을 적으면 확인됨으로 바뀌어요.` });
+    // 사전 검수의 경고: 그림을 보고 답하기 전에는 합격이 아니다.
+    const review = this.opt.reviewOpen ?? [];
+    if (review.length) items.push({ key: 'review', label: '눈으로 확인할 경고', value: `답 없음 ${review.length}건`, pass: false, kind: 'fail', code: 'REVIEW_NEEDED', detail: `${review.join(' / ')} questions.json의 질문에 답하면 합격을 가릴 수 있어요.` });
     // 눈 확인.
     const eye = this.opt.eye;
     if (eye.failed.length) items.push({ key: 'eye', label: '눈 확인', value: `문제 ${eye.failed.length}건`, pass: false, kind: 'fail', code: 'EYE_CHECK_FAILED', detail: eye.failed.join(' / ') });

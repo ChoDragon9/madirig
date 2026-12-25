@@ -19,16 +19,16 @@ madirig는 계산을 하고, 눈으로 봐야 하는 판단은 비서에게 물�
 2. 실행: `node bin/madirig.js run <파츠 이미지> --ref <전신 그림> --out <폴더>`
    - 표준 출력의 마지막 줄이 결과 JSON이에요. 진행 글은 표준 오류로 나와요.
 3. 종료 코드를 봐요.
-   - **3 (needs_input):** 답이 필요해서 멈췄어요. 리깅 결과는 없어요. `reason`이 `REFERENCE_NEEDED`면 기준 그림이 없는 것이니 사용자에게 받아요. `ANATOMY_CHECK_NEEDED`면 손 질문이에요: `debug/hands.webp`를 크게 보고 아래 "손 눈 확인하는 법"대로 답해요. `ATTACH_UNSURE`면 소품을 붙일 곳을 가리지 못한 것이에요: `debug/reference.webp`와 기준 그림을 보고 `attach_<소품>` 질문에 답해요 (아래 "답 파일"의 `attach`). 그 밖에는 `questions.json`의 질문을 읽고 `show`에 적힌 그림(`debug/numbered.webp`)을 직접 봐요. `answers.template.json`을 고쳐 `answers.json`으로 저장하고 `--answers <그 파일>`을 붙여 다시 실행해요.
-   - **4 (blocked):** 해부학 사전 검수에서 떨어져 **리깅을 하지 않았어요.** `candidates`도 미리보기도 없어요. `anatomy`에 떨어진 파츠와 까닭이 있고, `fix_guide`의 요청서가 그 파츠를 다시 받는 법이에요. 사용자에게 어느 파츠가 왜 떨어졌는지와 요청서를 전해요. 리그나 답을 고쳐서 넘어가려고 하지 마세요. `FACING_LEFT`(왼쪽을 보는 시트)와 `REF_FACING_MISMATCH`(시트와 기준 그림이 서로 반대쪽을 봄)는 그림을 다시 그릴 일이 아니라서 요청서가 없어요: `next`에 적힌 대로 그림을 좌우로 뒤집어 다시 실행해요. 도구가 보는 쪽을 잘못 봤다고 생각되면 비서가 정하지 말고 사용자에게 물어요. 사용자가 직접 확인한 때만 `checks`에 `"facing": "right", "facing_by": "human"`을 적을 수 있어요.
+   - **3 (needs_input):** 답이 필요해서 멈췄어요. 리깅 결과는 없어요. `reason`이 `REFERENCE_NEEDED`면 기준 그림이 없는 것이니 사용자에게 받아요. `ANATOMY_CHECK_NEEDED`면 사전 검수 질문이에요. 손 질문(`hand_...`)은 `debug/hands.webp`를 크게 보고 아래 "손 눈 확인하는 법"대로 답해요. `look_...` 질문은 계산으로 가리지 못한 것이에요. 이름은 `look_<표 번호>_<파츠>_<지문>` 꼴이라 그림마다 달라요. 직접 짓지 말고 `answers.template.json`에 들어 있는 이름에 답을 적어요. 파츠 그림이나 기준 그림을 바꾸면 이름이 바뀌어 다시 물어요 (옛 그림을 보고 한 답은 쓰이지 않아요) (파츠가 기준 그림과 같은 좌우 방향인지, 팔의 위아래, 발끝, 시트가 보는 쪽): 질문에 적힌 그림을 직접 보고 `checks`에 `ok`(문제없음), `problem`(문제 있음), `unsure`(모름)로 답해요. `problem`이라고 답하면 리깅하지 않고 그 파츠의 수정 요청서가 나와요. 가릴 수 없으면 어림으로 `ok`를 적지 말고 사용자에게 물어요. `ATTACH_UNSURE`면 소품을 붙일 곳을 가리지 못한 것이에요: `debug/reference.webp`와 기준 그림을 보고 `attach_<소품>` 질문에 답해요 (아래 "답 파일"의 `attach`). 그 밖에는 `questions.json`의 질문을 읽고 `show`에 적힌 그림(`debug/numbered.webp`)을 직접 봐요. `answers.template.json`을 고쳐 `answers.json`으로 저장하고 `--answers <그 파일>`을 붙여 다시 실행해요.
+   - **4 (blocked):** `reason`이 `PARTS_INCOMPLETE`면 있어야 할 부위가 없거나(`PART_MISSING`) 같은 이름이 두 조각에 붙은 것(`PART_DUPLICATE`)이에요. 빠뜨린 부위는 그려 넣어야 하고, 가려서 그리지 않은 부위는 `absent`에 까닭을 적어요 (아래 "답 파일"). 그 밖에는 해부학 사전 검수에서 떨어져 **리깅을 하지 않았어요.** `candidates`도 미리보기도 없어요. `anatomy`에 떨어진 파츠와 까닭이 있고, `fix_guide`의 요청서가 그 파츠를 다시 받는 법이에요. 사용자에게 어느 파츠가 왜 떨어졌는지와 요청서를 전해요. 리그나 답을 고쳐서 넘어가려고 하지 마세요. `FACING_LEFT`(왼쪽을 보는 시트)와 `REF_FACING_MISMATCH`(시트와 기준 그림이 서로 반대쪽을 봄)는 그림을 다시 그릴 일이 아니라서 요청서가 없어요: `next`에 적힌 대로 그림을 좌우로 뒤집어 다시 실행해요.
    - **0 (ok):** 합격한 안이 있어요. `show`의 그림을 사용자에게 보여 주고 `REPORT.md`의 결론을 전해요.
-   - **2 (below):** 안은 나왔지만 합격선 미달이에요. `fix_guide`가 있으면 그림을 고쳐야 한다는 뜻이에요. 리그 값을 손으로 고쳐 때우지 말고 요청서를 사용자에게 전해요.
+   - **2 (below):** 안은 나왔지만 합격선 미달이에요. `fix_guide`가 있으면 그림을 고쳐야 한다는 뜻이에요. 리그 값을 손으로 고쳐 때우지 말고 요청서를 사용자에게 전해요. `problems`에 `REVIEW_NEEDED`가 있으면 경고에 답하지 않아서 합격하지 못한 것이에요: `questions.json`의 `look_나2_...`, `look_나3_...` 질문(팔꿈치나 무릎이 10도 넘게 거꾸로 젖혀져 보임)에 그림을 보고 답해 다시 실행해요.
    - **1:** `error` 글을 그대로 전해요.
 4. 눈 확인: 결과가 나온 뒤 `pending_checks`가 비어 있지 않으면, `questions.json`에서 `blocking: false`인 질문을 읽고 그림을 본 뒤 `answers.json`의 `checks`에 답을 적어 다시 실행해요. 확신이 없으면 `unsure`로 두세요. 추측으로 `ok`를 적지 마세요.
 
 파츠 이름 질문을 건너뛰려면 `--no-ask`를 붙여요. 이때 이름 없는 소품은 `prop_번호`로 남고, 눈 확인은 "확인 안 됨"으로 남아요. 붙일 곳을 가리지 못한 소품은 어림대로 붙거나(어림이 있을 때) 리그에서 빠지고(기준 그림에서 찾지 못했을 때), 어느 안도 합격으로 치지 않아요 (`ATTACH_UNSURE`). 손 질문(해부학 사전 검수)과 기준 그림은 `--no-ask`로도 건너뛸 수 없어요.
 
-결과가 나온 뒤 `problems`에 `DIRECTION_UNVERIFIED`, `ARM_DIRECTION_UNVERIFIED`, `FACING_UNVERIFIED`가 있으면, 그 파츠의 방향(또는 시트가 보는 쪽)을 계산으로 가리지 못했다는 알림이에요. 막지는 않아요. `debug/reference.webp`에서 그 파츠가 기준 그림과 같은 방향인지 한 번 보고, 뒤집혀 보이면 사용자에게 알려요.
+파츠의 방향이나 시트가 보는 쪽을 계산으로 가리지 못하면 알림으로 넘기지 않고 멈춰서 물어요 (`DIRECTION_UNSURE`, `FACING_UNSURE`, `FOOT_DIR_UNSURE`, `ARM_ENDS_UNSURE`). 무늬 없는 곧은 팔처럼 기준 그림에 그대로 맞춘 점수와 뒤집어 맞춘 점수가 비슷한 파츠는 계산으로 가릴 수 없어서, 처음 돌릴 때는 대부분 이 질문이 몇 개 나와요. 한 번에 모아서 물으니 한 번에 답해요.
 
 ## 답 파일
 
@@ -45,6 +45,8 @@ madirig는 계산을 하고, 눈으로 봐야 하는 판단은 비서에게 물�
 }
 ```
 
+- `absent`: 시트에 없는 부위와 그 까닭이에요. 예: `"absent": { "arm_L": "망토에 가림", "hand_L": "망토에 가림" }`. 그 부위는 리그에서 빠지고 까닭이 보고서에 남아요. 머리, 몸통, 두 팔, 두 손, 두 다리 가운데 없는 부위가 있는데 적어 둔 것이 없으면 리깅하지 않아요 (종료 코드 4, `PARTS_INCOMPLETE`). 전에는 반대쪽 그림을 말없이 베껴 썼어요. 빠뜨린 그림인지 일부러 안 그린 것인지는 비서가 정하지 말고 사용자에게 물어요.
+- `same_as`: 없는 부위에 반대쪽 그림을 같이 쓰려면 적어요. 예: `"same_as": { "hand_L": "hand_R" }`.
 - `parts`: 번호 그림의 번호에 이름을 붙여요. 몸 파츠 이름은 `head, torso, arm_R, arm_L, hand_R, hand_L, leg_R, leg_L, hair_front, hair_back`. R은 화면 앞쪽(가까운 쪽), L은 뒤쪽이에요. 그 밖의 이름은 소품이에요.
 - `attach`: 소품이 붙는 곳 (`head`, `torso`, `hand_R`, `hand_L`, 다른 소품 이름). 비워 두면 기준 그림에서 찾아요. 도구가 가리지 못해 물었을 때는 꼭 답해요. 기준 그림에서 그 소품이 닿아 있는 파츠를 적고, 기준 그림에 없는 소품이라 리그에서 빼려면 `none`을 적어요. 모르겠으면 `unsure`로 두고 사용자에게 물어요. 질문의 `options`에 있는 이름만 쓸 수 있어요. 없는 이름(`hand_r` 같은 오타)이나 리그에서 뺀 소품을 적으면 다시 물어요. 질문에 적힌 어림(`guess`)은 도구도 확신하지 못한 것이니 그대로 옮겨 적지 말고 그림을 보고 답해요.
 - `checks`: 손 질문은 손 파츠마다 세 가지예요. `hand_<번호>_surface`는 `palm | back | unsure`, `hand_<번호>_thumb`는 `left | right | hidden | unsure`, `hand_<번호>_is`는 `right | left | unsure`. 그 밖에 `hair`는 `ok | swapped | unsure`, `view`는 `ok | mixed | unsure`, `place_<파츠>`는 `ok | wrong | unsure`.

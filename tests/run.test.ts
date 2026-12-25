@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drawPuppetSheet, drawPuppetReference, PuppetOptions, PuppetRefOptions } from './helpers/puppet.js';
 import { writePng, readRaster } from '../src/io/image.js';
-import { cmdRun, RunOptions } from '../src/cli/run.js';
+import { cmdRun, RunOptions, lookAbout } from '../src/cli/run.js';
+import { LOOKS_OK, lookNames, Looks } from './helpers/looks.js';
 import { checkRig, loadRig } from '../src/cli/rigfile.js';
 import { EXIT } from '../src/cli/main.js';
 import { propOrder } from '../src/solve/place.js';
@@ -23,12 +24,19 @@ type Stdout = { status?: string; reason?: string; attach?: Array<{ part: string;
  * 가짜 시트와 가짜 기준 그림을 만들어 run을 돌린다.
  * 기준 그림은 시트 옆에 <이름>_ref.png로 두어 run이 알아서 찾게 한다. ref에 null을 주면 기준 그림 없이 돌린다.
  */
-async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, name = 'puppet', ref: PuppetRefOptions | null = {}, into?: string): Promise<{ code: number; dir: string; sheet: string; refPath: string | null; report: RunReport | null; out: Stdout }> {
+async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, name = 'puppet', ref: PuppetRefOptions | null = {}, into?: string, looks: Looks | false = LOOKS_OK): Promise<{ code: number; dir: string; sheet: string; refPath: string | null; report: RunReport | null; out: Stdout }> {
   const base = await mkdtemp(join(tmpdir(), 'madirig-'));
   const sheet = join(base, `${name}_parts.png`);
   await writePng(sheet, drawPuppetSheet(opts));
   const refPath = ref ? join(base, `${name}_ref.png`) : null;
   if (ref && refPath) await writePng(refPath, drawPuppetReference(opts, ref));
+  // 눈으로 본 답(tests/helpers/looks.ts)을 답 파일에 합친다. 테스트가 직접 적은 답이 먼저다. 묻는 길 자체는 looks에 false를 줘서 따로 시험한다.
+  if (looks) {
+    const given = extra.answers ? JSON.parse(await readFile(extra.answers, 'utf8')) as { checks?: Record<string, string> } : {};
+    const file = extra.answers ?? join(base, 'answers.json');
+    await writeFile(file, JSON.stringify({ ...given, checks: { ...(await lookNames(looks, sheet, refPath)), ...(given.checks ?? {}) } }));
+    extra = { ...extra, answers: file };
+  }
   // into를 주면 앞선 실행의 결과 폴더에 다시 쓴다 (옛 결과가 남지 않는지 보려고).
   const dir = into ?? join(base, 'out');
   // 표준 출력의 JSON은 테스트 출력에 섞이지 않게 잠시 막고 따로 모은다.
@@ -170,6 +178,20 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
   for (const [id, name] of Object.entries(t.parts)) { if (name === 'hand_R') t.checks[`hand_${id}_is`] = 'right'; if (name === 'hand_L') t.checks[`hand_${id}_is`] = 'left'; }
   const answers = join(dir, 'answers.json');
   await writeFile(answers, JSON.stringify(t));
+  // 이름을 알고 나면 사전 검수가 돈다. 계산으로 가리지 못한 좌우 방향은 리깅하기 전에 한꺼번에 묻는다 (검사 기준표 나5).
+  const asked = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40 });
+  assert.equal(asked.code, EXIT.NEEDS_INPUT);
+  assert.equal((JSON.parse(asked.out) as { reason: string }).reason, 'ANATOMY_CHECK_NEEDED');
+  assert.ok(!(await exists(join(dir, 'candidates'))), '답을 받기 전에는 리깅하지 않는다');
+  const q2 = JSON.parse(await readFile(join(dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean; answered: boolean; options: string[]; show?: string }> };
+  const lookQs = q2.questions.filter(x => x.id.startsWith('look_'));
+  assert.ok(lookQs.length > 0 && lookQs.every(x => x.blocking && !x.answered && x.options.join() === 'ok,problem,unsure' && x.show));
+  const t2 = JSON.parse(await readFile(join(dir, 'answers.template.json'), 'utf8')) as { checks: Record<string, string> };
+  for (const x of lookQs) assert.ok(x.id in t2.checks, `${x.id}: 답 틀에 자리가 있어야 한다`);
+  // unsure는 답이 아니다. 다시 묻는다.
+  await writeFile(answers, JSON.stringify({ ...t, checks: { ...t.checks, ...Object.fromEntries(lookQs.map(x => [x.id, 'unsure'])) } }));
+  assert.equal((await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40 })).code, EXIT.NEEDS_INPUT);
+  await writeFile(answers, JSON.stringify({ ...t, checks: { ...t.checks, ...Object.fromEntries(lookQs.map(x => [x.id, 'ok'])) } }));
   const second = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40 });
   assert.notEqual(second.code, EXIT.NEEDS_INPUT);
   assert.notEqual(second.code, EXIT.ERROR);
@@ -270,6 +292,103 @@ test('해부학 사전 검수: 팔꿈치가 거꾸로 꺾인 팔은 리깅하지
   assert.ok(good.report!.anatomy.items.filter(i => i.check === 'arm_bend').every(i => i.verdict === 'pass'));
 });
 
+test('나2 팔꿈치 경고: 10도에서 22도 사이로 젖혀진 팔은 리깅은 하되, 그림을 보고 답하기 전에는 어떤 안도 합격하지 못한다', async () => {
+  const open = await run({ bentArm: 'slight_backward' });
+  const item = open.report!.anatomy.items.find(i => i.check === 'arm_bend' && i.part === 'arm_R')!;
+  assert.equal(item.code, 'ARM_BEND_REVIEW');
+  assert.equal(item.verdict, 'unknown');
+  assert.equal(open.code, EXIT.BELOW, '안은 내지만 합격은 아니다');
+  assert.ok(await exists(join(open.dir, 'candidates', '1', 'rig.json')));
+  assert.ok(open.report!.candidates.every(c => !c.pass));
+  const metaOf = async (dir: string): Promise<{ anatomy?: string }> => (JSON.parse(await readFile(join(dir, 'candidates', '1', 'rig.json'), 'utf8')) as { meta: { anatomy?: string } }).meta;
+  assert.notEqual((await metaOf(open.dir)).anatomy, 'pass', '경고가 열려 있는 리그에는 검수를 통과했다고 적지 않는다 (animate가 동작을 입히지 않는다)');
+  assert.ok(open.report!.problems.some(p => p.code === 'REVIEW_NEEDED'));
+  const qs = JSON.parse(await readFile(join(open.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean; answered: boolean }> };
+  const q = qs.questions.find(x => x.id.startsWith('look_나2_arm_R_'))!;
+  assert.ok(q && !q.blocking && !q.answered, '경고는 리깅을 막지 않는 질문으로 나온다');
+  // 그림을 보고 문제없다고 답하면 합격할 수 있다.
+  const fine = await run({ bentArm: 'slight_backward' }, {}, 'puppet', {}, undefined, { ...LOOKS_OK, '나2:arm_R': 'ok' });
+  assert.equal(fine.code, EXIT.OK);
+  assert.ok(!fine.report!.problems.some(p => p.code === 'REVIEW_NEEDED'));
+  assert.equal((await metaOf(fine.dir)).anatomy, 'pass');
+  const fineQs = JSON.parse(await readFile(join(fine.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; answered: boolean; answer?: string }> };
+  assert.ok(fineQs.questions.some(x => x.id.startsWith('look_나2_arm_R_') && x.answered && x.answer === 'ok'), '답한 질문도 결과에 남는다');
+  // 거꾸로 꺾인 것이 맞다고 답하면 리깅하지 않고 그 팔을 다시 받으라고 한다.
+  const bad = await run({ bentArm: 'slight_backward' }, {}, 'puppet', {}, undefined, { ...LOOKS_OK, '나2:arm_R': 'problem' });
+  assert.equal(bad.code, EXIT.BLOCKED);
+  assert.ok(!(await exists(join(bad.dir, 'candidates'))));
+  assert.ok((stopped(bad).fix_guide?.items ?? []).some(i => i.part === 'arm_R' && i.code === 'ARM_BENT_BACKWARD'));
+});
+
+test('나5 좌우 방향 묻기: 기준 그림으로 가리지 못한 파츠는 답 없이는 리깅하지 않고 (--no-ask로도 못 건너뛴다), 뒤집혔다고 답하면 그 파츠를 다시 받으라고 한다', async () => {
+  const ask = await run({}, {}, 'puppet', {}, undefined, false);
+  assert.equal(ask.code, EXIT.NEEDS_INPUT);
+  assert.equal(ask.out.reason, 'ANATOMY_CHECK_NEEDED');
+  assert.ok(!(await exists(join(ask.dir, 'candidates'))));
+  const open = stopped(ask).anatomy.items.filter(i => i.code === 'DIRECTION_UNSURE');
+  assert.deepEqual(open.map(i => i.part).sort(), ['arm_L', 'arm_R'], '무늬 없는 곧은 팔만 묻는다');
+  // 좌우가 같은 그림(이 인형의 몸통, 머리, 앞머리)은 뒤집어 그려도 같은 그림이라 묻지 않는다.
+  for (const part of ['torso', 'head', 'hair_front']) assert.equal((stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === part) as { measured?: { confirmed_by?: string } } | undefined)?.measured?.confirmed_by, 'symmetry', part);
+  assert.ok(!stopped(ask).anatomy.items.some(i => i.check === 'direction' && /^leg_/.test(i.part) && i.verdict !== 'pass'), '발끝이 또렷이 오른쪽인 다리는 묻지 않는다');
+  assert.ok(stopped(ask).next.some(n => /ok\(문제없음\), problem\(문제 있음\), unsure\(모름\)/.test(n)));
+  assert.match(await readFile(join(ask.dir, 'REPORT.md'), 'utf8'), /look_나5_arm_R_[0-9a-z]{8}/);
+  const bad = await run({}, {}, 'puppet', {}, undefined, { ...LOOKS_OK, '나5:arm_R': 'problem' });
+  assert.equal(bad.code, EXIT.BLOCKED);
+  assert.ok(stopped(bad).anatomy.items.some(i => i.part === 'arm_R' && i.code === 'PART_MIRRORED' && i.verdict === 'fail'));
+  assert.ok((stopped(bad).fix_guide?.items ?? []).some(i => i.part === 'arm_R' && i.code === 'PART_MIRRORED'));
+});
+
+test('가4 있어야 할 부위: 손이 하나 없는 시트는 반대쪽 그림을 베껴 쓰지 않고 리깅을 막는다. 묻게 하면 답 틀에 적을 자리가 나온다', async () => {
+  // 틀린 예: 손을 한 장만 그린 시트. --no-ask로 돌려도 리깅하지 않는다.
+  const bad = await run({ omit: ['hand_L'] });
+  assert.equal(bad.code, EXIT.BLOCKED);
+  assert.equal(bad.out.reason, 'PARTS_INCOMPLETE');
+  assert.ok(!(await exists(join(bad.dir, 'candidates'))));
+  assert.deepEqual(stopped(bad).anatomy.items.filter(i => i.verdict === 'fail').map(i => `${i.part}:${i.code}`), ['hand_L:PART_MISSING']);
+  assert.ok(stopped(bad).next.some(n => /absent/.test(n) && /same_as/.test(n)));
+  assert.match(await readFile(join(bad.dir, 'REPORT.md'), 'utf8'), /있어야 할 부위/);
+  // 멈춰도 답 틀은 남긴다: 이름을 고치거나 없는 까닭을 적을 자리가 있어야 한다.
+  assert.deepEqual((JSON.parse(await readFile(join(bad.dir, 'answers.template.json'), 'utf8')) as { absent?: Record<string, string> }).absent, { hand_L: '' });
+  // 묻게 하면 이름 질문에서 멈추고, 답 틀에 없는 까닭을 적을 자리가 있다.
+  const ask = await run({ omit: ['hand_L'] }, { noAsk: false });
+  assert.equal(ask.code, EXIT.NEEDS_INPUT);
+  assert.equal(ask.out.reason, 'PART_MISSING');
+  const tpl = JSON.parse(await readFile(join(ask.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string>; absent?: Record<string, string> };
+  assert.deepEqual(tpl.absent, { hand_L: '' });
+  // 이름만 확인해 주고 없는 까닭을 비워 두면 여전히 리깅하지 않는다.
+  const answers = join(ask.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify(tpl));
+  assert.equal((await run({ omit: ['hand_L'] }, { answers, noAsk: false })).code, EXIT.BLOCKED);
+  // 같은 이름을 두 조각에 붙인 답도 막는다 (왼손만 두 장).
+  const full = await run({}, { noAsk: false }, 'puppet', null);
+  const parts = (JSON.parse(await readFile(join(full.dir, 'parts', 'parts.json'), 'utf8')) as { parts: Array<{ id: number; name: string }> }).parts;
+  const twice = join(full.dir, 'twice.json');
+  await writeFile(twice, JSON.stringify({ parts: Object.fromEntries(parts.map(p => [p.id, p.name === 'hand_R' ? 'hand_L' : p.name])) }));
+  const dup = await run({}, { answers: twice });
+  assert.equal(dup.code, EXIT.BLOCKED);
+  assert.deepEqual(stopped(dup).anatomy.items.filter(i => i.verdict === 'fail').map(i => `${i.part}:${i.code}`).sort(), ['hand_L:PART_DUPLICATE', 'hand_R:PART_MISSING']);
+});
+
+test('가4 있어야 할 부위: 먼 팔과 손이 가려 없다고 까닭을 적어 두면 그 팔 없이 끝까지 가고, 까닭이 보고서에 나온다', async () => {
+  const first = await run({ omit: ['arm_L', 'hand_L'] }, { noAsk: false });
+  assert.equal(first.code, EXIT.NEEDS_INPUT);
+  const tpl = JSON.parse(await readFile(join(first.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string>; absent: Record<string, string> };
+  assert.deepEqual(Object.keys(tpl.absent).sort(), ['arm_L', 'hand_L']);
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ parts: tpl.parts, absent: { arm_L: '망토에 가림', hand_L: '망토에 가림' }, checks: { hair: 'ok', view: 'ok' } }));
+  const r = await run({ omit: ['arm_L', 'hand_L'] }, { answers });
+  assert.notEqual(r.code, EXIT.BLOCKED);
+  assert.notEqual(r.code, EXIT.NEEDS_INPUT);
+  assert.notEqual(r.code, EXIT.ERROR);
+  const items = r.report!.anatomy.items.filter(i => i.check === 'roster');
+  assert.ok(items.every(i => i.verdict === 'pass'));
+  assert.match(items.find(i => i.part === 'arm_L')!.why, /망토에 가림/);
+  assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /망토에 가림/);
+  // 리그에 뒤쪽 팔과 손이 없다 (앞쪽 팔의 그림을 베껴 넣지 않았다).
+  const rig = JSON.parse(await readFile(join(r.dir, 'candidates', '1', 'rig.json'), 'utf8')) as { parts: Array<{ name: string }> };
+  assert.ok(rig.parts.some(p => p.name === 'arm_R') && !rig.parts.some(p => p.name === 'arm_L' || p.name === 'hand_L'), rig.parts.map(p => p.name).join());
+});
+
 test('기준 그림: 없으면 리깅하지 않고 멈춘다 (--no-ask로도 못 건너뛴다)', async () => {
   const r = await run({}, {}, 'puppet', null);
   assert.equal(r.code, EXIT.NEEDS_INPUT);
@@ -322,14 +441,10 @@ test('기준 그림: 있으면 파츠마다 기준 그림과 같은 방향인지
   assert.ok(dir.every(i => i.verdict !== 'fail'));
   assert.ok(await exists(join(r.dir, 'debug', 'reference.webp')));
   assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /기준 그림과 같은 방향/);
-  // 가리지 못한 파츠(이 인형의 다리는 좌우가 거의 같다)는 문제 목록에 알림으로 남는다. 막지는 않는다.
-  const open = dir.filter(i => i.verdict === 'unknown');
-  assert.ok(open.length > 0);
-  const note = r.report!.problems.filter(p => p.code === 'DIRECTION_UNVERIFIED');
-  assert.equal(note.length, open.length, '가리지 못한 파츠마다 알림이 하나씩 있어야 한다');
-  assert.ok(note.every(p => p.kind === 'info'));
+  // 가리지 못해 물은 파츠가 남아 있지 않다: 기준 그림으로 가렸거나, 좌우가 같은 그림이거나, 그림을 보고 한 답으로 통과했다.
+  assert.ok(dir.every(i => i.verdict === 'pass'), JSON.stringify(dir.filter(i => i.verdict !== 'pass').map(i => i.part)));
+  assert.ok(!r.report!.problems.some(p => p.code === 'DIRECTION_UNSURE'));
 });
-
 test('방향 검수: 기준 그림이 시트와 반대쪽을 보면 파츠를 다시 그리라고 하지 않고, 그림을 뒤집으라고 한다', async () => {
   const r = await run({ marks: true }, {}, 'puppet', { mirrored: true });
   assert.equal(r.code, EXIT.BLOCKED);
@@ -361,17 +476,35 @@ test('방향 검수: 몸통을 좌우로 뒤집어 그린 시트는 리깅하지
   assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /리깅하지 않음/);
 });
 
-test('방향 검수: 왼쪽을 보는 시트는 리깅하지 않고, 시트와 기준 그림을 뒤집으라고 한다', async () => {
-  const r = await run({ mirror: ['leg_R', 'leg_L'] });
+test('나7 보는 쪽: 두 발끝이 왼쪽이면 멈춰서 묻고, 왼쪽을 보는 시트라고 답하면 리깅하지 않고 시트와 기준 그림을 뒤집으라고 한다', async () => {
+  // 왼쪽을 보는 시트와 왼쪽을 보는 기준 그림 (이 인형은 몸통과 머리의 좌우가 같아서, 다리와 기준 그림을 뒤집으면 통째로 뒤집은 것과 같다).
+  const left: PuppetOptions = { mirror: ['leg_R', 'leg_L'] };
+  const ask = await run(left, {}, 'puppet', { mirrored: true });
+  assert.equal(ask.code, EXIT.NEEDS_INPUT);
+  assert.ok(stopped(ask).anatomy.items.some(i => i.code === 'FACING_UNSURE' && i.verdict === 'unknown'));
+  assert.ok(!(await exists(join(ask.dir, 'candidates'))));
+  const qs = JSON.parse(await readFile(join(ask.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean }> };
+  assert.ok(qs.questions.some(x => x.id.startsWith('look_나7_sheet_') && x.blocking));
+  const r = await run(left, {}, 'puppet', { mirrored: true }, undefined, { ...LOOKS_OK, '나7:sheet': 'problem' });
   assert.equal(r.code, EXIT.BLOCKED);
   assert.ok(stopped(r).anatomy.items.some(i => i.code === 'FACING_LEFT' && i.verdict === 'fail'));
   assert.ok(!(await exists(join(r.dir, 'candidates'))));
   assert.equal(stopped(r).fix_guide, null, '다시 그릴 파츠가 아니라 입력을 뒤집을 일이라 요청서는 없다');
   assert.ok(stopped(r).next.some(n => /둘 다 좌우로 뒤집/.test(n)));
+  // 기준 그림은 오른쪽을 보는데 시트의 다리만 왼쪽을 보면: 기준 그림과 반대로 맞는 다리가 나온다.
+  // 시트가 통째로 뒤집힌 것일 수 있으니, 보는 쪽을 답하기 전에는 다리를 다시 그리라는 요청서를 내지 않는다.
+  const mixed = await run(left);
+  assert.equal(mixed.code, EXIT.BLOCKED);
+  assert.ok(stopped(mixed).anatomy.items.some(i => /^leg_/.test(i.part) && i.code === 'PART_MIRRORED'));
+  assert.equal(stopped(mixed).fix_guide, null);
+  assert.ok(stopped(mixed).next.some(n => /시트가 왼쪽을 보는 그림이면/.test(n)) && stopped(mixed).next.some(n => /look_나7_sheet_[0-9a-z]{8}/.test(n)));
 });
-
-test('방향 검수: 위아래가 뒤바뀐 팔은 리깅하지 않고, 바르게 놓인 가는 팔은 막지 않는다', async () => {
-  const bad = await run({ upsideDownArm: true });
+test('나6 팔의 위아래: 위아래가 뒤바뀌어 보이는 팔은 멈춰서 묻고, 뒤바뀌었다고 답하면 리깅하지 않는다. 바르게 놓인 가는 팔은 묻지 않는다', async () => {
+  const ask = await run({ upsideDownArm: true });
+  assert.equal(ask.code, EXIT.NEEDS_INPUT);
+  assert.ok(stopped(ask).anatomy.items.some(i => i.code === 'ARM_ENDS_UNSURE' && i.part === 'arm_R' && i.verdict === 'unknown'));
+  assert.ok(!(await exists(join(ask.dir, 'candidates'))));
+  const bad = await run({ upsideDownArm: true }, {}, 'puppet', {}, undefined, { ...LOOKS_OK, '나6:arm_R': 'problem' });
   assert.equal(bad.code, EXIT.BLOCKED);
   assert.ok(stopped(bad).anatomy.items.some(i => i.code === 'ARM_UPSIDE_DOWN' && i.part === 'arm_R' && i.verdict === 'fail'));
   assert.ok(!(await exists(join(bad.dir, 'candidates'))));
@@ -382,7 +515,6 @@ test('방향 검수: 위아래가 뒤바뀐 팔은 리깅하지 않고, 바르�
   assert.notEqual(good.code, EXIT.NEEDS_INPUT);
   assert.ok(good.report!.anatomy.items.filter(i => i.check === 'arm_ends').every(i => i.verdict === 'pass'));
 });
-
 test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합격이 안 나고, 묻게 하면 멈추고, 빼라고 답하면 끝까지 간다', async () => {
   // 기준 그림에 막대가 없다. 1) --no-ask: 끝까지 가지만 합격으로 치지 않는다.
   const a = await run({ prop: true }, {}, 'puppet', { noProp: true });
@@ -420,7 +552,7 @@ test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합�
   assert.ok(!rig.parts.some(p => p.name === 'stick'));
 });
 
-test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고 그 폴더로 다시 돌릴 수 있다', async () => {
+test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고 그 폴더로 다시 돌릴 수 있다. 옛 그림을 보고 한 답은 쓰이지 않는다', async () => {
   const first = await run({});
   type PartsJson = { parts: Array<{ name: string; box: { w: number; h: number } }> };
   const boxOf = async (): Promise<{ w: number; h: number }> => (JSON.parse(await readFile(join(first.dir, 'parts', 'parts.json'), 'utf8')) as PartsJson).parts.find(p => p.name === 'head')!.box;
@@ -433,15 +565,35 @@ test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고
   await writeFile(f, await sharp(big).flatten({ background: '#ff00ff' }).removeAlpha().png().toBuffer());
   const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr);
   process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
-  let code: number;
-  try { code = await cmdRun({ input: join(first.dir, 'parts'), ref: first.refPath!, out: first.dir, noAsk: true, noPreview: true, maxRefine: 40 }); }
-  finally { process.stdout.write = write; process.stderr.write = err; }
-  assert.equal(code, EXIT.OK);
+  const again = async (answers?: string): Promise<number> => {
+    try { return await cmdRun({ input: join(first.dir, 'parts'), ref: first.refPath!, out: first.dir, noAsk: true, noPreview: true, maxRefine: 40, ...(answers ? { answers } : {}) }); }
+    finally { process.stdout.write = write; process.stderr.write = err; }
+  };
+  // 그림이 바뀌었으니, 앞에서 옛 그림을 보고 한 답(팔의 좌우 방향)은 쓰이지 않고 다시 묻는다.
+  const old = join(first.dir, '..', 'answers.json');
+  assert.equal(await again(old), EXIT.NEEDS_INPUT, '옛 그림을 보고 한 답으로 새 그림이 통과하면 안 된다');
+  const asked = JSON.parse(await readFile(join(first.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; answered: boolean }> };
+  const lookQs = asked.questions.filter(q => q.id.startsWith('look_'));
+  assert.ok(lookQs.length > 0 && lookQs.every(q => !q.answered));
+  const oldChecks = (JSON.parse(await readFile(old, 'utf8')) as { checks: Record<string, string> }).checks;
+  for (const q of lookQs) assert.ok(!(q.id in oldChecks), `${q.id}: 질문 이름이 옛 그림 때와 달라야 한다`);
+  // 새 그림을 보고 답하면 끝까지 간다.
+  const fresh = join(first.dir, 'answers.json');
+  await writeFile(fresh, JSON.stringify({ checks: Object.fromEntries(lookQs.map(q => [q.id, 'ok'])) }));
+  process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
+  const code = await again(fresh);
   // 배경이 지워지고, 원래 파츠 크기로 돌아와 있어야 한다.
   const after = await boxOf();
   assert.ok(Math.abs(after.w - before.w) <= 4 && Math.abs(after.h - before.h) <= 4, `머리 상자 ${before.w}x${before.h} → ${after.w}x${after.h}`);
   const head = await readRaster(f);
   assert.ok(head.data[3] < 10, '다시 쓴 파츠의 모서리는 투명해야 한다');
+});
+
+test('답을 그림에 묶는 지문: 그림 순서와는 상관없고, 파츠 그림이나 기준 그림이 하나라도 바뀌면 달라진다', () => {
+  assert.equal(lookAbout(['a', 'b'], 'r'), lookAbout(['b', 'a'], 'r'));
+  assert.notEqual(lookAbout(['a', 'b'], 'r'), lookAbout(['a', 'c'], 'r'));
+  assert.notEqual(lookAbout(['a', 'b'], 'r'), lookAbout(['a', 'b'], 'r2'));
+  assert.notEqual(lookAbout(['a', 'b'], 'r'), lookAbout(['a'], 'r'));
 });
 
 test('소품 순서: 다른 소품에 매단 소품은 그 소품을 놓은 뒤에 놓는다', () => {

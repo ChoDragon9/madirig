@@ -121,7 +121,11 @@ export interface Built {
   triFill: Map<string, number[]>;
 }
 
-export function analyze(parts: PartInfo[]): Analysis {
+/**
+ * share를 주면 거기 적힌 이름만 반대쪽 그림을 같이 쓴다 (답 파일의 same_as). 주지 않으면 전처럼 한 장뿐인 팔, 손, 다리를 양쪽에 쓴다.
+ * run은 늘 share를 준다: 없는 부위를 말없이 반대쪽 그림으로 채우지 않는다 (검사 기준표 가4).
+ */
+export function analyze(parts: PartInfo[], opts: { share?: Set<string> } = {}): Analysis {
   const map = new Map(parts.map(p => [p.named.name, p]));
   const a: Analysis = { parts: map, arm: {}, leg: {}, hand: {}, shared: new Map() };
   const head = map.get('head'), torso = map.get('torso');
@@ -133,7 +137,7 @@ export function analyze(parts: PartInfo[]): Analysis {
       if (!info) {
         // 한 장뿐이면 반대쪽 것을 같이 쓴다.
         const other = map.get(`${kind}_${side === 'R' ? 'L' : 'R'}`);
-        if (!other) continue;
+        if (!other || (opts.share && !opts.share.has(`${kind}_${side}`))) continue;
         info = other;
         a.shared.set(`${kind}_${side}`, other.named.name);
         map.set(`${kind}_${side}`, other);

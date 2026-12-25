@@ -22,6 +22,35 @@ export interface NamingResult {
   minConfidence: number;
 }
 
+/** 사람형 리그에 하나씩 있어야 하는 부위 (검사 기준표 가4). 머리카락은 없어도 된다. */
+export const REQUIRED_PARTS = ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'] as const;
+/** present 있음, absent 없다고 까닭을 적어 둠, shared 반대쪽 그림을 같이 쓴다고 적어 둠, missing 없는데 적어 둔 것도 없음, duplicate 같은 이름이 둘 이상. */
+export type RosterState = 'present' | 'absent' | 'shared' | 'missing' | 'duplicate';
+export interface RosterEntry { name: string; state: RosterState; ids: number[]; /** absent면 적어 둔 까닭, shared면 같이 쓰는 파츠 이름. */ note?: string }
+export interface RosterAnswers { absent?: Record<string, string>; same_as?: Record<string, string> }
+const twinOf = (name: string): string | null => { const m = /^(arm|hand|leg)_(R|L)$/.exec(name); return m ? `${m[1]}_${m[2] === 'R' ? 'L' : 'R'}` : null; };
+
+/**
+ * 있어야 할 부위가 하나씩 있는지 센다 (가4). 종류가 아니라 좌우까지 따로 센다: 팔이 하나라도 있으면 넘어가던 것을 막는다.
+ * 없는 부위는 답 파일에 적어 둔 것만 지나간다: absent에 까닭을 적었거나(리그에서 뺀다), same_as에 반대쪽 이름을 적었거나(그 그림을 같이 쓴다).
+ * 몸통은 리그의 뿌리라 없으면 안 된다. 같은 이름이 둘이면 어느 것을 쓸지 알 수 없어 잘못이다 (머리카락도).
+ */
+export function roster(parts: NamedPart[], ans: RosterAnswers = {}): RosterEntry[] {
+  const out: RosterEntry[] = [];
+  const idsOf = (name: string): number[] => parts.filter(p => p.name === name).map(p => p.id);
+  for (const name of REQUIRED_PARTS) {
+    const ids = idsOf(name);
+    if (ids.length > 1) { out.push({ name, state: 'duplicate', ids }); continue; }
+    if (ids.length === 1) { out.push({ name, state: 'present', ids }); continue; }
+    const reason = String(ans.absent?.[name] ?? '').trim(), twin = twinOf(name);
+    if (name !== 'torso' && reason.length >= 2) out.push({ name, state: 'absent', ids: [], note: reason });
+    else if (twin && ans.same_as?.[name] === twin && idsOf(twin).length === 1) out.push({ name, state: 'shared', ids: [], note: twin });
+    else out.push({ name, state: 'missing', ids: [] });
+  }
+  for (const name of ['hair_front', 'hair_back']) { const ids = idsOf(name); if (ids.length > 1) out.push({ name, state: 'duplicate', ids }); }
+  return out;
+}
+
 export const BODY_NAMES = ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back'] as const;
 
 const hueDiff = (a: number, b: number): number => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };

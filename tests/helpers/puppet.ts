@@ -29,7 +29,8 @@ export interface PuppetOptions {
   /** 손에 엄지를 그린다 (윤곽이 좌우 비대칭이 되어 오른손인지 왼손인지 눈 확인이 필요해진다). */
   thumbs?: boolean;
   /** 앞쪽 팔을 팔꿈치에서 굽혀 그린다. forward는 아래팔이 앞(화면 오른쪽)으로, backward는 등 쪽으로 꺾인 잘못된 팔. */
-  bentArm?: 'forward' | 'backward';
+  /** backward는 23.7도(불합격), slight_backward는 15.9도(경고) 거꾸로 꺾인 팔. */
+  bentArm?: 'forward' | 'backward' | 'slight_backward';
   /**
    * 좌우를 가릴 수 있는 무늬를 그린다: 몸통의 비스듬한 띠, 머리의 귀, 팔 소매의 한쪽 줄.
    * 무늬가 없으면 이 인형의 머리, 몸통, 팔은 좌우가 거의 같아서 뒤집혀도 그림으로는 알 수 없다.
@@ -41,6 +42,8 @@ export interface PuppetOptions {
   mirror?: PuppetPart[];
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그린다. */
   taperedArm?: boolean;
+  /** 시트에 그리지 않을 파츠 (부위가 빠진 시트). 기준 그림에도 그리지 않는다. */
+  omit?: PuppetPart[];
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그리고, 시트에서 위아래를 뒤바꿔 놓는다 (어깨 쪽 끝이 아래로 간 망가뜨린 입력). */
   upsideDownArm?: boolean;
   /** 두 팔의 끝을 손목보다 1.4배쯤 넓은 천 소매로 그린다 (맞는 그림). */
@@ -98,7 +101,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       capO(x, 410, x + 4, 510, 52); capO(x + 4, 510, x + 8, 610, 30);
       cap(x, 410, x + 4, 510, 52, SKIN); cap(x + 4, 510, x + 8, 610, 30, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT);
     } else if (first && opts.bentArm) {
-      const dx = opts.bentArm === 'forward' ? 46 : -46;
+      const dx = opts.bentArm === 'forward' ? 46 : opts.bentArm === 'slight_backward' ? -30 : -46;
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
     } else if (opts.wideSleeves) {
@@ -173,7 +176,7 @@ function partList(opts: PuppetOptions): PuppetPart[] {
   const list: PuppetPart[] = ['head', 'hair_front', 'hair_back', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'];
   if (opts.prop) list.push('prop');
   if (opts.hat) list.push('hat');
-  return list;
+  return list.filter(n => !opts.omit?.includes(n));
 }
 
 export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
@@ -198,7 +201,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, wideSleeves: opts.wideSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, wideSleeves: opts.wideSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;

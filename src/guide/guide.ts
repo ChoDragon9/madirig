@@ -112,7 +112,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   const fails = a.anatomyFails ?? [];
   // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
   const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
-  const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD') && !mirroredParts.has(f.part)));
+  const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD' || (f.code === 'LEG_BENT_FORWARD' && f.blocking)) && !mirroredParts.has(f.part)));
   if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length && !bends.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
@@ -355,9 +355,9 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       });
       continue;
     }
-    const isArm = f.code === 'ARM_BENT_BACKWARD';
+    const isArm = f.code === 'ARM_BENT_BACKWARD', isKnee = f.code === 'LEG_BENT_FORWARD';
     items.push({
-      n: items.length + 1, part: f.part, other: 'torso', joint: '', code: f.code ?? '', title: isArm ? '팔꿈치가 거꾸로 꺾인 방향으로 그려져 있어요' : '발끝이 캐릭터의 등 쪽을 향해 그려져 있어요',
+      n: items.length + 1, part: f.part, other: 'torso', joint: '', code: f.code ?? '', title: isArm ? '팔꿈치가 거꾸로 꺾인 방향으로 그려져 있어요' : isKnee ? '무릎이 거꾸로 꺾인 방향으로 그려져 있어요' : '발끝이 캐릭터의 등 쪽을 향해 그려져 있어요',
       where: `${partKo(f.part)} 파츠(\`${f.part}\`, 번호 ${f.id}). ${sideKo} ${isArm ? '팔' : '다리'}이에요.`,
       why: `${f.why} 사람 몸에서 나올 수 없는 방향이라 리깅으로는 고칠 수 없어요. 그래서 리깅을 시작하지 않았어요.`,
       files: [now, refRel].filter((x): x is string => !!x), save: `${f.part}.png`,
@@ -365,8 +365,8 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
         `첨부한 ${f.part}.png는 지금 쓰는 ${isArm ? '팔' : '다리'} 파츠입니다. 캐릭터는 화면 오른쪽을 보는 옆모습이고, 이 파츠는 위쪽 끝이 ${isArm ? '어깨, 아래쪽 끝이 손목' : '골반, 아래쪽 끝이 발'}입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
         same,
         '',
-        isArm ? '고칠 곳은 한 군데입니다: 팔꿈치가 꺾인 방향.' : '고칠 곳은 한 군데입니다: 발끝이 향하는 방향.',
-        ...(isArm
+        isArm ? '고칠 곳은 한 군데입니다: 팔꿈치가 꺾인 방향.' : isKnee ? '고칠 곳은 한 군데입니다: 무릎이 꺾인 방향.' : '고칠 곳은 한 군데입니다: 발끝이 향하는 방향.',
+        ...(isKnee ? ['- 지금은 정강이가 화면 오른쪽(캐릭터가 보는 쪽)으로 꺾여 있습니다. 사람의 무릎은 그 방향으로 굽지 않습니다.', '- 다리를 곧게 편 모습으로 그리거나, 굽힌다면 정강이가 화면 왼쪽(캐릭터의 등 쪽)으로 조금만 가게 그려 주세요.'] : isArm
           ? ['- 지금은 아래팔이 화면 왼쪽(캐릭터의 등 쪽)으로 꺾여 있습니다. 사람의 팔꿈치는 그 방향으로 굽지 않습니다.', '- 팔을 곧게 내린 모습으로 그리거나, 굽힌다면 아래팔이 화면 오른쪽(캐릭터가 보는 쪽)으로 조금만 나오게 그려 주세요.']
           : ['- 지금은 발끝이 화면 왼쪽(캐릭터의 등 쪽)을 향합니다.', '- 발끝이 화면 오른쪽(캐릭터가 보는 쪽)을 향하게 그려 주세요. 뒤꿈치는 화면 왼쪽에 옵니다.']),
         `- 그 밖의 부분(길이, 폭, 색, 옷)은 ${f.part}.png 그대로 두세요.`,

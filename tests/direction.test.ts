@@ -9,7 +9,7 @@ import { nameParts } from '../src/core/naming.js';
 import { analyze, Analysis } from '../src/core/assemble.js';
 import { prepareRef, mirrorPiece, mirrorX } from '../src/core/refmatch.js';
 import { placeWithReference, PlaceResult, chooseAnchor, AnchorCandidate, WORN_SHARE, TOUCH, BRUSH, NEAR_GAP } from '../src/solve/place.js';
-import { directionGate, directionVerdict, referenceFacesOtherWay, needsFacingCheck, DirectionItem, DIR_MARGIN, DIR_MIN_SCORE } from '../src/core/direction.js';
+import { directionGate, directionVerdict, referenceFacesOtherWay, needsFacingCheck, selfSymmetry, DirectionItem, DIR_MARGIN, DIR_MIN_SCORE } from '../src/core/direction.js';
 
 function load(opts: PuppetOptions, ref: PuppetRefOptions = {}, attach: Record<string, string> = {}): { analysis: Analysis; place: PlaceResult } {
   const split = splitSheet(drawPuppetSheet(opts));
@@ -102,12 +102,30 @@ test('방향 검수: 몸통이 뒤집혀 있으면 다른 파츠는 견주지 �
   }
 });
 
-test('방향 검수: 좌우가 같은 모양의 파츠는 뒤집혀 있어도 가릴 수 없다고 나온다 (막지 않는다)', () => {
+test('방향 검수: 좌우가 같은 모양의 파츠는 뒤집혀 있어도 가릴 수 없다고 나온다 (불합격이 아니라 물음으로 넘어간다)', () => {
   // 무늬가 없는 인형의 몸통은 좌우가 같아서, 뒤집어 그려도 같은 그림이다.
   const d = direction({ mirror: ['torso'] });
   const it = d.get('torso')!;
   assert.equal(it.verdict, 'unknown', `그대로 ${it.asDrawn}, 뒤집어서 ${it.mirrored}`);
   assert.ok(Math.abs(it.asDrawn - it.mirrored) < DIR_MARGIN);
+  // 가리지 못한 까닭을 질문에 적어 줄 수 있게, 좌우가 얼마나 같은 모양인지 같이 낸다.
+  assert.ok(it.symmetry !== undefined && it.symmetry > 0.95, `몸통의 좌우 같음 ${it.symmetry}`);
+});
+
+test('좌우가 같은 정도: 좌우가 같은 그림은 1에 가깝고, 한쪽에만 무늬나 발이 있는 그림은 낮다', () => {
+  const { analysis } = load({});
+  const sym = (name: string): number => selfSymmetry(analysis.parts.get(name)!.piece);
+  // 맞는 예 (물음으로만 넘어가야 하는 파츠): 무늬 없는 인형의 몸통과 머리.
+  assert.ok(sym('torso') > 0.95, `몸통 ${sym('torso')}`);
+  assert.ok(sym('head') > 0.9, `머리 ${sym('head')}`);
+  // 발이 한쪽으로 나온 다리는 좌우가 같지 않다.
+  assert.ok(sym('leg_R') < 0.7, `다리 ${sym('leg_R')}`);
+  // 한쪽에만 무늬를 그리면 같은 몸통도 값이 내려간다.
+  const marked = load({ marks: true }).analysis;
+  assert.ok(selfSymmetry(marked.parts.get('torso')!.piece) < sym('torso'));
+  // 뒤집어도 값은 같다 (뒤집힘을 가리는 값이 아니라, 가릴 수 있는 그림인지 보는 값이다).
+  const piece = analysis.parts.get('leg_R')!.piece;
+  assert.ok(Math.abs(selfSymmetry(mirrorPiece(piece)) - sym('leg_R')) < 0.02);
 });
 
 test('소품 붙일 곳: 모자는 머리에, 막대는 쥔 손에 붙는다', () => {
