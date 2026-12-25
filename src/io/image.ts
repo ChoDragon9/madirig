@@ -10,6 +10,12 @@ export async function readRaster(path: string): Promise<Raster> {
   return { w: info.width, h: info.height, data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) };
 }
 
+/** 파일로 적기 전후의 그림을 메모리에서 푼다 (같은 이름의 파일을 다시 써도 옛 그림이 나오지 않는다). */
+export async function decodeImage(buf: Buffer): Promise<Raster> {
+  const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { w: info.width, h: info.height, data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) };
+}
+
 async function ensureDir(path: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
 }

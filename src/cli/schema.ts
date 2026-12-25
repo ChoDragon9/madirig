@@ -61,7 +61,8 @@ export const SCHEMAS: Record<string, unknown> = {
     note: '캐릭터와 상관없이 쓰는 동작. 입힐 때 몸 비율과 관절 한계에 맞춘다. 각도는 화면 기준(0 오른쪽, 90 아래), 길이는 다리 길이의 배.',
     fields: {
       name: '동작 이름', fps: '초당 장수', frames: '마지막 프레임 번호', loop: '반복하는지', hold: '끝난 자세로 멈추는지', stride: '한 바퀴에 나아가는 거리 (걷기, 달리기)', travel: '동작하는 동안 나아가는 거리 (돌진, 내딛는 공격)', path: '프레임마다 거기까지 나아간 거리 (frames+1개). 없으면 두 발을 든 동안 나아간다',
-      events: '[{f, name}]. 때리는 순간은 hit, 던질 때 throw, 받을 때 catch', face: '[[프레임, 표정 이름]]',
+      events: '[{f, name}]. 때리는 순간은 hit, 던질 때 throw, 받을 때 catch', face: '[[프레임, 표정 이름]]', plant: '{R: [[처음, 끝]], L: [[처음, 끝]]}. 발이 바닥을 디딘 프레임. 없으면 발의 높이와 움직임으로 어림한다',
+      allow: '[{rule, why}]. 일부러 한 과장. 까닭을 적은 것만 검사가 봐주고 결과에 목록으로 남는다. rule: float(두 발이 뜸), stretch(팔다리를 늘림), limp(다리를 젊), spin(한 바퀴 돌림), kick(무릎을 펴고 높이 참), quick(준비 없이 때림), cover(얼굴을 가림), release(무기를 손에서 놓음)',
       ch: '{채널: [값]}. 반복이면 frames개, 아니면 frames+1개. 채널: hip.x, hip.y, hip, chest, head(선 자세에서 돈 각도), arm_R_up, arm_R_lo, arm_L_up, arm_L_lo(팔이 가리키는 방향), hand_R, hand_L(손목이 꺾인 각도), weapon_R, weapon_L(무기 끝이 가리키는 방향), ankle_R.x, ankle_R.y, ankle_L.x, ankle_L.y(고관절 아래에서 앞으로, 디딘 높이에서), foot_R, foot_L(발바닥이 기운 각도)',
     },
   },
@@ -71,5 +72,5 @@ export const SCHEMAS: Record<string, unknown> = {
     fields: { name: '캐릭터 이름', image: '그림 파일 이름 (같은 폴더)', imageSize: '[w, h]', height: '키 (리그 px)', rig: 'rig.json과 같은 형식. 파츠 그림이 한 장에 모여 uvs가 그 그림의 px를 가리킨다. springs(흔들리는 뼈), weapons, faces가 더해진다', clips: '{이름: {fps, frames, loop, speed(걷기 빠르기, 리그 px/초), path(돌진처럼 한 번에 나아가는 동작에서 프레임마다 나아간 거리, 리그 px), events, face, rot: {뼈: [도]}, move: {hip: [[x], [y]]}}}' },
     play: 'actor.play(이름, {fade, then, speed, from, onEnd}), actor.update(초), actor.positions(정점 [x0, y0, ...]), actor.indices(삼각형), character.uvs(0..1). 게임에 자기 그리기 방식이 있으면 이 셋을 그대로 넘긴다. indices는 actor.indexVersion이 바뀔 때만 다시 넘기면 된다.',
   },
-  exit_codes: { 0: '합격한 안이 있음 (animate는 리그와 동작이 모두 기준을 지킴)', 2: '안은 냈지만 합격선 미달 (problems에 REVIEW_NEEDED가 있으면 경고에 답하지 않은 것. animate는 결과를 냈지만 리그나 동작이 기준 아래)', 3: '비서의 답이나 기준 그림이 필요함, 리깅하지 않음. reason이 REFERENCE_NEEDED면 --ref로 조립된 전신 그림을 준다. ANATOMY_CHECK_NEEDED(손 질문, 그리고 계산으로 가리지 못한 방향을 묻는 look_ 질문), ATTACH_UNSURE(소품 붙일 곳), 그 밖의 질문은 questions.json을 보고 --answers로 다시 실행', 4: '해부학 사전 검수 불합격, 리깅하지 않음 (손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향으로 그려졌거나, look_ 질문에 problem이라고 답함. fix_guide의 요청서대로 그림을 다시 받음. FACING_LEFT는 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집어 다시 실행)', 1: '오류' },
+  exit_codes: { 0: '합격한 안이 있음 (animate는 리그와 동작이 모두 기준을 지킴)', 2: '안은 냈지만 합격선 미달 (problems에 REVIEW_NEEDED가 있으면 경고에 답하지 않은 것. animate는 결과를 냈지만 리그나 동작이 기준 아래)', 3: '비서의 답이나 기준 그림이 필요함, 리깅하지 않음. reason이 REFERENCE_NEEDED면 --ref로 조립된 전신 그림을 준다. ANATOMY_CHECK_NEEDED(손 질문, 그리고 계산으로 가리지 못한 방향을 묻는 look_ 질문), ATTACH_UNSURE(소품 붙일 곳), 그 밖의 질문은 questions.json을 보고 --answers로 다시 실행', 4: '해부학 사전 검수 불합격, 리깅하지 않음 (손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향으로 그려졌거나, look_ 질문에 problem이라고 답함. fix_guide의 요청서대로 그림을 다시 받음. FACING_LEFT는 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집어 다시 실행)', 5: '확인 필요. 오류는 없지만 그림을 보고 답해야 할 것이 남음 (answers.template.json의 checks에 ok, problem, unsure로 답해 --answers로 다시 실행)', 1: '오류' },
 };
