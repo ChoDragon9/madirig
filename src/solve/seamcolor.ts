@@ -11,6 +11,8 @@ export const COLOR_LIMIT: Limit = {
 };
 /** 살색에서 이보다 벗어난 색은 장갑이나 소매로 보고 견주지 않는다 (ΔE). */
 export const SKIN_FAR = 22;
+/** 색의 진하기가 그 캐릭터의 살색의 이만큼도 안 되면 살이 아니라 옅은 옷이다 (임시). */
+const PALE = 0.6;
 /** 외곽선처럼 어두운 점은 빼고 잰다. */
 const DARK = 90;
 
@@ -35,6 +37,10 @@ export function sideColor(sample: (vx: number, vy: number) => [number, number, n
  * 두 쪽 다 살갗이면 색 차이, 아니면 null (옷과 살이 만나는 곳은 색이 다른 것이 정상).
  * 이것만으로 볼지 말지 정하면 안 된다: 목만 샛노랗게 그려지면 살색에서 멀어서 옷으로 보인다. 기준 그림에서 살갗인 자리면 리그의 색이 멀어도 견준다.
  */
+/** 받는 쪽(아래팔, 목)이 맨살인지. 크림색이나 흰 소매는 살색과의 차이는 작아도 색이 옅다 (가히리의 소매 6벌: 살색의 절반 아래). 그늘진 살은 어두워져도 색의 진하기가 남는다. */
+export const bareSkin = (side: Lab | null, skin: Lab | null | undefined): boolean =>
+  !!side && !!skin && deltaE(side, skin) < SKIN_FAR && Math.hypot(side[1], side[2]) >= PALE * Math.hypot(skin[1], skin[2]);
+
 export function skinDelta(child: Lab | null, parent: Lab | null, skin: Lab | null): number | null {
   return child && parent && skin && deltaE(child, skin) < SKIN_FAR && deltaE(parent, skin) < SKIN_FAR ? deltaE(child, parent) : null;
 }

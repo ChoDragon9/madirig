@@ -100,11 +100,18 @@ export interface EdgeSide {
   /** 자식이 바깥으로 나온 폭 (+)이나 안으로 들어간 폭 (-)을 자식 끝과 부모 끝에서 잰 값 (리그 좌표). 못 재면 null. */
   atChildEnd: number | null; atParentEnd: number | null;
 }
+/** 두 파츠의 폭이 이만큼 안에서 같으면 둘 다 목으로 본다. */
+const TUBE_ALIKE = 0.12;
+/** 둘 다 목인 구간이 관절 폭의 이만큼은 있어야 잰다. */
+const TUBE_LEN = 0.2;
+
 export interface StepResult {
   /** 윤곽선이 어긋난 폭 (화면 px). 양쪽 가운데 큰 값. 못 재면 null. */
   px: number | null;
   /** 두 파츠의 가운데선이 옆으로 밀린 거리 (화면 px). 폭이 달라서 생긴 어긋남은 왼쪽과 오른쪽이 반대라 지워진다. 겹친 곳이 없으면 null. */
   shift: number | null;
+  /** 같은 값을, 두 파츠의 폭이 비슷한 구간(둘 다 목인 곳)에서만 잰 것. 그런 구간이 폭의 TUBE_LEN배보다 짧으면 null. */
+  tubeShift: number | null;
   /** 관절 폭 가운데가 부모와 자식에서 벗어난 거리 (리그 좌표, 옆 방향). */
   parentOff: number | null; childOff: number | null;
   /** 관절점에서 잰 폭 (리그 좌표). */
@@ -136,7 +143,7 @@ export function measureStep(inp: RigidInput, rigHeight: number): StepResult {
     return out;
   };
   const eP = edges(inParent), eC = edges(inChild), O = T; // O번이 t = 0
-  const res: StepResult = { px: null, shift: null, parentOff: null, childOff: null, parentWidth: null, childWidth: null, left: { atChildEnd: null, atParentEnd: null }, right: { atChildEnd: null, atParentEnd: null } };
+  const res: StepResult = { px: null, shift: null, tubeShift: null, parentOff: null, childOff: null, parentWidth: null, childWidth: null, left: { atChildEnd: null, atParentEnd: null }, right: { atChildEnd: null, atParentEnd: null } };
   const p0 = eP[O], c0 = eC[O];
   if (p0) { res.parentOff = (p0[0] + p0[1]) / 2; res.parentWidth = p0[1] - p0[0]; }
   if (c0) { res.childOff = (c0[0] + c0[1]) / 2; res.childWidth = c0[1] - c0[0]; }
@@ -145,10 +152,14 @@ export function measureStep(inp: RigidInput, rigHeight: number): StepResult {
   if (cs < 0 || pe < 0) return res;
   // 둘 다 그려진 구간의 가운데 절반에서 잰다. 둥근 끝에서는 윤곽이 한쪽으로 쏠려 보인다.
   const both: number[] = []; for (let i = cs; i <= pe; i++) if (eP[i] && eC[i]) both.push(i);
-  if (both.length >= 4) {
-    const mid = both.slice(Math.floor(both.length / 4), Math.ceil(both.length * 3 / 4)).map(i => (eC[i]![0] - eP[i]![0] + eC[i]![1] - eP[i]![1]) / 2).sort((a, b) => a - b);
-    res.shift = Math.abs(mid[Math.floor(mid.length / 2)]) / u;
-  }
+  const midShift = (at: number[]): number | null => {
+    if (at.length < 4) return null;
+    const mid = at.slice(Math.floor(at.length / 4), Math.ceil(at.length * 3 / 4)).map(i => (eC[i]![0] - eP[i]![0] + eC[i]![1] - eP[i]![1]) / 2).sort((a, b) => a - b);
+    return Math.abs(mid[Math.floor(mid.length / 2)]) / u;
+  };
+  res.shift = midShift(both);
+  const wide = (e: [number, number]): number => e[1] - e[0], tube = both.filter(i => Math.abs(wide(eP[i]!) - wide(eC[i]!)) <= TUBE_ALIKE * Math.max(wide(eP[i]!), wide(eC[i]!)) && wide(eP[i]!) <= w * 1.25);
+  if (tube.length * st >= w * TUBE_LEN) res.tubeShift = midShift(tube);
   const run = Math.max(2, Math.round(w * 0.12 / st)), slope = run * Math.tan(12 * Math.PI / 180);
   /**
    * 둥글게 깎인 끝을 지나 윤곽이 곧게 자리 잡는 첫 칸. 기울기가 12도 안으로 들어온 뒤에도 둥근 끝은 아직 조금 모자라므로

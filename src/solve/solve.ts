@@ -9,7 +9,7 @@ import { iGa } from '../core/ko.js';
 import { checkRigidJoint, inspectRigid, itemLine, settle, JointReport, RefAt, RigidInput } from './checks.js';
 import { refSkinDelta } from './seamcolor.js';
 import { measureStep, StepResult } from './seam.js';
-import { measureBend, bendLines, pivotLine, drawnShare, safeRange, sweep, flippedAt } from './meshcheck.js';
+import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, sweep, flippedAt } from './meshcheck.js';
 import { restLine } from './restcheck.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
@@ -145,9 +145,15 @@ const HAND_NUDGE = [1, 0.98, 1.02, 0.96, 1.04, 0.94, 1.06];
 /** 관절마다 촘촘히 재 볼 후보 수. */
 const LOOK_AT = 3;
 /** 구멍이나 접힘 때문에 범위를 줄이더라도 이만큼은 돌 수 있어야 한다. 못 돌면 줄이지 않고 오류로 남긴다 (줄이기 전 검사가 보던 범위). */
-export const KEEP_RANGE: Record<string, [number, number]> = { neck: [-18, 18], shoulder: [-100, 45], elbow: [-110, 0], wrist: [-35, 35], hip: [-60, 35], knee: [0, 100], ankle: [-25, 25] };
+export const KEEP_RANGE: Record<string, [number, number]> = { neck: [-18, 18], shoulder: [-100, 45], elbow: [-110, 0], wrist: [-35, 35], hip: [-60, 35], knee: [0, 100], ankle: [-25, 25], waist: [-5, 10] };
 /** 접히는 각도에서 이만큼 앞까지만 쓰게 한다 (도). 검사한 간격(5도)보다 좁혀서 사이에 접히는 각도가 숨지 않게 한다. */
 const FOLD_MARGIN = 5;
+
+/** 접히는 관절의 범위를 접히기 전까지로 줄인다. 꼭 있어야 하는 만큼(KEEP_RANGE)도 남지 않으면 줄이지 않고 null (오류로 남는다). */
+export function cutRange(kind: string, range: [number, number], m: BendResult): { range: [number, number]; note: string } | null {
+  const want = safeRange(range, m, FOLD_MARGIN), keep = KEEP_RANGE[kind];
+  return m.folded && want[0] <= keep[0] && want[1] >= keep[1] ? { range: want, note: ` (${Math.round(range[0])}도에서 ${Math.round(range[1])}도이던 범위를 접히기 전까지로 줄였어요)` } : null;
+}
 
 /** 웨이트가 섞이는 폭의 후보 (관절 폭 대비 반폭). 좁은 것부터 본다. */
 const BLENDS = { elbow: [0.55, 0.62, 0.7, 0.78, 0.85, 0.92, 1, 1.15, 1.3], knee: [0.55, 0.62, 0.7, 0.78, 0.85, 0.92, 1, 1.15, 1.3], ankle: [0.4, 0.55, 0.7, 0.9] } as const;
@@ -534,11 +540,9 @@ export class Solver {
     if (!part) return null;
     const img = b.pieces.get(part.name)?.image, share = drawnShare(part, img), player = new RigPlayer(b.rig), px = unitsPerScreenPx(Math.max(1, -b.rig.bounds.y0));
     let range: [number, number] = [...j.range], m = measureBend(b.rig, player, j, range, share, px, img)!;
-    const want = safeRange(range, m, FOLD_MARGIN), keep = KEEP_RANGE[kind];
-    let cut = '';
-    if (m.folded && want[0] <= keep[0] && want[1] >= keep[1]) {
-      cut = ` (${Math.round(range[0])}도에서 ${Math.round(range[1])}도이던 범위를 접히기 전까지로 줄였어요)`;
-      range = want; b.rig.limits[j.bone] = [...range]; j.range = [...range];
+    const less = cutRange(kind, range, m), cut = less?.note ?? '';
+    if (less) {
+      range = less.range; b.rig.limits[j.bone] = [...range]; j.range = [...range];
       m = measureBend(b.rig, new RigPlayer(b.rig), j, range, share, px, img)!;
     }
     checked[j.bone] = [...range];
@@ -555,9 +559,13 @@ export class Solver {
     if (!part) return out;
     const player = new RigPlayer(b.rig), i = player.index.get('chest'), img = b.pieces.get('torso')?.image;
     if (i === undefined) return out;
-    const at = player.bonePoint('chest', player.restWorld), xs = part.vertices.filter((_, k) => k % 2 === 0), range = b.rig.limits.chest;
-    const m = measureBend(b.rig, player, { bone: 'chest', childPart: 'torso', x: at[0], y: at[1], width: Math.max(...xs) - Math.min(...xs) }, range, drawnShare(part, img), unitsPerScreenPx(Math.max(1, -b.rig.bounds.y0)), img);
-    if (m) { checked.chest = [...range]; out.push({ ...bendLines('waist', m, range, '허리', this.opt.seal ?? '')[0], show: 'poses.webp' }); }
+    const at = player.bonePoint('chest', player.restWorld), xs = part.vertices.filter((_, k) => k % 2 === 0), waist = { bone: 'chest', childPart: 'torso', x: at[0], y: at[1], width: Math.max(...xs) - Math.min(...xs) }, share = drawnShare(part, img), px = unitsPerScreenPx(Math.max(1, -b.rig.bounds.y0));
+    let range: [number, number] = [...b.rig.limits.chest];
+    let m = measureBend(b.rig, player, waist, range, share, px, img);
+    // 팔꿈치와 무릎처럼, 접히면 그 앞까지만 쓰게 한다.
+    const less = m && cutRange('waist', range, m);
+    if (less) { range = less.range; b.rig.limits.chest = [...range]; m = measureBend(b.rig, new RigPlayer(b.rig), waist, range, share, px, img); }
+    if (m) { checked.chest = [...range]; const l = bendLines('waist', m, range, '허리', this.opt.seal ?? '')[0]; out.push({ ...l, text: l.text + (less?.note ?? ''), show: 'poses.webp' }); }
     // 골반 뼈는 몸 전체를 통째로 기울여서 이음매와 메시를 바꾸지 않는다.
     if (b.rig.limits.hip) checked.hip = [...b.rig.limits.hip];
     return out;
