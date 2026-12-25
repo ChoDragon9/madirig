@@ -9,6 +9,15 @@ import { Rig, RigPart, RigJoint, RigIK, bonesFromWorld } from '../player/rig.js'
 export type Side = 'R' | 'L';
 export const SIDES: Side[] = ['R', 'L'];
 
+/**
+ * 뼈마다 기본 자세에서 돌 수 있는 범위(도). 검수도 이 범위 전체를 본다 (기준표 다9: 검사한 각도와 쓰는 각도가 같아야 한다).
+ * 검수에서 어느 각도부터 구멍이 나거나 그림이 접히면, 그 앞까지로 줄인 범위가 rig.limits에 들어간다.
+ */
+export const JOINT_RANGE = {
+  neck: [-25, 25], shoulder: [-170, 60], elbow: [-140, 5], wrist: [-45, 45], hip: [-100, 40], knee: [-5, 140], ankle: [-35, 30],
+} as const satisfies Record<string, readonly [number, number]>;
+const rangeOf = (k: keyof typeof JOINT_RANGE): [number, number] => [JOINT_RANGE[k][0], JOINT_RANGE[k][1]];
+
 export interface PartInfo { piece: PartPiece; named: NamedPart; feats: PartFeatures }
 
 export interface Analysis {
@@ -192,6 +201,16 @@ export function defaultChoice(a: Analysis): RigChoice {
 }
 
 const smoothstep = (v: number): number => { const t = Math.max(0, Math.min(1, v)); return t * t * (3 - 2 * t); };
+/**
+ * 굽는 곳의 웨이트가 바뀌는 모양: 양 끝만 부드럽고 가운데는 고르게 바뀐다.
+ * 안쪽 가장자리가 접히지 않으려면 웨이트가 바뀌는 빠르기의 최댓값이 작아야 한다 (빠르기 × 반폭 < 1).
+ * smoothstep은 가운데가 1.5배 빨라서 같은 폭에서 먼저 접힌다. 이 모양은 1.04배다.
+ */
+const BEND_EASE = 0.04;
+export const bendEase = (v: number): number => {
+  const t = Math.max(0, Math.min(1, v)), e = BEND_EASE, k = 1 / (1 - e);
+  return t < e ? k * t * t / (2 * e) : t > 1 - e ? 1 - k * (1 - t) * (1 - t) / (2 * e) : k * (t - e / 2);
+};
 const angleOf = (dx: number, dy: number): number => Math.atan2(dy, dx) * 180 / Math.PI;
 const unit = (dx: number, dy: number): [number, number] => { const l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
 
@@ -226,10 +245,19 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
   xf.set('torso', ID); pieces.set('torso', torso.piece);
 
   interface BoneW { name: string; parent: string | null; x: number; y: number; angle: number; len: number; follow?: Array<{ bone: string; mix: number }> }
-  // 한 파츠 안에서 굽는 관절은 반씩 두 번에 나눠 굽힌다: 위 뼈 → 도움 뼈(절반) → 아래 뼈(나머지 절반).
-  const threeZone = (up: string, mid: string, lo: string, te: number, b: number) => (t: number): Array<[string, number]> => {
-    const wUp = 1 - smoothstep((t - (te - b)) / b), wLo = smoothstep((t - te) / b);
-    return [[up, wUp], [mid, Math.max(0, 1 - wUp - wLo)], [lo, wLo]];
+  // 한 파츠 안에서 굽는 관절은 네 번에 나눠 굽힌다: 위 뼈 → 도움 뼈 셋(1/4, 1/2, 3/4) → 아래 뼈.
+  // 한 번에 섞는 각도가 작을수록 관절이 덜 가늘어지고, 같은 폭에서 더 깊이 굽혀도 안쪽이 접히지 않는다.
+  const bendZone = (chain: string[], te: number, b: number) => (t: number): Array<[string, number]> => {
+    const at = bendEase((t - (te - b)) / (2 * b)) * (chain.length - 1), i = Math.min(chain.length - 2, Math.floor(at)), f = at - i;
+    return [[chain[i], 1 - f], [chain[i + 1], f]];
+  };
+  /** 도움 뼈 셋과 아래 뼈를 넣는다. 도움 뼈는 아래 뼈가 도는 만큼의 1/4씩 따라 돈다. */
+  const pushBend = (up: string, tag: 'el' | 'kn', lo: string, x: number, y: number, angle: number, len: number): string[] => {
+    const base = lo.replace(/_lo$/, ''), helpers = [`${base}_a_${tag}`, `${base}_${tag}`, `${base}_b_${tag}`];
+    let parent = up;
+    for (const h of helpers) { bones.push({ name: h, parent, x, y, angle, len: 1, follow: [{ bone: lo, mix: 0.25 }] }); parent = h; }
+    bones.push({ name: lo, parent, x, y, angle, len, follow: [{ bone: lo, mix: -0.75 }] });
+    return [up, ...helpers, lo];
   };
   const bones: BoneW[] = [];
   const limits: Record<string, [number, number]> = {};
@@ -260,10 +288,10 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     xf.set('head', m); pieces.set('head', head.piece);
     const top = xfApply(m, hl.top[0], hl.top[1]);
     bones.push({ name: 'head', parent: 'chest', x: neckT[0], y: neckT[1], angle: -90, len: Math.max(10, neckT[1] - top[1]) });
-    limits.head = [-25, 25];
+    limits.head = rangeOf('neck');
     joints.push({
       name: 'neck', kind: 'rigid', bone: 'head', parentPart: 'torso', childPart: 'head', x: neckT[0], y: neckT[1],
-      width: Math.min(hl.neckWidth * m.s, tl.neckWidth), childInFront: true, childDir: [0, -1], parentDir: [0, 1], range: [-18, 18],
+      width: Math.min(hl.neckWidth * m.s, tl.neckWidth), childInFront: true, childDir: [0, -1], parentDir: [0, 1], range: rangeOf('neck'),
       widths: { parent: tl.neckWidth, child: hl.neckWidth * m.s }, cue: choice.neck.cue, prior: choice.neck.prior,
     });
   } else if (!head) notes.push({ code: 'NO_HEAD', message: '머리 파츠가 없어요.' });
@@ -282,23 +310,20 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     const W = xfApply(m, Wsheet[0], Wsheet[1]);
     const up = `arm_${side}_up`, lo = `arm_${side}_lo`;
     bones.push({ name: up, parent: 'chest', x: S[0], y: S[1], angle: angleOf(E[0] - S[0], E[1] - S[1]), len: Math.hypot(E[0] - S[0], E[1] - S[1]) });
-    const mid = `arm_${side}_el`;
-    const loAngle = angleOf(W[0] - E[0], W[1] - E[1]);
-    bones.push({ name: mid, parent: up, x: E[0], y: E[1], angle: loAngle, len: 1, follow: [{ bone: lo, mix: 0.5 }] });
-    bones.push({ name: lo, parent: mid, x: E[0], y: E[1], angle: loAngle, len: Math.hypot(W[0] - E[0], W[1] - E[1]), follow: [{ bone: lo, mix: -0.5 }] });
-    limits[up] = [-170, 60]; limits[lo] = [-140, 5];
+    const chain = pushBend(up, 'el', lo, E[0], E[1], angleOf(W[0] - E[0], W[1] - E[1]), Math.hypot(W[0] - E[0], W[1] - E[1]));
+    limits[up] = rangeOf('shoulder'); limits[lo] = rangeOf('elbow');
     const p = al.profile;
     const bw = Math.max(6, al.bendWidth * choice.blend.elbow);
     meshFrame.set(armName, { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(8, al.topWidth / 6) });
-    weightsFor.set(armName, threeZone(up, mid, lo, el.t, bw));
+    weightsFor.set(armName, bendZone(chain, el.t, bw));
     const front = side === 'R';
     joints.push({
       name: `shoulder_${side}`, kind: 'rigid', bone: up, parentPart: 'torso', childPart: armName, x: S[0], y: S[1],
-      width: al.topWidth * m.s, childInFront: front, childDir: unit(E[0] - S[0], E[1] - S[1]), range: [-100, 45], cue: sh.cue, prior: sh.prior,
+      width: al.topWidth * m.s, childInFront: front, childDir: unit(E[0] - S[0], E[1] - S[1]), range: rangeOf('shoulder'), cue: sh.cue, prior: sh.prior,
     });
     joints.push({
       name: `elbow_${side}`, kind: 'mesh', bone: lo, parentPart: armName, childPart: armName, x: E[0], y: E[1],
-      width: al.bendWidth * m.s, childInFront: false, childDir: unit(W[0] - E[0], W[1] - E[1]), range: [-110, 0], cue: el.cue, prior: el.prior,
+      width: al.bendWidth * m.s, childInFront: false, childDir: unit(W[0] - E[0], W[1] - E[1]), range: rangeOf('elbow'), cue: el.cue, prior: el.prior,
     });
     ik.push({ name: `arm_${side}`, bones: [up, lo], end: handName, bend: -1 });
 
@@ -311,11 +336,11 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
       xf.set(handName, hm); pieces.set(handName, hand.piece);
       const g = xfApply(hm, hd.grip[0], hd.grip[1]);
       bones.push({ name: handName, parent: lo, x: W[0], y: W[1], angle: angleOf(g[0] - W[0], g[1] - W[1]), len: Math.max(6, Math.hypot(g[0] - W[0], g[1] - W[1])) });
-      limits[handName] = [-45, 45];
+      limits[handName] = rangeOf('wrist');
       joints.push({
         name: `wrist_${side}`, kind: 'rigid', bone: handName, parentPart: armName, childPart: handName, x: W[0], y: W[1],
         width: Math.min(hd.wristWidth * hm.s, al.distalWidth * m.s), childInFront: true, childDir: unit(g[0] - W[0], g[1] - W[1]), parentDir: unit(E[0] - W[0], E[1] - W[1]),
-        range: [-35, 35], widths: { parent: al.distalWidth * m.s, child: hd.wristWidth * hm.s }, cue: wr.cue, prior: wr.prior,
+        range: rangeOf('wrist'), widths: { parent: al.distalWidth * m.s, child: hd.wristWidth * hm.s }, cue: wr.cue, prior: wr.prior,
       });
     } else {
       // 손이 없으면 끝 뼈만 둔다.
@@ -336,27 +361,23 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     const toe = xfApply(m, ll.foot.toe[0], ll.foot.toe[1]);
     const up = `leg_${side}_up`, lo = `leg_${side}_lo`, ft = `foot_${side}`;
     bones.push({ name: up, parent: 'hip', x: H[0], y: H[1], angle: angleOf(K[0] - H[0], K[1] - H[1]), len: Math.hypot(K[0] - H[0], K[1] - H[1]) });
-    const mid = `leg_${side}_kn`;
-    const loAngle = angleOf(A[0] - K[0], A[1] - K[1]);
-    bones.push({ name: mid, parent: up, x: K[0], y: K[1], angle: loAngle, len: 1, follow: [{ bone: lo, mix: 0.5 }] });
-    bones.push({ name: lo, parent: mid, x: K[0], y: K[1], angle: loAngle, len: Math.hypot(A[0] - K[0], A[1] - K[1]), follow: [{ bone: lo, mix: -0.5 }] });
+    const chain = pushBend(up, 'kn', lo, K[0], K[1], angleOf(A[0] - K[0], A[1] - K[1]), Math.hypot(A[0] - K[0], A[1] - K[1]));
     bones.push({ name: ft, parent: lo, x: A[0], y: A[1], angle: angleOf(toe[0] - A[0], toe[1] - A[1]), len: Math.hypot(toe[0] - A[0], toe[1] - A[1]) });
-    limits[up] = [-100, 40]; limits[lo] = [-5, 140]; limits[ft] = [-35, 30];
+    limits[up] = rangeOf('hip'); limits[lo] = rangeOf('knee'); limits[ft] = rangeOf('ankle');
     const p = ll.profile;
     const bk = Math.max(6, ll.bendWidth * choice.blend.knee), ba = Math.max(5, ll.distalWidth * choice.blend.ankle);
     meshFrame.set(legName, { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(8, ll.topWidth / 6) });
-    const knee = threeZone(up, mid, lo, kn.t, bk);
+    const knee = bendZone(chain, kn.t, bk);
     weightsFor.set(legName, (t) => {
       const wa = smoothstep((t - (an.t - ba)) / (2 * ba));
-      const z = knee(t);
-      return [[z[0][0], z[0][1]], [z[1][0], z[1][1]], [lo, z[2][1] * (1 - wa)], [ft, z[2][1] * wa]];
+      return knee(t).flatMap(([b, w]): Array<[string, number]> => (b === lo ? [[lo, w * (1 - wa)], [ft, w * wa]] : [[b, w]]));
     });
     joints.push({
       name: `hip_${side}`, kind: 'rigid', bone: up, parentPart: 'torso', childPart: legName, x: H[0], y: H[1],
-      width: ll.topWidth * m.s, childInFront: false, childDir: unit(K[0] - H[0], K[1] - H[1]), range: [-60, 35], cue: hp.cue, prior: hp.prior,
+      width: ll.topWidth * m.s, childInFront: false, childDir: unit(K[0] - H[0], K[1] - H[1]), range: rangeOf('hip'), cue: hp.cue, prior: hp.prior,
     });
-    joints.push({ name: `knee_${side}`, kind: 'mesh', bone: lo, parentPart: legName, childPart: legName, x: K[0], y: K[1], width: ll.bendWidth * m.s, childInFront: false, childDir: unit(A[0] - K[0], A[1] - K[1]), range: [0, 100], cue: kn.cue, prior: kn.prior });
-    joints.push({ name: `ankle_${side}`, kind: 'mesh', bone: ft, parentPart: legName, childPart: legName, x: A[0], y: A[1], width: ll.distalWidth * m.s, childInFront: false, childDir: unit(toe[0] - A[0], toe[1] - A[1]), range: [-25, 25], cue: an.cue, prior: an.prior });
+    joints.push({ name: `knee_${side}`, kind: 'mesh', bone: lo, parentPart: legName, childPart: legName, x: K[0], y: K[1], width: ll.bendWidth * m.s, childInFront: false, childDir: unit(A[0] - K[0], A[1] - K[1]), range: rangeOf('knee'), cue: kn.cue, prior: kn.prior });
+    joints.push({ name: `ankle_${side}`, kind: 'mesh', bone: ft, parentPart: legName, childPart: legName, x: A[0], y: A[1], width: ll.distalWidth * m.s, childInFront: false, childDir: unit(toe[0] - A[0], toe[1] - A[1]), range: rangeOf('ankle'), cue: an.cue, prior: an.prior });
     ik.push({ name: `leg_${side}`, bones: [up, lo], end: ft, bend: 1 });
     soleY[side] = xfApply(m, 0, ll.foot.soleY)[1];
     ankleX.push(A[0]);
@@ -415,7 +436,7 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     const vertices: number[] = [], weights: number[][] = [];
     for (let i = 0; i < g.vertices.length; i += 2) {
       const [x, y] = xfApply(m, g.vertices[i], g.vertices[i + 1]);
-      vertices.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100);
+      vertices.push(Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000);
       if (x < bounds.x0) bounds.x0 = x; if (x > bounds.x1) bounds.x1 = x; if (y < bounds.y0) bounds.y0 = y; if (y > bounds.y1) bounds.y1 = y;
       if (wf) {
         const list = wf(g.ts[i] - fr.tmin, g.ts[i + 1], x, y).filter(([, w]) => w > 0.001);
@@ -431,7 +452,8 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     const mainBone = wf ? bones[weights[0][0]].name : bones[single].name;
     parts.push({
       name: n, image: `../../parts/${a.shared.get(n) ?? n}.png`, size: [piece.box.w, piece.box.h], bone: mainBone,
-      vertices, uvs: g.uvs.map(v => Math.round(v * 100) / 100), triangles: g.triangles, weights,
+      vertices, uvs: g.uvs.map(v => Math.round(v * 1000) / 1000), triangles: g.triangles, weights,
+      place: [m.s * m.cos, m.s * m.sin, -m.s * m.sin, m.s * m.cos, ...xfApply(m, piece.box.x, piece.box.y)].map(v => Math.round(v * 1e6) / 1e6) as [number, number, number, number, number, number],
     });
   }
   const names = parts.map(p => p.name);

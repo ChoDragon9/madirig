@@ -47,11 +47,35 @@ test('animate: 그림에서 바로 시작하면 리깅부터 하고, 손 검수�
   await writePng(good, drawPuppetSheet({})); await writePng(bad, drawPuppetSheet({ bentArm: 'backward' })); await writePng(thumb, drawPuppetSheet({ thumbs: true })); for (const n of ['doll', 'bent', 'thumb']) await writePng(join(dir, `${n}_ref.png`), drawPuppetReference());
   // 무늬 없는 팔의 좌우 방향은 그림을 보고 답해야 리깅한다 (검사 기준표 나5). 답 없이 주면 멈추고, 답을 주면 끝까지 간다.
   const unasked = await cli('animate', good, '--no-ask', '--no-preview', '--no-vision', '--only', 'idle', '--out', join(dir, 'unasked')); assert.equal(unasked.code, 3, '좌우 방향을 확인하지 않음'); assert.ok(!await exists(join(dir, 'unasked/game')));
-  const r = await cli('animate', good, '--answers', await writeLookAnswers(dir, good, join(dir, 'doll_ref.png')), '--no-ask', '--no-preview', '--no-vision', '--only', 'idle', '--out', join(dir, 'good')); assert.equal(r.code, 5); assert.equal(r.lines, 1); assert.ok(await exists(join(dir, 'good/game/doll.json'))); assert.ok(await exists(join(dir, 'good/rig/REPORT.md')));
+  const r = await cli('animate', good, '--answers', await writeLookAnswers(dir, good, join(dir, 'doll_ref.png')), '--no-ask', '--no-preview', '--no-vision', '--only', 'idle', '--out', join(dir, 'good')); assert.equal(r.code, 5, '눈 확인에 답하지 않은 리그라 확인 필요다. 동작은 입혀 본다'); assert.equal(r.json.status, 'review'); assert.equal(r.json.rig.verdict, 'review'); assert.equal(r.lines, 1); assert.ok(await exists(join(dir, 'good/game/doll.json'))); assert.ok(await exists(join(dir, 'good/rig/REPORT.md')));
   const b = await cli('animate', bad, '--no-ask', '--no-preview', '--no-vision', '--out', join(dir, 'bad')); assert.equal(b.code, 4, '거꾸로 꺾인 팔'); assert.equal(b.json.status, 'blocked'); assert.ok(!await exists(join(dir, 'bad/game')));
   const t = await cli('animate', thumb, '--no-ask', '--no-preview', '--no-vision', '--out', join(dir, 'thumb')); assert.equal(t.code, 3, '손을 확인하지 않음'); assert.ok(!await exists(join(dir, 'thumb/game')));
   // 멈춘 결과 폴더를 그대로 주어도 넘어가지 않는다.
   assert.equal((await cli('animate', join(dir, 'bad/rig'))).code, 4); assert.equal((await cli('animate', join(dir, 'thumb/rig'))).code, 3);
+});
+
+test('animate: 리그의 판정이 합격이 아니면 동작이 다 맞아도 합격이라고 하지 않는다', async () => {
+  const at = await ready(), f = join(at, 'candidates/1/rig.json'), ans = join(at, 'answers.json'), go = async (v?: string): Promise<{ code: number; json: Record<string, any> }> => {
+    const rig = JSON.parse(await readFile(f, 'utf8')) as { meta: Record<string, unknown> }; if (v) rig.meta.verdict = v; else delete rig.meta.verdict; await writeFile(f, JSON.stringify(rig));
+    return cli('animate', f, '--answers', ans, '--out', join(at, '..', 'v'), '--only', 'idle', '--no-preview', '--height', '200');
+  };
+  // 동작 쪽 질문에는 모두 괜찮다고 답해 두고, 리그의 판정만 바꿔 본다.
+  await writeFile(ans, '{}'); const first = await go('pass'); await writeFile(ans, JSON.stringify({ checks: Object.fromEntries(first.json.look.map((l: { id: string }) => [l.id, 'ok'])) }));
+  for (const [v, code, status] of [['pass', 0, 'ok'], ['review', 5, 'review'], ['unjudged', 6, 'unjudged'], [undefined, 6, 'unjudged'], ['fail', 2, 'below']] as Array<[string | undefined, number, string]>) { const r = await go(v); assert.equal(r.code, code, `${v}: ${JSON.stringify(r.json)}`); assert.equal(r.json.status, status); }
+});
+
+test('animate와 preview: 손으로 고쳐 어긋난 리그는 합격이라고 적혀 있어도 불합격이고, 깨진 리그는 무엇이 틀렸는지 말하고 멈춘다', async () => {
+  const at = await ready(), f = join(at, 'candidates/1/rig.json'), whole = await readFile(f, 'utf8');
+  type Loose = { meta: Record<string, unknown>; bones: Array<{ name: string; parent: string | null; x: number | null }>; parts: Array<{ name: string; vertices: number[] }> };
+  const go = async (cmd: string[], hurt: (r: Loose) => void): Promise<{ code: number; json: Record<string, any> }> => { const r = JSON.parse(whole) as Loose; r.meta.verdict = 'pass'; hurt(r); await writeFile(f, JSON.stringify(r)); return cli(...cmd); };
+  const anim = ['animate', f, '--out', join(at, '..', 'h'), '--only', 'idle', '--no-preview', '--height', '200'];
+  const moved = await go(anim, r => { const p = r.parts.find(q => q.name === 'head')!; p.vertices = p.vertices.map((v, i) => (i % 2 ? v : v + 6)); });
+  assert.equal(moved.code, 2, JSON.stringify(moved.json)); assert.equal(moved.json.rig.verdict, 'fail'); assert.deepEqual(moved.json.rig.faults.map((l: { id: string }) => l.id), ['다10']);
+  assert.equal((await go(anim, () => {})).json.rig.verdict, 'pass');
+  for (const cmd of [anim, ['preview', f, '--out', join(at, 'p.webp')], ['export', f, '--format', 'bones']]) {
+    const ring = await go(cmd, r => { r.bones.find(b => b.name === 'arm_R_up')!.parent = 'arm_R_lo'; }); assert.equal(ring.code, 1, cmd[0]); assert.match(String(ring.json.error), /마1/); assert.match(String(ring.json.error), /arm_R/);
+    const hole = await go(cmd, r => { r.bones[1].x = null; }); assert.equal(hole.code, 1); assert.match(String(hole.json.error), /마2/);
+  }
 });
 
 test('animate: 검수 기록이 없는 리그에는 동작을 입히지 않는다', async () => {

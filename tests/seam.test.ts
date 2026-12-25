@@ -1,0 +1,179 @@
+// 이음매 검사 (기준표 다): 일부러 틀리게 그린 관절은 잡고, 맞게 그린 관절은 막지 않는지 본다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { joint, JointDraw, CLOTH, SKIN } from './helpers/joint.js';
+import { CHECKS, JointReport, RefAt, checkRigidJoint, inspectRigid, seamItem } from '../src/solve/checks.js';
+import { measureHoles, measureStep, SEAM_LIMITS } from '../src/solve/seam.js';
+import { COLOR_LIMIT, refSkinDelta } from '../src/solve/seamcolor.js';
+import { KEEP_RANGE, rangeLine, sideShift } from '../src/solve/solve.js';
+import { sweep } from '../src/solve/meshcheck.js';
+import { newRaster, fillRect, RGBA } from '../src/core/raster.js';
+import { rgbToLab } from '../src/core/color.js';
+import { judge } from '../src/core/verdict.js';
+
+const look = (o: JointDraw = {}, ref: RefAt = {}, step = 15): JointReport => {
+  const { inp, height } = joint(o), kind = inp.name.split('_')[0];
+  return inspectRigid(checkRigidJoint(inp), inp, height, sweep(inp.range[0], inp.range[1], step), KEEP_RANGE[kind], ref);
+};
+
+test('표의 등급: 구멍과 계단만 오류이고, 출처 없는 기준은 경고나 알림이다', () => {
+  assert.deepEqual(Object.fromEntries(Object.values(CHECKS).map(c => [c.id, c.grade])), { 다1: 'error', 다2: 'warn', 다3: 'warn', 다4: 'error', 다5: 'info', 다6: 'warn', 다7: 'warn' });
+  for (const c of Object.values(CHECKS)) if (c.grade === 'error') assert.ok('source' in c.limit && c.limit.source, `${c.id}는 출처가 있어야 오류를 낼 수 있다`);
+  assert.equal(SEAM_LIMITS.hole.value, 1); assert.equal(SEAM_LIMITS.step.value, 1);
+});
+
+test('맞는 관절: 원으로 겹친 두 파츠는 어느 검사에도 걸리지 않는다', () => {
+  const r = look();
+  assert.ok(r.pass && r.clean, JSON.stringify(Object.values(r.items).filter(i => !i.pass)));
+  assert.deepEqual(r.fine!.range, [-45, 45]);
+});
+
+test('다1 구멍: 폭 100px 관절에 지름 8px 구멍은 불합격 (예전에는 합격하던 틀린 예)', () => {
+  for (const at of [{ x: 0, y: 0 }, { x: 20, y: -10 }, { x: -30, y: 15 }]) {
+    const r = look({ hole: { ...at, d: 8 } });
+    assert.equal(r.pass, false, JSON.stringify(at)); assert.ok(r.fails.includes('SEAM_GAP')); assert.equal(r.items.gap.grade, 'error');
+    assert.ok(Math.abs(r.fine!.hole.px - 8 / 2.9) < 0.6, `8px 구멍을 ${r.fine!.hole.px}화면 px로 쟀다`);
+  }
+});
+
+test('다1 구멍: 화면에서 1px이 안 되는 점은 막지 않고, 재는 오차 안이면 보고 정하게 한다', () => {
+  assert.ok(look({ hole: { x: 0, y: 0, d: 2 } }).items.gap.pass, '화면에서 0.7px');
+  const near = look({ hole: { x: 0, y: 0, d: 4 } }).items.gap;
+  assert.equal(near.pass, false); assert.equal(near.grade, 'warn');
+});
+
+test('다1 구멍: 파츠 안에 일부러 뚫어 그린 구멍(갑옷)은 막지 않고 크기만 적는다', () => {
+  const r = look({ armour: { x: 0, y: -90, d: 24 } });
+  assert.ok(r.items.gap.pass, r.items.gap.text);
+  // 관절 가까이(폭의 절반 안)에 뚫린 것도 둘레가 한 파츠뿐이면 그려진 것이다.
+  const { inp, height } = joint({ armour: { x: 0, y: -55, d: 16 }, overlap: 10 });
+  const h = measureHoles(inp, [0], height);
+  assert.ok(h.px < 0.75, `그려진 구멍을 이음매 구멍으로 셌다 (${h.px})`); assert.ok(h.drawnPx > 3, `${h.drawnPx}`);
+});
+
+test('다1 구멍: 관절에서 뚝 잘린 팔은 돌리면 틈이 벌어져 불합격', () => {
+  const r = look({ name: 'shoulder_R', body: false, overlap: 0, range: [-170, 60] });
+  // 부모도 관절에서 뚝 잘리게 만든다.
+  const { inp, height } = joint({ name: 'shoulder_R', overlap: 0, range: [-170, 60] });
+  const cut = { ...inp.parent, image: { ...inp.parent.image, data: inp.parent.image.data.slice() }, mask: inp.parent.mask.slice() };
+  for (let y = 260; y < 400; y++) for (let x = 0; x < 400; x++) { cut.image.data[(y * 400 + x) * 4 + 3] = 0; cut.mask[y * 400 + x] = 0; }
+  const bad = { ...inp, parent: cut }, q = inspectRigid(checkRigidJoint(bad), bad, height, sweep(-170, 60, 15), KEEP_RANGE.shoulder);
+  assert.equal(q.pass, false); assert.ok(q.fails.includes('SEAM_GAP'));
+  assert.ok(r.items.gap.pass, '받는 파츠가 둥글게 덮고 있으면 틈이 없다');
+});
+
+test('다1과 다9: 많이 돌릴 때만 구멍이 나면, 구멍이 나기 전까지로 범위를 줄이고 그렇게 했다고 적는다', () => {
+  // 자식이 옆으로 긴 구멍을 갖고 있어 40도쯤부터 비친다: 부모의 구멍과 자식의 구멍이 겹칠 때만 뒤가 보인다.
+  const { inp, height } = joint({ name: 'neck', range: [-45, 45] }), dig = (p: typeof inp.parent, cx: number, cy: number): typeof inp.parent => {
+    const q = { ...p, image: { ...p.image, data: p.image.data.slice() }, mask: p.mask.slice() };
+    for (let y = 0; y < 400; y++) for (let x = 0; x < 400; x++) if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 < 25) { q.image.data[(y * 400 + x) * 4 + 3] = 0; q.mask[y * 400 + x] = 0; }
+    return q;
+  };
+  // 부모 구멍은 관절에서 오른쪽 30, 자식 구멍은 40도 돌렸을 때 그 자리에 오는 곳.
+  const a = -40 * Math.PI / 180, two = { ...inp, parent: dig(inp.parent, 230, 260), child: dig(inp.child, 200 + 30 * Math.cos(a), 140 + 30 * Math.sin(a)) };
+  const r = inspectRigid(checkRigidJoint(two), two, height, sweep(-45, 45, 5), KEEP_RANGE.neck);
+  assert.ok(r.items.gap.pass, r.items.gap.text); assert.equal(r.fine!.range[0], -45); assert.ok(r.fine!.range[1] >= 18 && r.fine!.range[1] < 40, `${r.fine!.range}`);
+  assert.match(r.items.gap.text!, /범위를 줄였어요/);
+  // 꼭 필요한 각도보다 앞에서 비치면 줄이지 않고 오류로 남긴다.
+  const tight = inspectRigid(checkRigidJoint(two), two, height, sweep(-45, 45, 5), [-45, 45]);
+  assert.equal(tight.pass, false); assert.ok(tight.fails.includes('SEAM_GAP'));
+});
+
+test('다4 계단: 폭 100px 관절에서 6px 옆으로 밀린 손은 불합격 (예전에는 합격하던 틀린 예), 어느 쪽으로 밀려도', () => {
+  for (const shift of [6, -6]) {
+    const r = look({ shift });
+    assert.equal(r.pass, false, `${shift}`); assert.ok(r.fails.includes('CONTOUR_STEP')); assert.equal(r.items.step.grade, 'error');
+    assert.ok(Math.abs(r.fine!.step.px! - 6 / 2.9) < 0.6, `${r.fine!.step.px}`);
+  }
+  assert.ok(look({ shift: 1 }).items.step.pass, '화면에서 0.3px 밀린 것은 막지 않는다');
+  // 기준은 화면 1px. 3.5px(화면 1.2px)은 오류이고, 2.6px(화면 0.9px)은 재는 오차 안이라 보고 답하게 한다.
+  assert.equal(look({ shift: 3.5 }).items.step.grade, 'error'); assert.equal(look({ shift: 3.5 }).pass, false);
+  const near = look({ shift: 2.6 }); assert.equal(near.items.step.grade, 'warn'); assert.equal(near.items.step.pass, false); assert.ok(near.pass);
+});
+
+test('다4 계단: 옆으로 밀린 거리는 폭이 달라도 그대로 재진다', () => {
+  for (const childW of [84, 100, 116]) for (const shift of [0, 3, 6, 9]) {
+    const { inp, height } = joint({ shift, childW }), v = measureStep(inp, height).shift!;
+    assert.ok(Math.abs(v - shift / 2.9) < 0.3, `폭 ${childW}, ${shift}px 밀림: ${v}`);
+  }
+});
+
+test('다4 계단: 가늘어지는 팔에 이어지는 손목은 통과하고, 굵기만 다르면 막지 않고 보고 정하게 한다', () => {
+  const ok = look({ taper: 0.08 });
+  assert.ok(ok.items.step.pass, ok.items.step.text);
+  for (const childW of [80, 120]) { const r = look({ childW }); assert.equal(r.items.step.pass, false); assert.equal(r.items.step.grade, 'warn'); assert.ok(r.pass, '경고만으로는 불합격이 아니다'); }
+});
+
+test('다4 계단: 소매 끝처럼 옷이 얹히는 곳은 원래 계단이 있어서 알리기만 한다', () => {
+  const r = look({ childW: 70, parentColor: CLOTH, childInFront: false });
+  assert.equal(r.items.step.grade, 'info'); assert.ok(r.pass, JSON.stringify(r.fails));
+  // 어깨에는 계단 항목이 없다.
+  assert.equal(look({ name: 'shoulder_R', body: true, range: [-90, 45] }).items.step, undefined);
+});
+
+test('다4 계단: 옆으로 옮기면 이어지는 관절은 얼마나 옮길지 알아낸다', () => {
+  const { inp, height } = joint({ shift: 6 }), s = sideShift(measureStep(inp, height), 100)!;
+  assert.ok(Math.abs(Math.abs(s.shift) - 6) < 1.2, `${s.shift}`); assert.ok(s.left < 1);
+});
+
+test('다5 폭 차이는 알림이라 혼자서 막지 않는다', () => {
+  const r = look({ childW: 88, childColor: CLOTH });
+  assert.equal(r.items.width.pass, false); assert.equal(r.items.width.grade, 'info'); assert.ok(!r.fails.includes('WIDTH_MISMATCH'));
+});
+
+test('다6 관절점: 가운데에서 3px은 통과, 15px은 경고', () => {
+  assert.ok(look({ shift: 3 }).items.pivot.pass);
+  const far = look({ name: 'shoulder_R', body: true, shift: 15, range: [-90, 45] }, { apart: 0.01 }).items.pivot;
+  assert.equal(far.pass, false); assert.equal(far.grade, 'warn');
+});
+
+test('다6 관절점: 골반의 몸통 쪽 점은 기준 그림에서 벌어진 거리를 적기만 한다 (맞는 그림도 크게 벌어져 나온다)', () => {
+  const o: JointDraw = { name: 'hip_R', body: true, childInFront: false, range: [-60, 35] }, p = look(o, { apart: 0.35 }).items.pivot;
+  assert.ok(p.pass); assert.match(p.text!, /35% 벌어지는데.*판정에는 쓰지 않아요/);
+  assert.match(look(o, { apart: null }).items.pivot.text!, /견주지 못했어요/);
+});
+
+test('다7 색: 기준 그림의 같은 자리보다 1.8 넘게 다르면 경고, 그림자처럼 기준 그림에도 있는 차이는 통과', () => {
+  const yellow: RGBA = [250, 214, 120, 255], shade: RGBA = [236, 203, 172, 255];
+  assert.equal(COLOR_LIMIT.value, 1.8); assert.ok(!COLOR_LIMIT.source, '기준 그림과의 차이에 옮겨 쓴 값이라 임시다');
+  const bad = look({ name: 'neck', childColor: yellow, range: [-25, 25] }, { color: 0.5 }).items.color;
+  assert.equal(bad.pass, false); assert.equal(bad.grade, 'warn'); assert.equal(bad.provisional, true);
+  const chin = look({ name: 'neck', childColor: shade, range: [-25, 25] }).items.color.value;
+  assert.ok(chin > 3 && chin < 8, `${chin}`);
+  assert.ok(look({ name: 'neck', childColor: shade, range: [-25, 25] }, { color: chin - 0.5 }).items.color.pass);
+  // 살색에서 아주 먼 색(ΔE 22 넘게)도 기준 그림에서 살갗인 자리면 옷으로 보고 지나치지 않는다.
+  const far = look({ name: 'neck', childColor: [255, 226, 40, 255], range: [-25, 25] }, { color: 0.5 }).items.color;
+  assert.ok(far.value > 22, `${far.value}`); assert.equal(far.pass, false); assert.equal(far.grade, 'warn');
+  const sleeve = look({ parentColor: CLOTH, childInFront: false }, { color: null }).items.color; assert.ok(sleeve.pass); assert.equal(sleeve.grade, 'info');
+  // 기준 그림에서 못 재면 눈에 띄지 않을 만큼 같을 때만 통과하고, 아니면 보고 정한다.
+  assert.equal(look({ name: 'neck', childColor: shade, range: [-25, 25] }, { color: null }).items.color.pass, false);
+  assert.ok(look({ name: 'neck', range: [-25, 25] }, { color: null }).items.color.pass);
+});
+
+test('다7 색: 기준 그림에서 관절 양쪽의 색을 잰다. 옷에 가려진 자리는 재지 못했다고 한다', () => {
+  const ref = newRaster(400, 400), id = { s: 1, cos: 1, sin: 0, tx: 0, ty: 0 }, skin = rgbToLab(SKIN[0], SKIN[1], SKIN[2]);
+  fillRect(ref, 150, 0, 100, 200, SKIN); fillRect(ref, 150, 200, 100, 200, [236, 203, 172, 255]);
+  const d = refSkinDelta({ ref, child: id }, [200, 200], [200, 200], 100, [0, 1], [0, -1], skin)!;
+  assert.ok(d > 3 && d < 8, `${d}`);
+  fillRect(ref, 150, 0, 100, 200, CLOTH);
+  assert.equal(refSkinDelta({ ref, child: id }, [200, 200], [200, 200], 100, [0, 1], [0, -1], skin), null);
+});
+
+test('다9 검사한 각도: 110도까지 보고 140도까지 쓰게 하면 불합격, 적혀 있지 않으면 판정 못 함', () => {
+  const rig = { limits: { forearm_R: [-140, 5] as [number, number], head: [-25, 25] as [number, number] }, joints: [] };
+  assert.equal(judge([rangeLine(rig, { forearm_R: [-110, 5], head: [-25, 25] })]).verdict, 'fail');
+  assert.equal(judge([rangeLine(rig, { forearm_R: [-140, 5] })]).verdict, 'fail', '아예 보지 않은 뼈');
+  assert.equal(judge([rangeLine(rig, { forearm_R: [-140, 5], head: [-25, 25] })]).verdict, 'pass');
+  assert.equal(judge([rangeLine(rig, undefined)]).verdict, 'unjudged');
+});
+
+test('크기: 그림과 키를 함께 두 배로 해도 판정과 화면 px이 같다', () => {
+  for (const o of [{ hole: { x: 0, y: 0, d: 8 } }, { shift: 6 }, {}] as JointDraw[]) {
+    const a = look(o), b = look({ ...o, k: 2 });
+    assert.equal(a.pass, b.pass); assert.ok(Math.abs(a.fine!.hole.px - b.fine!.hole.px) < 0.5); assert.ok(Math.abs(a.fine!.step.px! - b.fine!.step.px!) < 0.5);
+  }
+});
+
+test('합격선에 딱 맞는 값은 통과한다', () => {
+  assert.ok(seamItem('cover', CHECKS.cover.limit.value).pass); assert.equal(seamItem('cover', CHECKS.cover.limit.value + 0.001).pass, false);
+});

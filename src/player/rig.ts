@@ -30,6 +30,10 @@ export interface RigPart {
   /** 정점마다 [뼈 번호, 무게, 뼈 번호, 무게, ...]. 무게 합은 1. */
   weights: number[][];
   opacity?: number;
+  /** 파츠를 놓은 자리: 그림의 점 (u, v) → 기본 자세 [a, b, c, d, e, f] (x = a u + c v + e, y = b u + d v + f). 가만히 세운 그림이 이것과 같아야 한다. */
+  place?: [number, number, number, number, number, number];
+  /** 사슬 밖의 뼈를 일부러 따르면 여기 적는다 (두 다리를 함께 따르는 긴 치마). 적지 않은 것은 잘못으로 본다. */
+  follows?: string[];
   /** 이 표정일 때만 그리는 파츠. 같은 slot의 기본 파츠를 대신한다. */
   face?: string;
   /** 그리는 순서에서 자리를 빌려 쓰는 파츠 이름 (표정 파츠에서 쓴다). */

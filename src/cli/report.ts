@@ -4,7 +4,8 @@ import { SplitResult } from '../core/split.js';
 import { PROBLEMS } from '../core/problems.js';
 import { PlaceResult } from '../solve/place.js';
 import { SolveResult, SolvedRig, jointKo, partKo } from '../solve/solve.js';
-import { JointReport } from '../solve/checks.js';
+import { CheckLine, GRADE_KO, VERDICT_KO, Verdict, lookId, verdictRank } from '../core/verdict.js';
+import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 
 export interface Question {
@@ -53,10 +54,16 @@ export interface ReportProblem {
 
 export interface AnatomyReport { verdict: 'pass' | 'fail' | 'unknown'; hands_swapped: boolean; items: AnatomyItem[] }
 
+export type RunStatus = 'ok' | 'review' | 'unjudged' | 'below';
+const STATUS: Record<Verdict, RunStatus> = { pass: 'ok', review: 'review', unjudged: 'unjudged', fail: 'below' };
+/** 가장 좋은 안의 판정이 실행 전체의 결과다. */
+export const bestStatus = (rigs: SolvedRig[]): RunStatus => STATUS[rigs.map(r => r.verdict).sort((a, b) => verdictRank(a) - verdictRank(b))[0] ?? 'fail'];
+
 export interface RunReport {
   tool: 'madirig';
   version: string;
-  status: 'ok' | 'below';
+  /** ok 합격, review 보고 답해야 합격, unjudged 재지 못한 검사가 있음, below 불합격. */
+  status: RunStatus;
   name: string;
   verdict: string;
   input: { image: string; sha256: string; size: [number, number]; reference: string | null; mode: string };
@@ -64,8 +71,10 @@ export interface RunReport {
   placements: Array<{ part: string; on: string; source: string; confidence: number }>;
   reference: null | { scales: Record<string, number> | null; matches: Record<string, { score: number; scale: number; rot: number }> };
   candidates: Array<{
-    id: number; score: number; pass: boolean; summary: string; diff: string;
-    files: { rig: string; score: string; preview?: string; poses?: string; seams?: string };
+    id: number; score: number; pass: boolean; verdict: Verdict; summary: string; diff: string;
+    files: { rig: string; score: string; preview?: string; poses?: string; seams?: string; bends?: string };
+    /** 모든 검사의 결과 줄. look은 보고 답할 질문의 이름과 지금 상태. */
+    checks: Array<CheckLine & { look?: { id: string; state: 'open' | 'cleared' | 'rejected' } }>;
     joints: Array<{ joint: string; kind: string; score: number; pass: boolean; fails: string[]; cue: string }>;
     global: Array<{ key: string; label: string; value: string; pass: boolean; kind: string }>;
   }>;
@@ -90,28 +99,26 @@ interface BuildArgs {
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
 
+const lookState = (r: SolvedRig, l: CheckLine): 'open' | 'cleared' | 'rejected' | undefined => (r.judged.open.includes(l) ? 'open' : r.judged.cleared.includes(l) ? 'cleared' : r.judged.rejected.includes(l) ? 'rejected' : undefined);
+
+/** 기준을 넘은 줄과 재지 못한 줄을 문제로 적는다. 모든 시도에서 걸린 이음매는 그림 문제다. */
 function jointProblems(r: SolvedRig, id: number, limits: SolveResult['partsLimits']): ReportProblem[] {
   const out: ReportProblem[] = [];
-  for (const j of r.joints) for (const [key, it] of Object.entries(j.items)) {
-    if (it.pass || it.skipped) continue;
-    const d = doc(it.code);
-    const lim = limits.find(l => l.joint === j.joint && l.item === key);
+  for (const l of r.lines) {
+    if (l.pass || !l.code) continue;
+    const d = doc(l.code), lim = limits.find(q => q.code === l.code && jointKo(q.joint) === l.where), state = lookState(r, l);
     out.push({
-      code: it.code, title: d.title, kind: lim ? 'parts' : d.kind, where: jointKo(j.joint), candidate: id,
-      detail: `${it.label} ${it.value} (합격선 ${it.limit} 이하, ${it.unit})${lim ? (lim.mixed ? `. 이 관절은 자리를 ${lim.attempts}번 바꿔 봤지만 모든 항목을 함께 통과한 자리가 없었어요. 그림을 고쳐야 해요.` : `. 이 관절은 시도 ${lim.attempts}번 모두 이 항목에서 떨어졌어요 (가장 좋았던 값 ${lim.best}). 그림을 고쳐야 해요.`) : ''}`,
+      code: l.code, title: d.title, kind: l.grade === 'info' ? 'info' : lim ? 'parts' : d.kind, where: l.where ?? l.label, candidate: id,
+      detail: `${l.where ? `${l.label}: ` : ''}${l.unjudged ? `재지 못했어요. ${l.unjudged}` : l.text}${state === 'cleared' ? '. 보고 괜찮다고 답했어요' : state === 'rejected' ? '. 보고 문제가 있다고 답했어요' : ''}${lim ? (lim.mixed ? `. 이 관절은 자리를 ${lim.attempts}번 바꿔 봤지만 걸린 것이 없는 자리가 없었어요. 그림을 고쳐야 해요` : `. 이 관절은 좋은 자리 ${lim.attempts}곳이 모두 이 항목에서 걸렸어요. 그림을 고쳐야 해요`) : ''}.`,
       fix: lim ? 'fix-guide 폴더의 수정 가이드를 보세요.' : d.fix,
     });
-  }
-  for (const g of r.global) if (!g.pass && g.code) {
-    const d = doc(g.code);
-    out.push({ code: g.code, title: d.title, kind: g.kind === 'info' ? 'info' : d.kind, where: g.label, candidate: id, detail: `${g.value}. ${g.detail}`, fix: d.fix });
   }
   return out;
 }
 
 export function buildReport(a: BuildArgs): RunReport {
   const best = a.solved.rigs[0];
-  const anyPass = a.solved.rigs.some(r => r.pass);
+  const status = bestStatus(a.solved.rigs), anyPass = status === 'ok';
   const problems: ReportProblem[] = [];
   for (const w of a.split.warnings) { const d = doc(w.code); problems.push({ code: w.code, title: d.title, kind: d.kind, where: '시트', candidate: 0, detail: w.message, fix: d.fix }); }
   for (const m of a.names.missing) { const d = doc('ROLE_MISSING'); problems.push({ code: 'ROLE_MISSING', title: d.title, kind: d.kind, where: m, candidate: 0, detail: `${m} 역할의 파츠를 찾지 못했어요.`, fix: d.fix }); }
@@ -126,31 +133,36 @@ export function buildReport(a: BuildArgs): RunReport {
 
   const files = (id: number) => ({
     rig: `candidates/${id}/rig.json`, score: `candidates/${id}/score.json`,
-    ...(a.preview ? { preview: `candidates/${id}/preview.webp`, poses: `candidates/${id}/poses.webp`, seams: `candidates/${id}/seams.webp` } : {}),
+    ...(a.preview ? { preview: `candidates/${id}/preview.webp`, poses: `candidates/${id}/poses.webp`, seams: `candidates/${id}/seams.webp`, bends: `candidates/${id}/bends.webp` } : {}),
   });
   const show = a.preview ? ['compare.webp', 'candidates/1/poses.webp', 'candidates/1/seams.webp', 'debug/numbered.webp'] : ['debug/numbered.webp'];
   if (a.names.parts.some(p => p.role === 'hand')) show.push('debug/hands.webp');
   if (a.guide) show.push(a.guide.file);
 
-  const failedJoints = best.joints.filter(j => !j.pass).map(j => jointKo(j.joint));
-  const verdict = anyPass
-    ? `합격한 안이 ${a.solved.rigs.filter(r => r.pass).length}개 있어요. 1안은 ${best.score.toFixed(1)}점이에요.${a.pending.length ? ` 눈 확인 ${a.pending.length}건은 답이 없어 확인 안 됨으로 남았어요.` : ''}`
-    : `합격선을 넘은 안이 없어요. 1안은 ${best.score.toFixed(1)}점이고 ${failedJoints.length ? `${failedJoints.join(', ')}에서 떨어졌어요` : '전체 검사에서 떨어졌어요'}.${a.guide ? ' 그림을 고쳐야 하는 곳은 수정 가이드에 있어요.' : ''}`;
+  const j = best.judged, name = (l: CheckLine): string => `${l.where ? `${l.where} ` : ''}${l.label}`, list = (v: CheckLine[]): string => v.slice(0, 4).map(name).join(', ') + (v.length > 4 ? ` 외 ${v.length - 4}건` : '');
+  const verdict = status === 'ok'
+    ? `합격한 안이 ${a.solved.rigs.filter(r => r.pass).length}개 있어요. 1안은 ${best.score.toFixed(1)}점이에요.${j.cleared.length ? ` 경고 ${j.cleared.length}건은 그림을 보고 괜찮다고 답했어요.` : ''}`
+    : status === 'review' ? `아직 합격이 아니에요. 오류는 없지만 그림을 보고 답할 것이 ${j.open.length}건 남았어요: ${list(j.open)}. 1안은 ${best.score.toFixed(1)}점이에요.`
+      : status === 'unjudged' ? `합격인지 판정하지 못했어요. 재지 못한 검사가 ${j.unjudged.length}건 있어요: ${list(j.unjudged)}.`
+        : `합격한 안이 없어요. 1안은 ${best.score.toFixed(1)}점이고 ${list([...j.errors, ...j.rejected])}에서 떨어졌어요.${a.guide ? ' 그림을 고쳐야 하는 곳은 수정 가이드에 있어요.' : ''}`;
 
   const next: string[] = [];
+  const looks = j.open.filter(l => l.code !== 'ATTACH_UNSURE' && l.code !== 'EYE_CHECK_PENDING').length;
+  if (looks) next.push(`1안의 경고 ${looks}건은 그림을 보고 답해야 합격이에요. questions.json에서 이름이 look_으로 시작하는 질문의 그림을 크게 보고, 괜찮으면 ok, 이상하면 problem이라고 answers.json의 checks에 적어 --answers로 다시 실행하세요.`);
   if (a.pending.length) next.push(`questions.json의 눈 확인 ${a.pending.length}건에 답해 answers.json으로 저장하고 --answers로 다시 실행하면 "확인됨"으로 바뀌어요.`);
   if (a.guide) next.push(`${a.guide.file}의 요청서와 ${a.guide.zip}을 그림 만드는 쪽에 넘기고, 새 파츠를 받으면 다시 실행하세요.`);
   if (lost.length) next.push(`리그에서 빠진 파츠가 있어요 (${lost.join(', ')}). answers.json의 parts와 attach에 이름과 붙는 곳을 적어 주세요.`);
   if (anyPass) next.push('compare.webp에서 세 안을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.');
 
   return {
-    tool: 'madirig', version: a.version, status: anyPass ? 'ok' : 'below', name: a.name, verdict,
+    tool: 'madirig', version: a.version, status, name: a.name, verdict,
     input: { image: a.input, sha256: a.sha, size: [a.sheet.w, a.sheet.h], reference: a.refPath ?? null, mode: a.split.mode },
     parts: a.names.parts.map(p => ({ id: p.id, name: p.name, role: p.role, confidence: Math.round(p.confidence * 100) / 100, why: p.why })),
     placements: a.place.placements.map(p => ({ part: p.part, on: p.anchor, source: p.source, confidence: Math.round(p.confidence * 100) / 100 })),
     reference: a.refPath ? { scales: a.place.scaleHints, matches: a.place.matches } : null,
     candidates: a.solved.rigs.map((r, i) => ({
-      id: i + 1, score: r.score, pass: r.pass, summary: r.summary, diff: r.diff, files: files(i + 1),
+      id: i + 1, score: r.score, pass: r.pass, verdict: r.verdict, summary: r.summary, diff: r.diff, files: files(i + 1),
+      checks: r.lines.map(l => { const state = lookState(r, l); return state ? { ...l, look: { id: lookId(l), state } } : l; }),
       joints: r.joints.map(j => ({ joint: j.joint, kind: j.kind, score: j.score, pass: j.pass, fails: j.fails, cue: j.cue })),
       global: r.global.map(g => ({ key: g.key, label: g.label, value: g.value, pass: g.pass, kind: g.kind })),
     })),
@@ -162,12 +174,16 @@ export function buildReport(a: BuildArgs): RunReport {
   };
 }
 
-const cell = (j: JointReport | undefined, key: string): string => {
-  const it = j?.items[key];
-  if (!it || it.skipped) return '';
-  const v = key === 'color' ? it.value.toFixed(1) : key === 'flipped' ? String(it.value) : `${(it.value * 100).toFixed(1)}%`;
-  return it.pass ? v : `**${v} 미달**`;
-};
+const GRADE_ORDER = { error: 0, warn: 1, ask: 2, info: 3 } as const;
+/** 검사 한 줄의 결과를 한 낱말로. */
+const resultKo = (l: RunReport['candidates'][number]['checks'][number]): string => (l.pass ? '통과' : l.allowed ? '봐줌' : l.grade === 'info' ? '알림' : l.unjudged ? '**판정 못 함**' : l.look?.state === 'cleared' ? '보고 괜찮다고 답함' : l.look?.state === 'rejected' ? '**보고 문제가 있다고 답함**' : l.look ? '**보고 답할 것**' : '**불합격**');
+/** 검사 줄들을 표로. 걸린 것이 먼저, 그 안에서는 오류부터. */
+export function checksMarkdown(lines: RunReport['candidates'][number]['checks']): string[] {
+  const L = ['| 번호 | 검사 | 어디 | 판정 | 결과 | 잰 값 |', '|---|---|---|---|---|---|'];
+  const bad = (l: CheckLine): number => (l.pass ? 1 : 0);
+  for (const l of [...lines].sort((a, b) => bad(a) - bad(b) || GRADE_ORDER[a.grade] - GRADE_ORDER[b.grade])) L.push(`| ${l.id} | ${l.label} | ${l.where ?? ''} | ${GRADE_KO[l.grade]}${l.provisional ? ' (임시 기준)' : ''} | ${resultKo(l)} | ${(l.unjudged ?? l.text).replace(/\|/g, '/')} |`);
+  return L;
+}
 
 const CHECK_KO: Record<string, string> = { roster: '있어야 할 부위', hand_side: '손 좌우', arm_ends: '팔의 위아래', arm_bend: '팔꿈치 방향', leg_bend: '무릎 방향', foot_dir: '발끝 방향', direction: '기준 그림과 같은 방향', facing: '보는 쪽' };
 
@@ -226,32 +242,24 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
   }
 
   L.push(...anatomyMarkdown(r.anatomy));
-  L.push('## 세 안', '', '| 안 | 점수 | 합격 | 어떤 안인가 | 1안과 다른 점 |', '|---|---|---|---|---|');
-  for (const c of r.candidates) L.push(`| ${c.id} | ${c.score.toFixed(1)} | ${c.pass ? '합격' : '미달'} | ${c.summary} | ${c.diff || '(기준)'} |`);
+  L.push('## 세 안', '', '| 안 | 점수 | 판정 | 어떤 안인가 | 1안과 다른 점 |', '|---|---|---|---|---|');
+  for (const c of r.candidates) L.push(`| ${c.id} | ${c.score.toFixed(1)} | ${VERDICT_KO[c.verdict]} | ${c.summary} | ${c.diff || '(기준)'} |`);
   L.push('');
   for (const c of r.candidates) {
     L.push(`### ${c.id}안`, '');
     L.push(`- 리그: \`${c.files.rig}\``);
-    if (c.files.preview) L.push(`- 동작: \`${c.files.preview}\`, 자세 표: \`${c.files.poses}\`, 이음매 확대: \`${c.files.seams}\``);
-    const bad = c.joints.filter(j => !j.pass);
-    L.push(`- 관절 ${c.joints.length}개 가운데 ${c.joints.length - bad.length}개 합격${bad.length ? ` (미달: ${bad.map(j => jointKo(j.joint)).join(', ')})` : ''}`);
-    const gbad = c.global.filter(g => !g.pass && g.kind === 'fail');
-    if (gbad.length) L.push(`- 전체 검사 미달: ${gbad.map(g => `${g.label} ${g.value}`).join(', ')}`);
+    if (c.files.preview) L.push(`- 동작: \`${c.files.preview}\`, 자세 표: \`${c.files.poses}\`, 이음매 확대: \`${c.files.seams}\`, 굽힌 관절: \`${c.files.bends}\``);
+    const n = (g: string, st?: string): number => c.checks.filter(l => !l.pass && l.grade === g && !l.unjudged && (!st || l.look?.state === st)).length, un = c.checks.filter(l => l.unjudged && l.grade !== 'info').length;
+    L.push(`- 검사 ${c.checks.length}줄: 오류 ${n('error')}건, 보고 답할 것 ${n('warn', 'open') + n('ask', 'open')}건, 보고 괜찮다고 답한 것 ${n('warn', 'cleared') + n('ask', 'cleared')}건, 판정 못 한 것 ${un}건`);
     L.push('');
   }
 
-  const best = rigs?.[0];
-  if (best) {
-    L.push('## 1안 관절 검수', '');
-    L.push('붙는 관절(목, 어깨, 손목, 고관절)은 가동 범위 안에서 실제로 돌려 가며 겹친 모습을 재요. 값이 합격선보다 크면 미달이에요.', '');
-    L.push('| 관절 | 점수 | 틈 (1% 이하) | 끝 노출 (1.2% 이하) | 원판 못 덮음 (5% 이하) | 윤곽 패임 (4% 이하) | 폭 차 (8% 이하) | 색 차 (6 이하) | 고른 근거 |', '|---|---|---|---|---|---|---|---|---|');
-    for (const j of best.joints.filter(x => x.kind === 'rigid')) L.push(`| ${jointKo(j.joint)} | ${j.score.toFixed(0)} | ${cell(j, 'gap')} | ${cell(j, 'exposed')} | ${cell(j, 'cover')} | ${cell(j, 'contour')} | ${cell(j, 'width')} | ${cell(j, 'color')} | ${j.cue} |`);
-    L.push('', '한 파츠 안에서 굽는 관절(팔꿈치, 무릎, 발목)은 굽혔을 때 메시가 얼마나 찌그러지는지 재요.', '');
-    L.push('| 관절 | 점수 | 굽힘 변형 (12% 이하) | 뒤집힌 삼각형 (0개) | 고른 근거 |', '|---|---|---|---|---|');
-    for (const j of best.joints.filter(x => x.kind === 'mesh')) L.push(`| ${jointKo(j.joint)} | ${j.score.toFixed(0)} | ${cell(j, 'deform')} | ${cell(j, 'flipped')} | ${j.cue} |`);
-    L.push('', '## 1안 전체 검사', '', '| 항목 | 값 | 결과 | 설명 |', '|---|---|---|---|');
-    for (const g of best.global) L.push(`| ${g.label} | ${g.value} | ${g.pass ? '통과' : g.kind === 'info' ? '알림' : '**미달**'} | ${g.detail} |`);
-    L.push('');
+  if (r.candidates[0]) {
+    L.push('## 1안 검사', '');
+    L.push(`번호는 기준표의 번호예요. **오류**는 하나라도 있으면 불합격, **경고**와 **묻기**는 그림을 보고 답해야 합격, **알림**은 잰 값만 적은 것이에요. 임시 기준은 출처를 찾지 못한 값이라 혼자서 불합격을 내지 않아요. 화면 px은 캐릭터의 키가 ${MAX_SCREEN_HEIGHT}px로 가장 크게 보일 때의 크기예요.`, '');
+    L.push(...checksMarkdown(r.candidates[0].checks), '');
+    const cues = rigs?.[0]?.joints ?? [];
+    if (cues.length) L.push('관절 자리를 고른 근거:', '', ...cues.map(j => `- ${jointKo(j.joint)}: ${j.cue} (${j.score.toFixed(0)}점)`), '');
   }
 
   L.push('## 문제와 고치는 법', '');

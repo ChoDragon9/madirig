@@ -40,6 +40,8 @@ export interface CheckLine {
   unjudged?: string;
   /** 넘었지만 봐준 까닭 (동작 파일에 미리 적어 둔 과장). 결과에 모두 보여 준다. */
   allowed?: string;
+  /** 이 줄을 푸는 곳이 따로 있으면 그곳 (소품은 attach, 눈 확인은 제 질문들). 그런 줄은 lookId로 한 답으로 풀리지 않는다. */
+  settledAt?: string;
   /** 문제 코드 (madirig explain). */
   code?: string;
   /** 보고 답할 그림. */
@@ -93,17 +95,25 @@ export interface Judged {
   allowed: CheckLine[];
 }
 
-/** 검사 결과를 모아 합격, 확인 필요, 불합격, 판정 못 함 가운데 하나로 정한다. answers는 질문 이름(lookId) → 답. */
-export function judge(lines: CheckLine[], answers: Record<string, string | undefined> = {}): Judged {
+/** 까닭을 적으면 봐줄 수 있는 검사 (기준표에 일부러 한 것을 봐준다고 적힌 번호). 다른 번호에 달린 allowed는 받지 않는다. */
+export const EXCUSABLE: readonly string[] = ['마3', '바4', '사1', '사9', '사10', '아3', '자1', '차1', '차2', '차3'];
+
+/**
+ * 검사 결과를 모아 합격, 확인 필요, 불합격, 판정 못 함 가운데 하나로 정한다. answers는 질문 이름(lookId) → 답.
+ * need는 꼭 있어야 하는 검사의 번호다. 줄이 통째로 빠진 검사는 통과한 것이 아니라 재지 못한 것이다. 줄이 하나도 없어도 마찬가지다.
+ */
+export function judge(lines: CheckLine[], answers: Record<string, string | undefined> = {}, need: readonly string[] = []): Judged {
   const j: Judged = { verdict: 'pass', errors: [], rejected: [], open: [], cleared: [], unjudged: [], allowed: [] };
+  for (const id of need) if (!lines.some(l => l.id === id)) j.unjudged.push({ id, label: '빠진 검사', grade: 'error', pass: false, text: `${id} 검사의 결과가 없어요`, unjudged: '검사할 것이 없었거나 검사가 돌지 않았어요' });
+  if (!lines.length && !need.length) j.unjudged.push({ id: '-', label: '빠진 검사', grade: 'error', pass: false, text: '검사 결과가 하나도 없어요', unjudged: '아무것도 검사하지 않았어요' });
   for (const l of lines) {
     if (l.grade === 'info') continue;
     if (l.unjudged) { j.unjudged.push(l); continue; }
     if (l.pass) continue;
-    if (l.allowed) { j.allowed.push(l); continue; }
+    if (l.allowed && EXCUSABLE.includes(l.id)) { j.allowed.push(l); continue; }
     // 출처 없는 기준은 오류로 적혀 있어도 경고로만 센다.
     if (l.grade === 'error' && !l.provisional) { j.errors.push(l); continue; }
-    const a = answers[lookId(l)];
+    const a = l.settledAt ? undefined : answers[lookId(l)];
     if (a === 'problem') j.rejected.push(l); else if (a === 'ok') j.cleared.push(l); else j.open.push(l);
   }
   // 묻기는 답이 없다는 것 자체가 막힌 까닭이라, 재지 못한 것보다 먼저 묻지 않고 판정 못 함을 앞세운다: 답해도 합격이 되지 않기 때문이다.

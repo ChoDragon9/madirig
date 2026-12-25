@@ -13,6 +13,9 @@ const EAR: RGBA = [150, 80, 60, 255];
 const RED: RGBA = [200, 60, 50, 255];
 const STICK: RGBA = [120, 60, 160, 255];
 
+/** 인형의 눈 확인 질문에 모두 "괜찮다"고 답한 것. 답하지 않은 질문이 있으면 합격이 아니라 확인 필요(종료 코드 5)다. */
+export const SEEN = { hair: 'ok', view: 'ok', place_hair_back: 'ok' } as const;
+
 /** 파츠 이름. 시트에서 왼쪽에 그린 팔, 손, 다리가 앞쪽(R)이다. */
 export type PuppetPart = 'head' | 'hair_front' | 'hair_back' | 'torso' | 'arm_R' | 'arm_L' | 'hand_R' | 'hand_L' | 'leg_R' | 'leg_L' | 'prop' | 'hat';
 
