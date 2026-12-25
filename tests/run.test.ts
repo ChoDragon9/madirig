@@ -321,6 +321,8 @@ test('가4 있어야 할 부위: 손이 하나 없는 시트는 반대쪽 그림
   assert.deepEqual(stopped(bad).anatomy.items.filter(i => i.verdict === 'fail').map(i => `${i.part}:${i.code}`), ['hand_L:PART_MISSING']);
   assert.ok(stopped(bad).next.some(n => /absent/.test(n) && /same_as/.test(n)));
   assert.match(await readFile(join(bad.dir, 'REPORT.md'), 'utf8'), /있어야 할 부위/);
+  // 멈춰도 답 틀은 남긴다: 이름을 고치거나 없는 까닭을 적을 자리가 있어야 한다.
+  assert.deepEqual((JSON.parse(await readFile(join(bad.dir, 'answers.template.json'), 'utf8')) as { absent?: Record<string, string> }).absent, { hand_L: '' });
   // 묻게 하면 이름 질문에서 멈추고, 답 틀에 없는 까닭을 적을 자리가 있다.
   const ask = await run({ omit: ['hand_L'] }, { noAsk: false });
   assert.equal(ask.code, EXIT.NEEDS_INPUT);
@@ -413,9 +415,8 @@ test('기준 그림: 있으면 파츠마다 기준 그림과 같은 방향인지
   assert.ok(dir.every(i => i.verdict !== 'fail'));
   assert.ok(await exists(join(r.dir, 'debug', 'reference.webp')));
   assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /기준 그림과 같은 방향/);
-  // 기준 그림으로 가리지 못한 파츠는 그림을 보고 한 답으로 통과한다. 답은 보고서에 남는다.
-  const told = dir.filter(i => (i as { measured?: { answer?: string } }).measured?.answer === 'ok');
-  assert.ok(told.length > 0 && told.every(i => i.verdict === 'pass'));
+  // 가리지 못해 물은 파츠가 남아 있지 않다: 기준 그림으로 가렸거나, 좌우가 같은 그림이거나, 그림을 보고 한 답으로 통과했다.
+  assert.ok(dir.every(i => i.verdict === 'pass'), JSON.stringify(dir.filter(i => i.verdict !== 'pass').map(i => i.part)));
   assert.ok(!r.report!.problems.some(p => p.code === 'DIRECTION_UNSURE'));
 });
 test('방향 검수: 기준 그림이 시트와 반대쪽을 보면 파츠를 다시 그리라고 하지 않고, 그림을 뒤집으라고 한다', async () => {

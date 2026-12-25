@@ -235,13 +235,16 @@ export async function cmdRun(o: RunOptions): Promise<number> {
 
   // 답이 꼭 필요한지.
   const firstQs = buildQuestions(names, answers, null, askHands, [], rosterBad);
+  /** 답 틀. 빠진 부위는 absent에 자리를 만들어 둔다. 까닭이 비어 있으면 여전히 빠진 것으로 친다. */
+  const rosterTemplate = (): Answers => {
+    const tpl = answerTemplate(firstQs, answers);
+    if (rosterBad.some(r => r.state === 'missing')) tpl.absent = { ...Object.fromEntries(rosterBad.filter(r => r.state === 'missing').map(r => [r.name, ''])), ...(tpl.absent ?? {}) };
+    return tpl;
+  };
   const blocking = firstQs.filter(q => q.type === 'name_parts' && q.blocking && !q.answered);
   if (blocking.length && !o.noAsk) {
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. --no-ask를 주면 지금 추정대로 끝까지 가요.' }, null, 1));
-    const tpl = answerTemplate(firstQs, answers);
-    // 빠진 부위는 답 틀에 자리를 만들어 둔다. 까닭이 비어 있으면 여전히 빠진 것으로 친다.
-    if (rosterBad.some(r => r.state === 'missing')) tpl.absent = { ...Object.fromEntries(rosterBad.filter(r => r.state === 'missing').map(r => [r.name, ''])), ...(tpl.absent ?? {}) };
-    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(tpl, null, 1));
+    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(rosterTemplate(), null, 1));
     log('[run] 파츠 이름에 답이 필요해서 멈춰요');
     out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), show: [join(dir, 'debug', 'numbered.webp')], reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
     return EXIT.NEEDS_INPUT;
@@ -257,10 +260,13 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const show = ['debug/numbered.webp'];
     const report = { tool: 'madirig', version: await version(), status: 'blocked', headline: '리깅하지 않음: 있어야 할 부위가 맞지 않음', name, verdict, input: inputOut, parts: partsOut, anatomy: { verdict: 'fail' as const, hands_swapped: handsSwapped, items }, fix_guide: null, show, next };
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...report.anatomy }, null, 1));
+    // 이름을 고치거나 없는 까닭을 적을 수 있게 질문과 답 틀도 남긴다.
+    await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 없는 부위는 absent에 까닭을 적어야 지나가요.' }, null, 1));
+    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(rosterTemplate(), null, 1));
     await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
     await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
     log('[run] 있어야 할 부위가 없거나 겹쳐서 리깅하지 않아요');
-    out({ status: 'blocked', reason: 'PARTS_INCOMPLETE', out: dir, message: verdict, anatomy: bad.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), fix_guide: null, show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
+    out({ status: 'blocked', reason: 'PARTS_INCOMPLETE', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), anatomy: bad.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), fix_guide: null, show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
     return EXIT.BLOCKED;
   }
 
