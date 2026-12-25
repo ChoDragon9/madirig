@@ -137,6 +137,23 @@ function mergeCandidates(list: Candidate[], minGap: number): Candidate[] {
  * 팔 또는 다리. 위쪽 끝이 몸에 붙는 쪽이라고 본다.
  * extraLength: 팔이면 손 파츠의 손목 그루터기가 더해 주는 길이 (팔꿈치 비율 계산에 씀).
  */
+/** 옆을 보는 신발로 치는 기준: 발끝이 정강이 앞선보다 발 길이의 이만큼 넘게 나갔다 (임시. 가히리 54벌에서 앞을 보는 발은 0.21까지, 옆을 보는 발은 0.26부터였다). */
+const SIDE_FOOT = 0.24;
+/** 발목이 발등보다 이만큼(발 길이의 배수) 넘게 위에 있으면 버린다 (임시. 같은 그림에서 맞는 발목은 0.35까지, 바짓단은 0.54부터였다. 사람의 발목은 바닥에서 발 길이의 0.26배 높이다: Drillis와 Contini 1966). */
+const ANKLE_ABOVE_INSTEP = 0.45;
+
+/** 발등이 정강이 앞선에서 나가기 시작하는 자리 (축을 따라 잰 값). 발끝이 앞으로 나가지 않은 발이면 null. */
+export function instepT(p: Profile, footLen: number, forward: 1 | -1): number | null {
+  const L = p.L, edge = (t: number): number => forward > 0 ? p.hi[t] : -p.lo[t];
+  let toe = -Infinity; for (let t = Math.round(L * 0.86); t < L; t++) toe = Math.max(toe, edge(t));
+  const cuff: number[] = []; for (let t = Math.max(0, Math.round(L - 1 - footLen * 1.1)); t < L - 1 - footLen * 0.6; t++) cuff.push(edge(t));
+  if (!cuff.length) return null;
+  const shin = cuff.sort((a, b) => a - b)[cuff.length >> 1], out = toe - shin;
+  if (out < footLen * SIDE_FOOT) return null;
+  let t = L - 1; while (t > L * 0.6 && edge(t) < shin + out * 0.5) t--; while (t > L * 0.6 && edge(t) > shin + out * 0.15) t--;
+  return t;
+}
+
 export function limbLandmarks(part: PartPiece, kind: 'arm' | 'leg', extraLength = 0): LimbLandmarks {
   const p = buildProfile(part);
   const L = p.L;
@@ -191,15 +208,18 @@ export function limbLandmarks(part: PartPiece, kind: 'arm' | 'leg', extraLength 
       if (g > stepGain) { stepGain = g; stepT = t + stepSpan; }
     }
     if (stepT > 0 && stepT + 4 < a1) { a0 = stepT + Math.round(stepSpan * 0.5); notes.push('장화 윗단처럼 폭이 갑자기 넓어지는 곳이 있어, 그 아래에서 발목을 찾았어요.'); }
-    const tNarrow = argExt(p.wid, a0, a1, -1);
+    let tNarrow = argExt(p.wid, a0, a1, -1);
+    // 신발이 옆을 보면 발목은 발등이 앞으로 나가기 시작하는 높이다. 바짓단의 잘록한 곳은 그보다 한참 위라서, 발등에서 발 길이의 절반 넘게 올라간 자리는 버린다.
+    const tInstep = instepT(p, footLen, forward), high = tInstep !== null && tInstep - tNarrow > footLen * ANKLE_ABOVE_INSTEP;
+    if (high) { tNarrow = tInstep!; notes.push('가장 잘록한 곳이 바짓단이라, 발등이 시작되는 높이를 발목으로 잡았어요.'); }
     const isLocalMin = tNarrow > a0 + 2 && tNarrow < a1 - 2;
     distalWidth = p.wid[tNarrow];
     dist = [
-      cand(p, tNarrow, isLocalMin ? '발 위의 잘록한 곳' : '발 위쪽', isLocalMin ? 0.8 : 0.5),
+      cand(p, tNarrow, high ? '발등이 시작되는 높이' : isLocalMin ? '발 위의 잘록한 곳' : '발 위쪽', high || isLocalMin ? 0.8 : 0.5),
       cand(p, L - 1 - footLen * 0.5, '발 길이의 절반 높이', 0.55),
       cand(p, L - 1 - footLen * 0.72, '발 길이의 0.7배 높이', 0.45),
     ];
-    if (!isLocalMin) notes.push('발목의 잘록한 곳이 뚜렷하지 않아 발 길이 비율로 잡았어요.');
+    if (!isLocalMin && !high) notes.push('발목의 잘록한 곳이 뚜렷하지 않아 발 길이 비율로 잡았어요.');
     distalT = dist[0].t!;
   }
 
