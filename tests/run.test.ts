@@ -644,6 +644,9 @@ test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합�
   assert.ok(a.report!.candidates.every(c => !c.pass), '붙일 곳을 모르는 소품이 있는데 합격이 나오면 안 된다');
   assert.ok(a.report!.problems.some(p => p.code === 'ATTACH_UNSURE'));
   assert.ok(a.report!.candidates[0].global.some(g => g.key === 'attach' && !g.pass));
+  // 기준 그림에서 못 찾은 소품은 붙는 곳을 적어도 놓을 수 없으므로, 된다고 안내하지 않는다.
+  const said = await readFile(join(a.dir, 'REPORT.md'), 'utf8');
+  assert.match(said, /놓을 자리를 알 수 없어요.*none/); assert.doesNotMatch(said, /붙는 곳을 적으면 확인됨/);
   // 2) 이름은 답했고 붙일 곳은 답하지 않았다: 리깅하지 않고 멈춘다.
   const t = JSON.parse(await readFile(join(a.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string>; attach: Record<string, string>; checks: Record<string, string> };
   for (const [id, name] of Object.entries(t.parts)) if (/^prop_/.test(name)) t.parts[id] = 'stick';

@@ -734,9 +734,9 @@ export class Solver {
     // 자리 찾기가 놓쳤더라도, 리그에 들어가지 못한 소품이 있으면 여기서 한 번 더 막는다.
     for (const u of built.unplaced) {
       if (this.opt.analysis.parts.get(u)?.named.role !== 'prop' || (this.opt.dropped ?? []).includes(u) || open.some(o => o.startsWith(`${u}:`))) continue;
-      open.push(`${u}: 붙일 곳이 없어 리그에 들어가지 못했어요.`);
+      open.push(`${u}: 붙일 곳이 없어 리그에 들어가지 못했어요. answers.json의 attach에 붙는 곳을 적어 주세요.`);
     }
-    if (open.length) return ({ key: 'attach', label: '소품을 붙일 곳', value: `확인 안 됨 ${open.length}건`, pass: false, kind: 'fail', id: '나8', grade: 'ask', code: 'ATTACH_UNSURE', settledAt: 'attach', detail: `${open.join(' / ')} answers.json의 attach에 붙는 곳을 적으면 확인됨으로 바뀌어요.` });
+    if (open.length) return ({ key: 'attach', label: '소품을 붙일 곳', value: `확인 안 됨 ${open.length}건`, pass: false, kind: 'fail', id: '나8', grade: 'ask', code: 'ATTACH_UNSURE', settledAt: 'attach', detail: open.join(' / ') });
     return null;
   }
 

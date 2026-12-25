@@ -154,6 +154,11 @@ function sheetJoints(r: SolvedRig, a: Analysis): Record<string, Record<string, [
   return o;
 }
 
+/** 확인 안 된 소품을 어떻게 풀지. 기준 그림에서 찾지 못한 소품은 붙는 곳을 적어도 놓을 자리를 알 수 없어서 none만 받는다. */
+const attachHow = (options: string[]): string => options.length === 1 && options[0] === 'none'
+  ? '붙는 곳을 적어도 놓을 자리를 알 수 없어요. 이 소품이 보이는 기준 그림을 주거나, answers.json의 attach에 none이라고 적어 빼 주세요.'
+  : 'answers.json의 attach에 붙는 곳을 적으면 확인됨으로 바뀌어요.';
+
 export async function cmdRun(o: RunOptions): Promise<number> {
   const t0 = Date.now();
   const timings: Record<string, number> = {};
@@ -480,7 +485,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
-    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     refView: { ref: refRaster, found: place.found, score: Object.fromEntries(Object.entries(place.matches).map(([n, m]) => [n, m.score])) },
     progress: m => log(`[solve] ${m}`),
   });
