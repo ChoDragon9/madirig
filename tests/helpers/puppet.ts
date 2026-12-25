@@ -110,8 +110,9 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
     } else if (opts.wideSleeves) {
-      // 어깨에서 손목까지 한 천이고, 끝이 손목(폭 36)의 1.4배가 넘게 넓다.
-      capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SHIRT);
+      // 어깨에서 손목까지 한 천이고, 끝이 손목(폭 50)의 1.4배로 넓다.
+      capO(x, 410, x + 8, 590, 52); capO(x + 6, 560, x + 8, 600, 70);
+      cap(x, 410, x + 8, 590, 52, SHIRT); cap(x + 6, 560, x + 8, 600, 70, SHIRT);
     } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
@@ -119,7 +120,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     // 손: 손목 그루터기와 주먹
     const x = first ? 740 : 860;
     // 손목은 팔 끝(폭 52)과 폭이 거의 같다. 맨살끼리 만나는 손목에 계단이 있으면 맞는 그림이 아니다.
-    const wristW = first && opts.thinWrist ? 22 : opts.smallHands ? 36 : 50, fist = opts.smallHands ? 30 : 33;
+    const wristW = first && opts.thinWrist ? 22 : opts.smallHands ? 36 : 50, fist = 30;
     // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
     const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
     capO(x, 420, x, 462, wristW); dotO(x, 492, fist);

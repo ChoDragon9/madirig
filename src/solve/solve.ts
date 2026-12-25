@@ -19,8 +19,8 @@ import { unitsPerScreenPx } from '../core/screen.js';
 export const HAND_REF_SCORE = 0.6;
 /** 두 손의 배율이 이보다 더 다르면 기준 그림에서 손이 아닌 것을 찾은 것으로 본다. 기준표 가9의 배율 한계와 같은 값. */
 export const HAND_PAIR_RATIO = 1.11;
-/** 기준 그림에서 배율을 찾는 마지막 걸음이 4.5%라서 반 걸음쯤은 잰 오차다. 이보다 작은 차이면 손을 그려진 그대로 둔다. */
-export const HAND_REF_STEP = 0.03;
+/** 기준 그림에서 배율을 찾는 마지막 걸음이 4.5%라서, 한 걸음까지는 잰 오차다 (같은 크기로 그린 인형의 다리도 0.955배로 재질 때가 있다). 이보다 작은 차이면 손을 그려진 그대로 둔다. */
+export const HAND_REF_STEP = 0.05;
 /** 파츠의 한쪽 끝에서 살색인 몫. dir은 그 끝을 향하는 방향, 끝에서 폭의 0.35배까지를 본다. 가장 바깥은 선이라 뺀다. */
 export function endSkin(p: PartPiece, dir: [number, number], width: number, ref: Lab): number {
   const { w, h, data } = p.image, at = (x: number, y: number): number => x * dir[0] + y * dir[1]; let top = -Infinity;
