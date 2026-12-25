@@ -97,6 +97,43 @@ function runOnce(model: TfliteModel, x: Float32Array, S: number): Pass {
   return { presence: flags[0][0], right: flags[1][0], thumbDx };
 }
 
+/** 손끝이 향하는 쪽을 모델로 찾은 결과. */
+export interface HandDirectionResult {
+  /** 손목에서 손끝으로 가는 방향 (그림 좌표, 길이 1). 모델이 손으로 알아보지 못했으면 null. */
+  dir: [number, number] | null;
+  /** 가장 잘 알아본 방향에서의 "손으로 알아본 정도" (0에서 1). */
+  presence: number;
+  /** 넣어 본 네 방향(위, 오른쪽, 아래, 왼쪽을 위로 세운 그림)마다의 알아본 정도. */
+  tried: number[];
+}
+
+/**
+ * 손 그림에서 손끝이 향하는 쪽을 모델로 찾는다 (검사 기준표 나15). 윤곽에서 찾은 손목 방향과 따로 재는 두 번째 눈이다.
+ * 그림을 네 방향으로 돌려 넣고, 모델이 손으로 가장 잘 알아본 방향에서 손목(점 0)에서 가운뎃손가락 뿌리(점 9)로 가는 방향을 그림 좌표로 되돌린다.
+ */
+export function handDirection(img: Raster, model = loadHandModel()): HandDirectionResult {
+  const S = model.inputShape[1];
+  const ups: Array<[number, number]> = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  let best: HandDirectionResult = { dir: null, presence: 0, tried: [] };
+  const tried: number[] = [];
+  for (const up of ups) {
+    let presence = 0, du = 0, dv = 0;
+    const variants: Array<[number, number]> = [[0.78, 128], [0.92, 128]];
+    for (const [fill, bg] of variants) {
+      const outs = model.run(prepareHand(img, up, S, fill, bg, false));
+      const lms = outs.find(o => o.length === 63)!, flags = outs.filter(o => o.length === 1);
+      presence += flags[0][0] / variants.length;
+      du += (lms[9 * 3] - lms[0]) / variants.length; dv += (lms[9 * 3 + 1] - lms[1]) / variants.length;
+    }
+    tried.push(+presence.toFixed(3));
+    if (presence <= best.presence) continue;
+    // prepareHand는 (x, y)를 (u, v) = (c x - s y, s x + c y)로 돌린다. 되돌리면 x = c u + s v, y = -s u + c v.
+    const c = -up[1], s = -up[0], x = c * du + s * dv, y = -s * du + c * dv, n = Math.hypot(x, y);
+    best = { dir: n > 1e-6 ? [x / n, y / n] : null, presence, tried };
+  }
+  return { ...best, presence: +best.presence.toFixed(3), tried };
+}
+
 /**
  * 손 파츠 한 장이 오른손인지 왼손인지 가린다.
  * 모델의 "어느 쪽 손" 출력은 뒤집지 않은 그림에서 값이 크면 오른손이다 (손 파츠 17개로 맞춰 봄).

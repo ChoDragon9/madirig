@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TfliteModel } from '../src/vision/tflite.js';
-import { classifyHandSide, loadHandModel, modelPath, prepareHand } from '../src/vision/handside.js';
+import { classifyHandSide, handDirection, loadHandModel, modelPath, prepareHand } from '../src/vision/handside.js';
+import { handLandmarks } from '../src/core/landmarks.js';
+import { splitSheet } from '../src/core/split.js';
+import { drawPuppetSheet } from './helpers/puppet.js';
 import { anatomyGate, HandInput, HandModelVerdict } from '../src/core/anatomy.js';
 import { newRaster, fillCircle, strokeLine } from '../src/core/raster.js';
 
@@ -92,4 +95,55 @@ test('사전 검수: 한 손만 반대쪽으로 판정되고 다른 손을 모�
   const g = anatomyGate([hand('hand_R', 9, model('left')), hand('hand_L', 8, model(null))], [], [], undefined);
   assert.equal(g.verdict, 'unknown');
   assert.ok(g.items.some(i => i.code === 'HAND_PAIR_PENDING' && i.id === 9));
+});
+
+test('손끝 방향: 네 방향으로 돌려 넣고, 모델이 손으로 가장 잘 알아본 방향에서 찾은 손끝 쪽을 그림 좌표로 되돌린다', () => {
+  // 오른쪽을 향한 막대: 손목이 왼쪽 끝, 손끝이 오른쪽 끝(+x)이다. 손끝 쪽에 초록 점.
+  const img = newRaster(120, 60, [0, 0, 0, 0]);
+  strokeLine(img, 15, 30, 105, 30, 22, [240, 200, 170, 255]);
+  fillCircle(img, 100, 30, 8, [0, 200, 0, 255]);
+  // 가짜 모델: 넣은 그림에서 초록 점이 위쪽에 있을 때만(손끝을 위로 세운 그림) 손으로 알아보고, 손목(점 0)에서 가운뎃손가락 뿌리(점 9)가 위에 있다고 답한다.
+  const S = 224;
+  const fake = {
+    inputShape: [1, S, S, 3],
+    run(x: Float32Array): Float32Array[] {
+      let gy = 0, n = 0;
+      for (let y = 0; y < S; y++) for (let xx = 0; xx < S; xx++) { const o = (y * S + xx) * 3; if (x[o + 1] > 0.7 && x[o] < 0.2) { gy += y; n++; } }
+      const up = n > 0 && gy / n < S * 0.45;
+      const lms = new Float32Array(63); lms[0] = S / 2; lms[1] = S * 0.8; lms[27] = S / 2; lms[28] = S * 0.4;
+      return [lms, new Float32Array([up ? 0.97 : 0.03]), new Float32Array([0.5])];
+    },
+  } as unknown as Parameters<typeof handDirection>[1];
+  const r = handDirection(img, fake);
+  assert.ok(r.presence > 0.9);
+  assert.equal(r.tried.length, 4);
+  assert.ok(r.dir && Math.abs(r.dir[0] - 1) < 0.01 && Math.abs(r.dir[1]) < 0.01, `손끝은 +x 쪽: ${r.dir}`);
+  // 그림을 180도 돌리면 방향도 반대로 나온다.
+  const turned = newRaster(120, 60, [0, 0, 0, 0]);
+  strokeLine(turned, 15, 30, 105, 30, 22, [240, 200, 170, 255]);
+  fillCircle(turned, 20, 30, 8, [0, 200, 0, 255]);
+  const t = handDirection(turned, fake);
+  assert.ok(t.dir && Math.abs(t.dir[0] + 1) < 0.01, `손끝은 -x 쪽: ${t.dir}`);
+  // 손이 아닌 그림(어느 방향으로도 알아보지 못함)은 알아본 정도가 낮게 나온다. 방향을 믿지 않는다.
+  const blank = newRaster(120, 60, [0, 0, 0, 0]);
+  strokeLine(blank, 15, 30, 105, 30, 22, [240, 200, 170, 255]);
+  assert.ok(handDirection(blank, fake).presence < 0.5);
+});
+
+test('손끝 방향: 진짜 모델도 손이 아닌 그림은 손으로 알아보지 못한다', () => {
+  const img = newRaster(120, 60, [0, 0, 0, 0]);
+  strokeLine(img, 15, 30, 105, 30, 22, [60, 120, 200, 255]);
+  const r = handDirection(img, loadHandModel());
+  assert.ok(r.presence < 0.5, `알아본 정도 ${r.presence}`);
+});
+
+test('손목 뒤집기: 그림을 보고 손목이 반대쪽 끝이라고 답한 손은 반대쪽 끝을 손목으로 쓴다', () => {
+  const split = splitSheet(drawPuppetSheet({}));
+  // 인형의 손: 위쪽이 손목 그루터기, 아래쪽이 주먹. 작고 살색이 많은 조각 둘 가운데 하나를 쓴다.
+  const hand = split.parts.filter(p => p.box.h < 140 * (split.sheet.h / 1024) && p.box.w < 90 * (split.sheet.w / 1024)).sort((a, b) => a.area - b.area)[0];
+  const as = handLandmarks(hand), flipped = handLandmarks(hand, { flip: true });
+  assert.ok(as.dir[1] > 0.9, `그루터기가 위에 있으니 손끝은 아래쪽: ${as.dir}`);
+  assert.ok(Math.abs(flipped.dir[0] + as.dir[0]) < 1e-6 && Math.abs(flipped.dir[1] + as.dir[1]) < 1e-6, '방향이 반대로 바뀐다');
+  assert.notEqual(flipped.wristEnd, as.wristEnd);
+  assert.deepEqual(handLandmarks(hand, { flip: false }).dir, as.dir);
 });

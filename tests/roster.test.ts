@@ -1,8 +1,9 @@
 // 있어야 할 부위가 하나씩 있는지 세는 검사 (검사 기준표 가4). 값만 넣어 시험한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roster, REQUIRED_PARTS, NamedPart, Role, nameParts } from '../src/core/naming.js';
-import { rosterItems, anatomyGate, anatomyLines } from '../src/core/anatomy.js';
+import { roster, REQUIRED_PARTS, NamedPart, Role, nameParts, extraParts, EXTRA_LIKE } from '../src/core/naming.js';
+import { rosterItems, anatomyGate, anatomyLines, gateLookId } from '../src/core/anatomy.js';
+import type { PartFeatures } from '../src/core/measure.js';
 import { judge } from '../src/core/verdict.js';
 import { explain } from '../src/core/problems.js';
 import { drawPuppetSheet } from './helpers/puppet.js';
@@ -110,4 +111,41 @@ test('가4 조립: 적어 둔 부위만 반대쪽 그림을 같이 쓰고, 적�
   const shared = analyze(infos, { share: new Set(['hand_L']) });
   assert.equal(shared.shared.get('hand_L'), 'hand_R');
   assert.ok(shared.hand.L);
+});
+
+test('가4 더 있는 부위: 이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮았으면 리깅하지 않고 묻는다 (팔이 셋인 시트)', () => {
+  const feat = (id: number, length: number, area: number, medianWidth: number, skin = 0.1): PartFeatures => ({ id, length, area, medianWidth, skin } as unknown as PartFeatures);
+  const named = [part(1, 'head'), part(2, 'torso'), part(3, 'arm_R'), part(4, 'arm_L'), part(5, 'hand_R'), part(6, 'hand_L'), part(7, 'leg_R'), part(8, 'leg_L')];
+  const body = [feat(1, 180, 33000, 170, 0.6), feat(2, 260, 50000, 190), feat(3, 200, 15000, 75), feat(4, 200, 15000, 75), feat(5, 90, 5900, 60, 0.8), feat(6, 90, 5900, 60, 0.8), feat(7, 300, 23000, 80), feat(8, 300, 23000, 80)];
+  assert.deepEqual(EXTRA_LIKE, { length: 0.15, area: 0.28, width: 0.25, handLength: 0.2, handSkin: 0.2 });
+  // 틀린 예: 팔이 셋인 시트. 세 번째 팔은 이름 붙일 자리가 없어 prop_11이 된다.
+  const three = extraParts([...body, feat(11, 205, 15500, 76)], [...named, part(11, 'prop_11')]);
+  assert.deepEqual(three, [{ id: 11, name: 'prop_11', like: 'arm_R', likeId: 3 }]);
+  // 맞는 예: 팔과 크기가 다른 소품(긴 지팡이), 그리고 사람이 이름을 붙인 소품(보고 정한 것)은 따지지 않는다.
+  assert.deepEqual(extraParts([...body, feat(11, 400, 9000, 22)], [...named, part(11, 'prop_11')]), []);
+  assert.deepEqual(extraParts([...body, feat(11, 205, 15500, 76)], [...named, part(11, 'staff')]), []);
+  // 경계: 길이는 15%까지 닮은 것으로 본다 (200과 235는 14.9%, 236은 15.3%).
+  assert.equal(extraParts([...body, feat(11, 235, 15500, 76)], [...named, part(11, 'prop_11')]).length, 1);
+  assert.equal(extraParts([...body, feat(11, 236, 15500, 76)], [...named, part(11, 'prop_11')]).length, 0);
+  // 넓이 28%, 폭 25%도 같다.
+  assert.equal(extraParts([...body, feat(11, 205, 20800, 76)], [...named, part(11, 'prop_11')]).length, 1);
+  assert.equal(extraParts([...body, feat(11, 205, 20900, 76)], [...named, part(11, 'prop_11')]).length, 0);
+  assert.equal(extraParts([...body, feat(11, 205, 15500, 100)], [...named, part(11, 'prop_11')]).length, 1);
+  assert.equal(extraParts([...body, feat(11, 205, 15500, 101)], [...named, part(11, 'prop_11')]).length, 0);
+  // 손: 넓이와 길이가 닮고 살색 비율이 0.2 안이면 손이 더 있는 것으로 의심한다. 살색이 아닌 비슷한 크기의 소품은 아니다.
+  assert.deepEqual(extraParts([...body, feat(12, 92, 6000, 61, 0.75)], [...named, part(12, 'prop_12')]), [{ id: 12, name: 'prop_12', like: 'hand_R', likeId: 5 }]);
+  assert.deepEqual(extraParts([...body, feat(12, 92, 6000, 61, 0.5)], [...named, part(12, 'prop_12')]), []);
+  // 사전 검수: 답 없이는 리깅하지 않는다 (묻기). 소품이라고 답하면 지나가고, 하나 더 그려진 팔이라고 답하면 막는다.
+  const key = gateLookId('가4', 'extra_11', '');
+  const g = anatomyGate([], [], [], undefined, { extras: three });
+  const it = g.items.find(i => i.check === 'extra_part')!;
+  assert.deepEqual([g.verdict, it.grade, it.blocking, it.code, it.look, it.table, it.part], ['unknown', 'ask', true, 'PART_EXTRA_UNSURE', key, '가4', 'prop_11']);
+  assert.match(it.ask ?? '', /11번 조각이 3번 arm_R와 모양과 크기가 닮았어요.*팔이 하나 더 그려진 시트/);
+  assert.equal(anatomyLines(g).find(l => l.where === 'extra_11')?.provisional, true, '출처 없는 범위라 임시로 적힌다 (묻기만 정한다)');
+  assert.equal(anatomyGate([], [], [], { [key]: 'ok' }, { extras: three }).verdict, 'pass');
+  const bad = anatomyGate([], [], [], { [key]: 'problem' }, { extras: three });
+  assert.deepEqual([bad.verdict, bad.items.find(i => i.check === 'extra_part')!.code], ['fail', 'PART_EXTRA']);
+  for (const code of ['PART_EXTRA_UNSURE', 'PART_EXTRA']) { const d = explain(code); assert.ok(d && d.title && d.meaning && d.fix, code); }
+  // 닮은 조각이 없으면 항목도 없다 (보통의 시트).
+  assert.ok(!anatomyGate([], [], [], undefined, { extras: [] }).items.some(i => i.check === 'extra_part'));
 });

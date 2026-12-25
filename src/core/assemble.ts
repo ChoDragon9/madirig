@@ -133,8 +133,9 @@ export interface Built {
 /**
  * share를 주면 거기 적힌 이름만 반대쪽 그림을 같이 쓴다 (답 파일의 same_as). 주지 않으면 전처럼 한 장뿐인 팔, 손, 다리를 양쪽에 쓴다.
  * run은 늘 share를 준다: 없는 부위를 말없이 반대쪽 그림으로 채우지 않는다 (검사 기준표 가4).
+ * flipHands에 적힌 손은 반대쪽 끝을 손목으로 쓴다 (그림을 보고 손목을 반대로 찾았다고 답한 손, 나15).
  */
-export function analyze(parts: PartInfo[], opts: { share?: Set<string> } = {}): Analysis {
+export function analyze(parts: PartInfo[], opts: { share?: Set<string>; flipHands?: Set<string> } = {}): Analysis {
   const map = new Map(parts.map(p => [p.named.name, p]));
   const a: Analysis = { parts: map, arm: {}, leg: {}, hand: {}, shared: new Map() };
   const head = map.get('head'), torso = map.get('torso');
@@ -151,7 +152,7 @@ export function analyze(parts: PartInfo[], opts: { share?: Set<string> } = {}): 
         a.shared.set(`${kind}_${side}`, other.named.name);
         map.set(`${kind}_${side}`, other);
       }
-      if (kind === 'hand') a.hand[side] = handLandmarks(info.piece);
+      if (kind === 'hand') a.hand[side] = handLandmarks(info.piece, { flip: opts.flipHands?.has(info.named.name) });
       else if (kind === 'arm') a.arm[side] = limbLandmarks(info.piece, 'arm', (a.hand[side]?.stubLength ?? 0) * 0.45);
       else a.leg[side] = limbLandmarks(info.piece, 'leg');
     }

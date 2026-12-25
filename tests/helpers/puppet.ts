@@ -53,6 +53,8 @@ export interface PuppetOptions {
   upsideDownArm?: boolean;
   /** 두 팔의 끝을 손목보다 1.4배쯤 넓은 천 소매로 그린다 (맞는 그림). */
   wideSleeves?: boolean;
+  /** 팔을 하나 더 그린다 (팔이 셋인 시트). 뒤쪽 팔과 같은 그림을 시트의 빈 곳에 놓는다. 기준 그림에는 없다. */
+  extraArm?: boolean;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
@@ -196,6 +198,8 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
     if (opts.mirror?.includes(name)) flipInPlace(part, false);
     stamp(img, part, 0, 0);
   }
+  // 세 번째 팔: 손 아래, 뒤쪽 다리 오른쪽의 빈 곳.
+  if (opts.extraArm) stamp(img, drawPart('arm_L', opts, S, W, H), Math.round(290 * S), Math.round(300 * S));
   return img;
 }
 

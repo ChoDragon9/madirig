@@ -11,13 +11,30 @@ import { gateLookId } from '../../src/core/anatomy.js';
 
 /** 키는 '<표 번호>:<어디>', 값은 ok, problem, unsure. 어디는 파츠 이름이고, 두 발끝(나4)은 feet, 시트가 보는 쪽(나7)은 sheet다. */
 export type Looks = Record<string, string>;
-/** 기준 그림으로 좌우를 가리지 못한 파츠는 모두 "같은 방향"이라고 답한 것으로 친다. */
-export const LOOKS_OK: Looks = Object.fromEntries(['torso', 'head', 'hair_front', 'hair_back', 'arm_R', 'arm_L', 'leg_R', 'leg_L'].map(p => [`나5:${p}`, 'ok']));
+/**
+ * 기준 그림으로 좌우를 가리지 못한 파츠는 모두 "같은 방향"이라고 답한 것으로 친다.
+ * 손목(나15)도 답해 둔다: 테스트는 손 인식 모델을 끄고 돌려서, 손목을 맞는 끝에서 찾았는지 견줄 것이 없어 묻는다.
+ * 손목 질문은 파츠 번호로 묻는다 (hand_<번호>). 인형의 손이 몇 번인지는 시트마다 달라서 있을 만한 번호를 모두 넣어 둔다.
+ */
+export const LOOKS_OK: Looks = {
+  ...Object.fromEntries(['torso', 'head', 'hair_front', 'hair_back', 'arm_R', 'arm_L', 'leg_R', 'leg_L'].map(p => [`나5:${p}`, 'ok'])),
+  ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`나15:hand_${i + 1}`, 'ok'])),
+};
 
 /** 시트와 기준 그림 파일에서 질문 이름을 만든다 (run이 만드는 이름과 같다). */
 export async function lookNames(looks: Looks, sheet: string, refPath: string | null): Promise<Record<string, string>> {
   const about = lookAbout([await sha256File(sheet)], refPath ? await sha256File(refPath) : '');
-  return Object.fromEntries(Object.entries(looks).map(([k, v]) => { const [table, where] = k.split(':'); return [gateLookId(table, where, about), v]; }));
+  // 답은 조각 번호에 묶인다. 인형의 파츠가 몇 번인지는 시트마다 달라서, 있을 만한 번호(1~24)를 모두 넣어 둔다:
+  // 파츠 하나를 묻는 질문은 번호 하나, 두 발끝(feet)과 보는 쪽(sheet)은 두 다리의 번호 쌍. 번호가 이름에 들어 있는 질문(hand_<번호> 등)은 그대로.
+  const ids = Array.from({ length: 24 }, (_, i) => i + 1);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(looks)) {
+    const [table, where] = k.split(':');
+    if (/_\d+$/.test(where)) out[gateLookId(table, where, about)] = v;
+    else if (where === 'feet' || where === 'sheet') { for (const a of ids) for (const b of ids) if (a < b) out[gateLookId(table, where, about, [a, b])] = v; }
+    else for (const id of ids) out[gateLookId(table, where, about, [id])] = v;
+  }
+  return out;
 }
 
 /** 답 파일을 dir에 쓰고 그 경로를 돌려준다. --answers로 넘긴다. more는 이름을 아는 질문(눈 확인)의 답이다. */
