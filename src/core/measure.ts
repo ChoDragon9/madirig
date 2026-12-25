@@ -140,11 +140,24 @@ export function findSkinReference(parts: PartPiece[]): Lab | null {
       v.parts++; v.share += share; v.r += e.r; v.g += e.g; v.b += e.b; v.n += e.n; votes.set(k, v);
     }
   }
-  let best: { parts: number; share: number; r: number; g: number; b: number; n: number } | null = null;
-  for (const v of votes.values()) if (!best || v.parts > best.parts || (v.parts === best.parts && v.share > best.share)) best = v;
-  if (!best || best.parts < 2) return null;
-  return rgbToLab(best.r / best.n, best.g / best.n, best.b / best.n);
+  type Vote = { parts: number; share: number; r: number; g: number; b: number; n: number };
+  const labOf = (v: Vote): Lab => rgbToLab(v.r / v.n, v.g / v.n, v.b / v.n);
+  const top = (list: Vote[]): Vote | null => {
+    let best: Vote | null = null;
+    for (const v of list) if (!best || v.parts > best.parts || (v.parts === best.parts && v.share > best.share)) best = v;
+    return best && best.parts >= 2 ? best : null;
+  };
+  // 베이지색, 크림색 옷은 색상 범위로는 살색과 같고 여러 파츠에 두루 나온다. 살에는 붉은 기(a*)가 있으므로 그런 색을 먼저 고른다.
+  const all = [...votes.values()];
+  const best = top(all.filter(v => labOf(v)[1] >= SKIN_MIN_REDNESS)) ?? top(all);
+  return best ? labOf(best) : null;
 }
+
+/**
+ * 살색 기준으로 먼저 고르는 색의 붉은 기(CIELAB a*)의 아랫값. 출처 없는 임시 값이고, 파츠 이름을 어림하는 데만 쓴다 (합격과 불합격을 정하지 않는다).
+ * 가히리 시트에서 살이 뽑힌 값은 5.0에서 14.2, 옷이 뽑힌 값은 -2.3에서 3.7이었다. 이 값을 넘는 색이 두 파츠에 없으면 전처럼 고른다.
+ */
+export const SKIN_MIN_REDNESS = 4;
 
 export const SKIN_TOLERANCE = 5.5;
 

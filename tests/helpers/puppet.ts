@@ -12,6 +12,8 @@ const GOLD: RGBA = [236, 190, 40, 255];
 const EAR: RGBA = [150, 80, 60, 255];
 const RED: RGBA = [200, 60, 50, 255];
 const STICK: RGBA = [120, 60, 160, 255];
+// 베이지색 코트의 색. 색상과 채도는 살색 범위 안이지만 붉은 기가 거의 없다.
+const CREAM: RGBA = [224, 216, 200, 255];
 
 /** 인형의 눈 확인 질문에 모두 "괜찮다"고 답한 것. 답하지 않은 질문이 있으면 합격이 아니라 확인 필요(종료 코드 5)다. */
 export const SEEN = { hair: 'ok', view: 'ok', place_hair_back: 'ok' } as const;
@@ -53,6 +55,8 @@ export interface PuppetOptions {
   sleeves?: boolean;
   /** 팔을 하나 더 그린다 (팔이 셋인 시트). 뒤쪽 팔과 같은 그림을 시트의 빈 곳에 놓는다. 기준 그림에는 없다. */
   extraArm?: boolean;
+  /** 몸통, 두 팔, 두 다리를 크림색 옷으로 덮는다. 살은 얼굴과 두 손에만 남는다 (맞는 그림: 긴 소매와 긴 바지). */
+  creamClothes?: boolean;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
@@ -96,7 +100,8 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
   } else if (name === 'torso') {
     // 몸통: 목, 윗몸, 두 다리 구멍
     capO(170, 345, 170, 400, 44); capO(170, 450, 170, 560, 170); dotO(125, 600, 46); dotO(215, 600, 46);
-    cap(170, 450, 170, 560, 170, SHIRT); dot(125, 600, 46, PANTS); dot(215, 600, 46, PANTS); cap(170, 345, 170, 400, 44, SKIN);
+    cap(170, 450, 170, 560, 170, opts.creamClothes ? CREAM : SHIRT); dot(125, 600, 46, opts.creamClothes ? CREAM : PANTS); dot(215, 600, 46, opts.creamClothes ? CREAM : PANTS);
+    cap(170, 345, 170, 400, 44, opts.creamClothes ? CREAM : SKIN);
     if (opts.marks) cap(118, 428, 222, 532, 30, GOLD);
   } else if (name === 'arm_R' || name === 'arm_L') {
     // 팔: 위쪽은 소매, 아래쪽은 살색
@@ -109,7 +114,8 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       const dx = opts.bentArm === 'forward' ? 46 : opts.bentArm === 'slight_backward' ? -30 : -46;
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
-    } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
+    } else if (opts.creamClothes) { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, CREAM); }
+    else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
   } else if (name === 'hand_R' || name === 'hand_L') {
@@ -128,7 +134,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     // 다리: 살색 다리와 장화
     const x = first ? 430 : 600;
     capO(x, 700, x, 925, 62); capO(x - 4, 952, x + 44, 962, 46);
-    cap(x, 700, x, 925, 62, SKIN); cap(x - 4, 952, x + 44, 962, 46, BOOT); cap(x, 905, x, 940, 66, BOOT);
+    cap(x, 700, x, 925, 62, opts.creamClothes ? CREAM : SKIN); cap(x - 4, 952, x + 44, 962, 46, BOOT); cap(x, 905, x, 940, 66, BOOT);
   } else if (name === 'prop') {
     // 장화와 같은 색이면 기준 그림에서 장화 위에 얹혀 찾아지므로 다른 색으로 칠한다.
     // 길게 그린다: 기준 그림에서 주먹에 가려지는 몫이 작아야 소품을 찾을 수 있다.

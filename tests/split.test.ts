@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { drawPuppetSheet } from './helpers/puppet.js';
 import { splitSheet, estimateKey } from '../src/core/split.js';
-import { findSkinReference, measurePart } from '../src/core/measure.js';
+import { findSkinReference, measurePart, SKIN_MIN_REDNESS } from '../src/core/measure.js';
 import { nameParts, applyNameAnswers, BODY_NAMES } from '../src/core/naming.js';
 
 test('배경색을 테두리에서 찾는다', () => {
@@ -42,6 +42,16 @@ test('몸 파츠 이름을 모두 붙인다', () => {
   const got = new Set(names.parts.map(p => p.name));
   for (const n of BODY_NAMES) assert.ok(got.has(n), `${n}이 없어요`);
   assert.ok(names.minConfidence >= 0.5);
+});
+
+test('살색 기준: 크림색 옷이 살보다 여러 파츠에 있어도 살색으로 읽지 않고 머리와 손을 찾는다', () => {
+  const split = splitSheet(drawPuppetSheet({ creamClothes: true }));
+  const skin = findSkinReference(split.parts);
+  assert.ok(skin && skin[1] >= SKIN_MIN_REDNESS, `살색 기준의 붉은 기가 ${skin?.[1]}이에요`);
+  const names = nameParts(split.parts.map(p => measurePart(p, skin)));
+  assert.deepEqual(names.missing, []);
+  const got = new Set(names.parts.map(p => p.name));
+  for (const n of ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L']) assert.ok(got.has(n), `${n}이 없어요`);
 });
 
 test('소품은 prop_번호로 남고, 답 파일로 이름을 바꿀 수 있다', () => {
