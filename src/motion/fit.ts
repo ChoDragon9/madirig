@@ -189,7 +189,9 @@ export class Fitter {
     }
     const planted: Record<Side, boolean[]> = { R: [], L: [] };
     const ax0 = { R: ax.R.slice(), L: ax.L.slice() }, ay0 = { R: ay.R.slice(), L: ay.L.slice() };
+    const slow = !!m.stride && m.stride * m.fps / m.frames < 2.6; // 달리기가 아닌 걷기
     const plant = (): void => {
+      const still: Record<Side, (f: number) => boolean> = { R: () => false, L: () => false };
       for (const s of SIDES) {
         if (!sole[s]) continue;
         ax[s] = ax0[s].slice(); ay[s] = ay0[s].slice();
@@ -199,10 +201,16 @@ export class Fitter {
         if (!walking) for (const back of [false, true]) for (let i = 1; i < n; i++) { const f = back ? n - 1 - i : i, q = back ? f + 1 : f - 1; if (!leap[f] && planted[s][q] && Math.abs(ch('hip', f) ?? 0) < 35 && lowest(s, f).y > this.ground[s] - near * 1.75) planted[s][f] = true; }
         if (walking) {
           // 걷기와 달리기: 바닥 가까이 있어도 앞으로 옮기는 중이면 디딘 것이 아니다. 닿은 점이 몸이 나아가는 만큼 뒤로 가야 디딘 것이다.
-          const still = (f: number): boolean => { const g = m.loop ? (f + 1) % n : Math.min(n - 1, f + 1), k = lowest(s, g).at, a = soleOf(s, pitch[s][f])[k], b = soleOf(s, pitch[s][g])[k]; return Math.abs(ax[s][g] + b[0] - ax[s][f] - a[0] + adv(f)) < Math.max(adv(f) * 0.5, this.H * 0.004); };
-          const st = planted[s].map((_, f) => still(f));
+          // 제자리에서 걷게 만든 동작은 디딘 발이 뒤로 가는 빠르기가 고르지 않아, 더 빨리 뒤로 가는 것은 넉넉히 봐준다.
+          still[s] = (f: number): boolean => { const g = m.loop ? (f + 1) % n : Math.min(n - 1, f + 1), k = lowest(s, g).at, a = soleOf(s, pitch[s][f])[k], b = soleOf(s, pitch[s][g])[k]; const slip = ax[s][g] + b[0] - ax[s][f] - a[0] + adv(f), tol = Math.max(adv(f) * 0.5, this.H * 0.004); return slip < tol && slip > -tol * 3; };
+          const st = planted[s].map((_, f) => still[s](f));
           planted[s] = planted[s].map((p, f) => p && (st[f] || st[(f - 1 + n) % n]));
         }
+      }
+      // 걷는 동안에는 늘 한 발이 바닥에 있다. 두 발이 다 떠 있으면 더 낮은 발이 디딘 발이다 (게임용 동작은 디딘 발이 조금 떠 있기도 하다).
+      if (slow && planted.R.length && planted.L.length) for (let f = 0; f < n; f++) if (!planted.R[f] && !planted.L[f]) {
+        const hR = this.ground.R - lowest('R', f).y, hL = this.ground.L - lowest('L', f).y, s: Side = hR < hL ? 'R' : 'L';
+        if (Math.min(hR, hL) < this.H * 0.08 && (still[s](f) || still[s]((f - 1 + n) % n))) planted[s][f] = true;
       }
       if (!walking) this.stepFeet(m, n, ax, ay, planted, stats);
       for (const s of SIDES) if (sole[s]) this.plantFeet(s, m, n, adv, ax, ay, pitch, planted, soleOf, stats);
