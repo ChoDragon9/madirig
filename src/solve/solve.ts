@@ -12,6 +12,7 @@ import { measureStep, StepResult } from './seam.js';
 import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, sweep, flippedAt } from './meshcheck.js';
 import { restLine } from './restcheck.js';
 import { contactLines } from './contact.js';
+import { LIKE_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx } from '../core/screen.js';
@@ -81,6 +82,8 @@ export interface GlobalItem {
   detail: string;
   /** 기준표의 번호와 판정. 판정이 없으면 fail은 오류, info는 알림이다. */
   id?: string; grade?: Grade;
+  /** 잰 기준. 하나라도 출처가 없으면 결과 줄이 임시로 적힌다. */
+  limits?: Limit[];
   /** 출처 없는 기준. */
   provisional?: true;
   unjudged?: string;
@@ -160,9 +163,6 @@ export interface SolveResult {
 }
 
 const lenOf = (rig: Built['rig']) => (b: string): number => rig.bones.find(x => x.name === b)?.len ?? 0;
-
-/** 좌우 같은 뼈의 길이 차 합격선. */
-const SYMMETRY_LIMIT = 0.05;
 
 interface Evaluated { pick: JointPick; report: JointReport }
 
@@ -534,10 +534,10 @@ export class Solver {
     }
     out.push(...extra, ...integrityLines(r.built.rig), this.rangeLine(r));
     for (const g of r.global) {
-      out.push({
+      out.push({ ...checkLine({
         id: g.id ?? g.key, label: g.label, grade: g.grade ?? (g.kind === 'fail' ? 'error' : 'info'), pass: g.pass, text: `${g.value}. ${g.detail}`,
-        ...(g.code ? { code: g.code } : {}), ...(g.provisional ? { provisional: true as const } : {}), ...(g.unjudged ? { unjudged: g.unjudged } : {}), ...(g.settledAt ? { settledAt: g.settledAt } : {}), about: seal, show: 'poses.webp',
-      });
+        ...(g.code ? { code: g.code } : {}), ...(g.limits ? { limits: g.limits } : {}), ...(g.unjudged ? { unjudged: g.unjudged } : {}), ...(g.settledAt ? { settledAt: g.settledAt } : {}), about: seal, show: 'poses.webp',
+      }), ...(g.provisional ? { provisional: true as const } : {}) });
     }
     return out;
   }
@@ -641,55 +641,33 @@ export class Solver {
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. */
   private lengthRatio(built: Built, choice: RigChoice): GlobalItem | null {
     const a = this.opt.analysis, len = lenOf(built.rig);
-    const ratios: string[] = []; let ratioOk = true;
+    const limbs: Array<{ label: string; up: number; lo: number }> = [];
     for (const side of SIDES) {
-      if (len(`arm_${side}_up`) && len(`arm_${side}_lo`)) {
-        const lo = len(`arm_${side}_lo`) + (a.hand[side]?.stubLength ?? 0) * 0.45 * (choice.scale[`hand_${side}`] ?? 1);
-        const r = len(`arm_${side}_up`) / lo; ratios.push(`팔 ${side} ${r.toFixed(2)}`); if (r < 0.7 || r > 1.4) ratioOk = false;
-      }
-      if (len(`leg_${side}_up`) && len(`leg_${side}_lo`)) {
-        const r = len(`leg_${side}_up`) / len(`leg_${side}_lo`); ratios.push(`다리 ${side} ${r.toFixed(2)}`); if (r < 0.75 || r > 1.35) ratioOk = false;
-      }
+      const armUp = len(`arm_${side}_up`), armLo = len(`arm_${side}_lo`), legUp = len(`leg_${side}_up`), legLo = len(`leg_${side}_lo`);
+      // 손에 그려진 손목 그루터기는 아래팔의 일부다.
+      if (armUp && armLo) limbs.push({ label: `팔 ${side}`, up: armUp, lo: armLo + (a.hand[side]?.stubLength ?? 0) * 0.45 * (choice.scale[`hand_${side}`] ?? 1) });
+      if (legUp && legLo) limbs.push({ label: `다리 ${side}`, up: legUp, lo: legLo });
     }
-    if (ratios.length) return ({ key: 'ratio', label: '길이 비율 (위:아래)', value: ratios.join(', '), pass: ratioOk, kind: 'fail', id: '나10', grade: 'warn', provisional: true, code: 'LENGTH_RATIO', detail: '위팔:아래팔은 0.7~1.4, 허벅지:정강이는 0.75~1.35 안이어야 해요.' });
-    return null;
+    return ratioCheck(limbs);
   }
 
   /** 나11: 좌우 같은 뼈의 길이 차. */
   private symmetry(built: Built, choice: RigChoice): GlobalItem | null {
     const a = this.opt.analysis, len = lenOf(built.rig);
-    const sym: string[] = []; let symOk = true; const art: string[] = [];
-    for (const [up, lo, label] of [['arm_R_up', 'arm_L_up', '위팔'], ['arm_R_lo', 'arm_L_lo', '아래팔'], ['leg_R_up', 'leg_L_up', '허벅지'], ['leg_R_lo', 'leg_L_lo', '정강이']] as Array<[string, string, string]>) {
-      const x = len(up), y = len(lo);
-      if (!x || !y) continue;
-      const d = Math.abs(x - y) / Math.max(x, y);
-      sym.push(`${label} ${(d * 100).toFixed(1)}%`);
-      if (d > SYMMETRY_LIMIT) {
-        // 파츠 자체의 길이가 그만큼 다르면 그림에서 온 차이다.
-        const limb = label.includes('팔') ? a.arm : a.leg;
-        const sR = (choice.scale[`${label.includes('팔') ? 'arm' : 'leg'}_R`] ?? 1), sL = (choice.scale[`${label.includes('팔') ? 'arm' : 'leg'}_L`] ?? 1);
-        const pr = (limb.R?.profile.L ?? 0) * sR, pl = (limb.L?.profile.L ?? 0) * sL;
-        const drawn = pr && pl ? Math.abs(pr - pl) / Math.max(pr, pl) : 0;
-        if (drawn > 0.03 && d < drawn + 0.04) art.push(label); else symOk = false;
-      }
-    }
-    if (sym.length) return ({
-      key: 'symmetry', label: '좌우 뼈 길이 차', value: sym.join(', '), pass: symOk, kind: 'fail', id: '나11', grade: 'warn', provisional: true, code: 'ASYMMETRY',
-      detail: art.length ? `${art.join(', ')}은 파츠 그림의 길이가 좌우로 달라서 생긴 차이예요 (3/4 옆모습의 먼 쪽). 합격선은 5%예요.` : '합격선은 5%예요. 손으로 그린 좌우 파츠는 몇 px씩 달라서 그보다 좁게 잡지 않아요.',
-    });
-    return null;
+    const drawn = (kind: 'arm' | 'leg'): number => {
+      const r = (a[kind].R?.profile.L ?? 0) * (choice.scale[`${kind}_R`] ?? 1), l = (a[kind].L?.profile.L ?? 0) * (choice.scale[`${kind}_L`] ?? 1);
+      return r && l ? Math.abs(r - l) / Math.max(r, l) : 0;
+    };
+    const pairs = ([['arm', 'up', '위팔'], ['arm', 'lo', '아래팔'], ['leg', 'up', '허벅지'], ['leg', 'lo', '정강이']] as const)
+      .map(([kind, seg, label]) => ({ label, r: len(`${kind}_R_${seg}`), l: len(`${kind}_L_${seg}`), drawn: drawn(kind) }));
+    return symmetryCheck(pairs.filter(p => p.r && p.l));
   }
 
   /** 나12: 두 발의 높이 차. */
   private footLevel(built: Built): GlobalItem | null {
-    const len = lenOf(built.rig);
-    const sR = built.soles.R, sL = built.soles.L;
-    if (sR !== undefined && sL !== undefined) {
-      const legLen = (len('leg_R_up') + len('leg_R_lo')) || 1;
-      const d = Math.abs(sR - sL);
-      return ({ key: 'feet', label: '두 발 높이 차', value: `${d.toFixed(0)}px (다리 길이의 ${(d / legLen * 100).toFixed(1)}%)`, pass: d / legLen <= 0.02, kind: 'info', id: '나12', code: 'FEET_NOT_LEVEL', detail: '3/4 옆모습 그림은 먼 쪽 발이 높게 그려지는 것이 보통이에요. 옆에서 보는 게임이면 발 높이를 맞춘 안을 쓰세요.' });
-    }
-    return null;
+    const len = lenOf(built.rig), sR = built.soles.R, sL = built.soles.L;
+    const leg = (len('leg_R_up') + len('leg_R_lo')) || (len('leg_L_up') + len('leg_L_lo'));
+    return sR !== undefined && sL !== undefined && leg ? feetCheck(sR, sL, leg) : null;
   }
 
   /** 아1: 기본 자세에서 무게중심이 두 발 사이에 있는지. */
@@ -721,13 +699,8 @@ export class Solver {
 
   /** 나13: 몸 비율. */
   private proportion(built: Built): GlobalItem | null {
-    const rig = built.rig, len = lenOf(rig);
-    const headL = len('head');
-    if (headL) {
-      const h = -rig.bounds.y0;
-      return ({ key: 'proportion', label: '몸 비율', value: `${(h / headL).toFixed(1)}등신`, pass: h / headL >= 1.8 && h / headL <= 9, kind: 'info', id: '나13', detail: '키를 머리 길이로 나눈 값이에요. 그림체에 따라 달라서 알림만 해요.' });
-    }
-    return null;
+    const headL = lenOf(built.rig)('head');
+    return headL ? headsCheck(-built.rig.bounds.y0, headL) : null;
   }
 
   /** 나14: 기준 그림에서 찾은 파츠 중심과의 거리. */
@@ -736,7 +709,7 @@ export class Solver {
     if (this.opt.refCentres) {
       const torso = a.parts.get('torso')!;
       const tlen = torso.feats.length;
-      const errs: string[] = []; let sum = 0, n = 0;
+      const errs: string[] = [], dist: number[] = [];
       const tx = built.xf.get('torso')!;
       const [tcx, tcy] = xfApply(tx, torso.piece.cx, torso.piece.cy);
       for (const [name, c] of Object.entries(this.opt.refCentres)) {
@@ -744,12 +717,12 @@ export class Solver {
         if (!xf || !piece || name === 'torso') continue;
         const [x, y] = xfApply(xf, piece.cx, piece.cy);
         const e = Math.hypot((x - tcx) - (c[0] - torso.piece.cx), (y - tcy) - (c[1] - torso.piece.cy)) / tlen;
-        errs.push(`${name} ${(e * 100).toFixed(0)}%`); sum += Math.min(1, e / 0.5); n++;
+        errs.push(`${name} ${(e * 100).toFixed(0)}%`); dist.push(e);
       }
-      if (n) {
-        const sim = 1 - sum / n;
+      if (dist.length) {
+        const sim = similarity(dist);
         const off = sim < LIKE_ASK;
-        return ({ key: 'reference', label: '기준 그림과 닮음', value: sim.toFixed(2), pass: sim >= 0.8, kind: off ? 'fail' : 'info', id: '나14', ...(off ? { grade: 'ask' as const, provisional: true as const, code: 'REVIEW_NEEDED' } : {}), detail: `기준 그림에서 찾은 파츠 중심과의 거리 (몸통 길이 대비): ${errs.join(', ')}. ${off ? '아주 많이 달라요. 파츠 이름이 서로 바뀌었을 수 있으니(특히 몸통) debug/numbered.webp와 결과 그림을 보고 답해 주세요.' : '기준 그림은 자세가 달라서 알림만 해요.'}` });
+        return ({ key: 'reference', label: '기준 그림과 닮음', value: sim.toFixed(2), pass: sim >= LIKE_LIMIT.value, kind: off ? 'fail' : 'info', id: '나14', limits: [LIKE_LIMIT], ...(off ? { grade: 'ask' as const, code: 'REVIEW_NEEDED' } : {}), detail: `기준 그림에서 찾은 파츠 중심과의 거리 (몸통 길이 대비): ${errs.join(', ')}. ${off ? '아주 많이 달라요. 파츠 이름이 서로 바뀌었을 수 있으니(특히 몸통) debug/numbered.webp와 결과 그림을 보고 답해 주세요.' : '기준 그림은 자세가 달라서 알림만 해요.'}` });
       }
     }
     return null;

@@ -1,5 +1,6 @@
 // 수정 가이드: 리깅으로 못 고치는 그림 문제를, 그림을 다시 받기 위한 요청서(md + 그림 + zip)로 만든다.
 // 그림 문제를 리그에서 몰래 때우지 않는다는 것이 이 도구의 약속이다.
+import { SYMMETRY_LIMIT } from '../solve/bodycheck.js';
 import { join, basename, extname } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { Raster, newRaster, blit, blendPixel, strokeCircle, strokeLine } from '../core/raster.js';
@@ -236,7 +237,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       if (!lr || !ll) continue;
       const sr = lr * (best.choice.scale[`${kind}_R`] ?? 1), sl = ll * (best.choice.scale[`${kind}_L`] ?? 1);
       const diff = Math.abs(sr - sl) / Math.max(sr, sl);
-      if (diff <= 0.06) continue;
+      if (diff <= SYMMETRY_LIMIT.value) continue;
       const short = sr < sl ? 'R' : 'L', long = short === 'R' ? 'L' : 'R';
       const part = `${kind}_${short}`, other = `${kind}_${long}`;
       const nowLen = Math.round(short === 'R' ? lr : ll), wantLen = Math.round((short === 'R' ? sl : sr) / (best.choice.scale[part] ?? 1));
@@ -244,7 +245,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       items.push({
         n: items.length + 1, part, other, joint: '', code: 'ASYMMETRY', title: `${partKo(other)}보다 ${Math.round(diff * 100)}% 짧아 좌우 뼈 길이가 안 맞아요`,
         where: `${partKo(part)} 파츠(\`${part}\`) 전체 길이.`,
-        why: `좌우 한 쌍인 두 파츠의 길이가 ${Math.round(diff * 100)}% 달라요 (이 파츠 약 ${nowLen}px, 맞으려면 약 ${wantLen}px). 관절 자리를 옮겨서는 좌우 뼈 길이 차를 합격선(5%) 안으로 넣을 수 없었어요. 한쪽 끝이 잘렸거나 짧게 그려진 파츠예요.`,
+        why: `좌우 한 쌍인 두 파츠의 길이가 ${Math.round(diff * 100)}% 달라요 (이 파츠 약 ${nowLen}px, 맞으려면 약 ${wantLen}px). 관절 자리를 옮겨서는 좌우 뼈 길이 차를 임시 기준(${SYMMETRY_LIMIT.value * 100}%) 안으로 넣을 수 없었어요. 한쪽 끝이 잘렸거나 짧게 그려진 파츠예요.`,
         files: [now, oth, refRel].filter((x): x is string => !!x), save: `${part}.png`,
         prompt: [
           `첨부한 ${part}.png는 지금 쓰는 ${partKo(part)} 파츠이고, ${other}.png는 반대쪽 ${partKo(other)} 파츠입니다.`,

@@ -48,6 +48,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 굽는 관절의 메시와 가만히 세운 그림 (`src/solve/meshcheck.ts`, `restcheck.ts`) | `tests/mesh.test.ts` (리그는 `tests/helpers/strip.ts`의 `strip()`) |
 | 리그 자료 검사 (`src/core/integrity.ts`), `check` 명령 (`src/cli/rigfile.ts`) | `tests/integrity.test.ts` |
 | 그림이 든 한 파일 묶음과 한눈에 보기 (`bundle`, `overview` 명령, `src/cli/resultdir.ts`, `src/io/reportpage.ts`, `markdown.ts`, `src/render/overview.ts`) | `tests/bundle.test.ts` |
+| 몸 비율: 위아래 뼈, 좌우 길이, 발 높이, 등신, 기준 그림과 닮음의 기준값 (`src/solve/bodycheck.ts`) | `tests/bodycheck.test.ts` (값만 넣는 시험) |
 | 붙인 소품이 몸에 닿는지 (`src/solve/contact.ts`) | `tests/contact.test.ts` |
 | 보고서에서 문제와 알림을 나누기 (`src/cli/report.ts`의 `lineProblems()`) | `tests/report.test.ts` |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |
