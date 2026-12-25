@@ -50,3 +50,15 @@ test('가9 두 손의 크기: 소매라서 손을 그려진 그대로 둘 때, �
   }
   assert.equal(hands(await run({ sleeves: true })), undefined);
 });
+
+test('가5 몸통 이름: 몸통과 팔의 이름이 서로 바뀌어도, 다리를 골반에 묶어 찾은 것에 가려지지 않고 보고 답하기 전에는 합격이 아니다', async () => {
+  // 틀린 예: 4번(몸통)과 5번, 6번(팔)의 이름을 서로 바꿨다. 다리를 골반에 묶어 찾은 자리를 근거로 치면 닮음이 올라가 묻지 않는다.
+  for (const arm of [{ id: '5', name: 'arm_R' }, { id: '6', name: 'arm_L' }]) {
+    const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
+    await writeFile(answers, JSON.stringify({ parts: { '4': arm.name, [arm.id]: 'torso' }, checks: SEEN }));
+    const r = await run({}, { answers });
+    assert.notEqual(r.code, EXIT.OK, `몸통과 ${arm.name}을 바꿨는데 합격이 나왔다`);
+    if (r.report?.candidates?.length) assert.ok(r.report.candidates[0].global.some(g => g.key === 'reference' && !g.pass && g.kind === 'fail'), JSON.stringify(r.report.candidates[0].global.filter(g => g.key === 'reference')));
+  }
+});
+

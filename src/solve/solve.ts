@@ -160,6 +160,8 @@ export interface SolveOptions {
   seal?: string;
   /** 기준 그림에서 잰 파츠 중심 (몸통 시트 좌표). 닮음 검사에 쓴다. */
   refCentres?: Record<string, [number, number]>;
+  /** 기준 그림에서 이름을 견줄 근거를 하나도 얻지 못했다. */
+  refUnseen?: boolean;
   /** 기준 그림과, 거기서 찾은 파츠의 변환(시트 → 기준 그림)과 맞은 점수. 색과 관절점을 견준다. */
   refView?: { ref: Raster; found: Record<string, Xf>; score: Record<string, number> };
   /** 시트에서 지운 배경색 (가10). 없으면 모르는 것으로 친다. */
@@ -785,6 +787,7 @@ export class Solver {
   /** 나14: 기준 그림에서 찾은 파츠 중심과의 거리. */
   private likeness(built: Built): GlobalItem | null {
     const a = this.opt.analysis;
+    if (this.opt.refUnseen) return ({ key: 'reference', label: '기준 그림과 닮음', value: '견주지 못함', pass: false, kind: 'fail', id: '나14', grade: 'ask', provisional: true, code: 'REVIEW_NEEDED', detail: '머리와 다리를 견줄 만큼 또렷이 찾지 못해, 파츠 이름이 맞는지 기준 그림으로 견주지 못했어요. debug/numbered.webp와 결과 그림을 보고 답해 주세요.' });
     if (this.opt.refCentres) {
       const torso = a.parts.get('torso')!;
       const tlen = torso.feats.length;

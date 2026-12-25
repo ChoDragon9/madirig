@@ -1,9 +1,10 @@
 // 소켓이 없는 파츠(머리카락, 모자, 소품)의 자리와, 파츠별 배율을 정한다. 기준 그림이 있으면 거기서 찾는다. 파일 입출력 없음.
-import { Analysis, Placement, Xf, xfApply, xfInvert, SIDES } from '../core/assemble.js';
+import { Analysis, Placement, Xf, xfApply, xfInvert, SIDES, assemble, defaultChoice } from '../core/assemble.js';
 import { PartPiece } from '../core/split.js';
 import { iGa, eulReul, eunNeun } from '../core/ko.js';
-import { RefImage, RefMatch, RefContext, matchPart, claim, newClaim, frontOf, layerVotes } from '../core/refmatch.js';
+import { RefImage, RefMatch, RefContext, matchPart, MatchOptions, SCALE_STEP, claim, newClaim, frontOf, layerVotes } from '../core/refmatch.js';
 import { RECEIVED_LIMITS } from '../core/received.js';
+import { HIP_NEAR } from '../core/direction.js';
 
 export interface PlaceResult {
   placements: Placement[];
@@ -11,6 +12,8 @@ export interface PlaceResult {
   scaleHints: Record<string, number> | null;
   /** 닮음 검사용: 기준 그림에서 찾은 파츠 중심 (몸통 시트 좌표). */
   refCentres: Record<string, [number, number]>;
+  /** 기준 그림에서 이름을 견줄 근거를 하나도 얻지 못했다 (나14를 물어야 한다). */
+  unseen?: boolean;
   /** 파츠별 맞춤 결과. */
   matches: Record<string, { score: number; scale: number; rot: number }>;
   /** 파츠 시트 좌표 → 기준 그림 좌표 (확인용 그림에 쓴다). */
@@ -35,6 +38,14 @@ export interface AttachIssue {
   why: string;
 }
 
+/** 조립한 키에서 구한 배율의 아래 끝에 두는 여유 (잠정, 출처 없음). 찾는 범위를 정할 뿐 판정하지 않는다. */
+const SIZE_SLACK = 0.8;
+/** 자유롭게 찾은 다리의 골반 끝이 위 반지름의 이 배수 넘게 벗어나면 남의 자리에 얹힌 것으로 보고 묶어서 다시 찾는다 (잠정). */
+const FAR = 2;
+/** 크기의 아래 끝을 걸어 찾은 자리의 색 점수가 자유롭게 찾은 것보다 이만큼 넘게 낮으면 자유롭게 찾은 것을 둔다 (잠정). */
+const HELD_DROP = 0.1;
+/** 골반에 묶어 찾을 때의 기울기. 방향 검수(direction.ts)와 같다. */
+const LEG_PINNED_ROTS = [-24, -16, -8, 0, 8, 16, 24];
 const GOOD = 0.6;
 /** 소품이 붙을 수 있는 곳의 종류. */
 export type AnchorKind = 'hand' | 'head' | 'torso' | 'prop';
@@ -160,7 +171,24 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   progress?.('기준 그림에서 몸통 찾는 중');
   const refH = ref.bbox.y1 - ref.bbox.y0;
   const guess = refH / Math.max(1, torso.feats.length * 2.4);
-  const t0 = matchPart(torso.piece, ref, { scaleMin: guess * 0.5, scaleMax: guess * 2.0, rotations: [-8, 0, 8] });
+  // 파츠를 아무리 겹치지 않게 쌓아도 인물보다 작으면 그 배율은 틀린 것이다. 평평한 옷은 작게 줄일수록 색이 더 잘 맞아서,
+  // 색만 보면 몸통을 반 크기로 줄여 옷자락에 얹는다. 조립한 키로 배율의 아래 끝을 정한다 (머리를 크게 그린 시트는 아래 끝이 낮아져 안전하다).
+  const stack = -assemble(a, defaultChoice(a), [], 'size').rig.bounds.y0;
+  const floor = stack > 0 ? refH / stack * SIZE_SLACK : 0;
+  const whole = { scaleMin: guess * 0.5, scaleMax: guess * 2.0, rotations: [-8, 0, 8] };
+  /** 크기의 아래 끝을 걸어 다시 찾은 것은 색이 자유롭게 찾은 것에 가까울 때만 쓴다. 긴 깃발이나 지팡이로 인물 상자가 커지면 아래 끝이 틀린 것일 수 있다. */
+  const sturdier = (free: RefMatch, held: RefMatch, n: string): RefMatch => {
+    // 몸통이 걸어 둔 아래 끝보다 도로 작아졌으면 그림이 그 크기를 가리키지 않는 것이다. 다리에는 걸지 않는다: 걸어 찾은 낮은 점수를 그대로 두어야 근거로 잘못 쓰지 않는다.
+    const drifted = n === 'torso' && held.scale < floor / SCALE_STEP;
+    if (!drifted && held.score >= free.score - HELD_DROP) {
+      progress?.(`${n}: 자유롭게 찾은 자리(${free.score.toFixed(2)}, ${free.scale.toFixed(2)}배) 대신 몸의 크기에 맞는 자리(${held.score.toFixed(2)}, ${held.scale.toFixed(2)}배)를 써요`);
+      return held;
+    }
+    return free;
+  };
+  let t0 = matchPart(torso.piece, ref, whole);
+  // 아래 끝에서 찾기의 눈금 한 칸 안이면 작은 것인지 가릴 수 없으니 그대로 둔다.
+  if (t0.scale < floor / SCALE_STEP) t0 = sturdier(t0, matchPart(torso.piece, ref, { ...whole, scaleMin: floor, scaleMax: Math.max(whole.scaleMax, floor * 1.6) }), 'torso');
   const K = t0.scale;
   // 2) 앞에 그려지는 것부터 차례로 찾고, 찾은 자리는 "가려진 곳"으로 적어 둔다.
   //    손은 몸 파츠(머리, 몸통, 다리) 다음에 찾는다. 손은 작은 살색 덩어리라 가장 틀리기 쉬운데,
@@ -172,7 +200,38 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
     const role = a.parts.get(n)!.named.role;
     return role === 'leg' ? [-12, -6, 0, 6, 12] : role === 'prop' ? [-30, -20, -10, 0, 10, 20, 30] : role === 'hand' ? [-90, -60, -30, 0, 30, 60, 90] : [-8, 0, 8];
   };
-  const find = (n: string, cl: Uint8Array[]): RefMatch => matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: cl });
+  /** 다리의 골반 쪽 끝이 와야 할 자리: 몸통의 골반. 몸통을 또렷이 찾지 못했으면 묶지 않는다. */
+  const hipPin = (n: string): MatchOptions['pin'] => {
+    const side = n === 'leg_R' ? 'R' : n === 'leg_L' ? 'L' : null, leg = side ? a.leg[side] : undefined;
+    const tm = matches.get('torso') ?? t0;
+    if (!side || !leg || !a.torso || tm.score < GOOD) return undefined;
+    const p = leg.prox[0], h = a.torso.hip(side, leg.capRadius)[0];
+    const [rx, ry] = xfApply(tm.xf, h.x, h.y);
+    return { sx: p.x, sy: p.y, rx, ry, radius: refH * HIP_NEAR };
+  };
+  /** 골반에 묶어서 찾은 다리. 묶은 자리는 몸통에서 나온 것이라, 몸통 이름을 견주는 근거(나14)로 쓰지 않는다. */
+  const moved = new Set<string>();
+  /** 먼저 자유롭게 찾고, 몸의 크기나 달리는 자리가 말이 안 될 때만 그 조건을 걸어 다시 찾는다. */
+  const find = (n: string, cl: Uint8Array[]): RefMatch => {
+    const opt: MatchOptions = { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: cl };
+    let m = matchPart(piece(n), ref, opt);
+    if ((n === 'torso' || a.parts.get(n)!.named.role === 'leg') && m.scale < floor / SCALE_STEP) {
+      const scaleMin = Math.max(opt.scaleMin, floor);
+      m = sturdier(m, matchPart(piece(n), ref, { ...opt, scaleMin, scaleMax: Math.max(opt.scaleMax, scaleMin * 1.28) }), n);
+    }
+    const pin = hipPin(n);
+    if (pin) {
+      const [hx, hy] = xfApply(m.xf, pin.sx, pin.sy);
+      if (Math.hypot(hx - pin.rx, hy - pin.ry) > pin.radius * FAR) {
+        moved.add(n);
+        const scaleMin = Math.max(opt.scaleMin, floor);
+        // 다리는 골반에 달려 있어야 하므로 색 점수가 낮아져도 묶어 찾은 자리를 쓴다.
+        progress?.(`${n}: 자유롭게 찾은 자리(${m.score.toFixed(2)})는 골반에서 멀어, 골반에 묶어 다시 찾아요`);
+        m = matchPart(piece(n), ref, { ...opt, scaleMin, scaleMax: Math.max(opt.scaleMax, scaleMin * 1.28), rotations: LEG_PINNED_ROTS, pin });
+      }
+    }
+    return m;
+  };
   const stage = (list: string[]): void => {
     for (const n of list.filter(x => names.includes(x))) {
       progress?.(`기준 그림에서 ${n} 찾는 중`);
@@ -408,7 +467,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const refCentres: Record<string, [number, number]> = {};
   for (const n of ['head', 'leg_R', 'leg_L']) {
     const m = good(n, 0.65);
-    if (!m) continue;
+    if (!m || moved.has(n)) continue;
     const [rx, ry] = xfApply(m.xf, piece(n).cx, piece(n).cy);
     refCentres[n] = xfInvert(mt.xf, rx, ry);
   }
@@ -418,5 +477,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   for (const n of badHands) if (out[n]) out[n] = { ...out[n], score: 0 };
   const found: Record<string, Xf> = {};
   for (const [n, m] of matches) found[n] = m.xf;
-  return { placements, scaleHints: Object.keys(hints).length ? hints : null, refCentres, matches: out, found, layerConflicts, notes, attachIssues, ctx: { ref, K, torso: mt, matches, before, after: claimed } };
+  // 머리와 다리 어느 것도 견줄 만큼 또렷이 찾지 못했으면 이름이 맞는지 알 수 없다. 조용히 넘기면 바꿔 붙인 이름이 지나간다.
+  const unseen = !Object.keys(refCentres).length && ['head', 'leg_R', 'leg_L'].some(n => names.includes(n));
+  return { unseen, placements, scaleHints: Object.keys(hints).length ? hints : null, refCentres, matches: out, found, layerConflicts, notes, attachIssues, ctx: { ref, K, torso: mt, matches, before, after: claimed } };
 }

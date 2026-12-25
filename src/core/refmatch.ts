@@ -95,6 +95,8 @@ export function prepareRef(ref: Raster, tolerance = 110): RefImage {
   return { w, h, levels, bbox };
 }
 
+/** 배율을 거칠게 훑는 간격. 이보다 작은 배율 차이는 이 찾기로 가리지 못한다. */
+export const SCALE_STEP = 1.07;
 const RING_W = 1.0;   // 바깥 고리 표본의 무게
 const MIN_VISIBLE = 0.3; // 이미 자리 잡은 앞 파츠에 가려지지 않은 몫이 이보다 작으면 맞추지 않는다
 
@@ -224,7 +226,7 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
   const claimedOf = (li: number): Uint8Array | null => opt.claimed?.[li] ?? null;
   const cl = ref.levels.length - 1;
   const scales: number[] = [];
-  for (let s = opt.scaleMin; s <= opt.scaleMax * 1.001; s *= 1.07) scales.push(s);
+  for (let s = opt.scaleMin; s <= opt.scaleMax * 1.001; s *= SCALE_STEP) scales.push(s);
   const win = opt.window ?? ref.bbox;
   const x0 = Math.floor(win.x0 / coarse.factor), x1 = Math.ceil(win.x1 / coarse.factor), y0 = Math.floor(win.y0 / coarse.factor), y1 = Math.ceil(win.y1 / coarse.factor);
   const keep: Cand[] = [];

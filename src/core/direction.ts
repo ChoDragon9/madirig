@@ -62,6 +62,9 @@ export function directionVerdict(asDrawn: number, mirrored: number): DirectionVe
   return 'unknown';
 }
 
+/** 다리의 골반 쪽 끝이 몸통의 골반에서 인물 키의 이 몫 안에 온다 (잠정, 출처 없음). 기준 그림에서 다리를 찾을 때도 같은 값을 쓴다. */
+export const HIP_NEAR = 0.07;
+
 type Pin = { sheet: [number, number]; ref: [number, number]; radius: number };
 
 export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: string) => void): DirectionItem[] {
@@ -136,7 +139,7 @@ export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: strin
     if (!frame) { skip(name); continue; }
     progress?.(`${KO[name]}의 방향을 기준 그림과 견주는 중`);
     const p = ll.prox[0], h = tl.hip(s, ll.capRadius)[0];
-    const r = both(info.piece, { ...SCALE, rotations: [-24, -16, -8, 0, 8, 16, 24], claimed: ctx.before.get(name) }, { sheet: [p.x, p.y], ref: toRef(h.x, h.y), radius: refH * 0.07 });
+    const r = both(info.piece, { ...SCALE, rotations: [-24, -16, -8, 0, 8, 16, 24], claimed: ctx.before.get(name) }, { sheet: [p.x, p.y], ref: toRef(h.x, h.y), radius: refH * HIP_NEAR });
     push(name, r.A.score, r.M.score);
   }
   // 팔: 어깨 쪽 끝이 몸통의 어깨 가까이에 온다. 기준 그림에서는 자세가 달라 넓게 돌려 가며 찾는다.

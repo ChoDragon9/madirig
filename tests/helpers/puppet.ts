@@ -3,8 +3,8 @@ import { Raster, newRaster, fillCircle, fillRect, strokeLine, RGBA, mirrorRaster
 
 export const KEY: RGBA = [255, 0, 255, 255];
 const INK: RGBA = [60, 40, 30, 255];
-const SKIN: RGBA = [248, 216, 184, 255];
-const SHIRT: RGBA = [70, 110, 200, 255];
+export const SKIN: RGBA = [248, 216, 184, 255];
+export const SHIRT: RGBA = [70, 110, 200, 255];
 const PANTS: RGBA = [40, 60, 120, 255];
 const HAIR: RGBA = [40, 170, 160, 255];
 const BOOT: RGBA = [150, 96, 60, 255];

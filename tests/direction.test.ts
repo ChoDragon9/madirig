@@ -2,11 +2,12 @@
 // 리깅(풀기, 미리보기)은 하지 않고, 기준 그림에서 찾기와 방향 검수까지만 돌린다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawPuppetSheet, drawPuppetReference, PuppetOptions, PuppetRefOptions } from './helpers/puppet.js';
-import { splitSheet } from '../src/core/split.js';
+import { drawPuppetSheet, drawPuppetReference, PuppetOptions, PuppetRefOptions, SHIRT, SKIN } from './helpers/puppet.js';
+import { Raster } from '../src/core/raster.js';
+import { splitSheet, PartPiece } from '../src/core/split.js';
 import { findSkinReference, measurePart } from '../src/core/measure.js';
 import { nameParts } from '../src/core/naming.js';
-import { analyze, Analysis } from '../src/core/assemble.js';
+import { analyze, Analysis, xfApply } from '../src/core/assemble.js';
 import { prepareRef, mirrorPiece, mirrorX } from '../src/core/refmatch.js';
 import { placeWithReference, PlaceResult, chooseAnchor, AnchorCandidate, WORN_SHARE, TOUCH, BRUSH, NEAR_GAP } from '../src/solve/place.js';
 import { directionGate, directionVerdict, referenceFacesOtherWay, needsFacingCheck, selfSymmetry, DirectionItem, DIR_MARGIN, DIR_MIN_SCORE } from '../src/core/direction.js';
@@ -327,4 +328,80 @@ test('소품 붙일 곳: 기준 그림에서 손이 가려져 있으면 그 손�
     const r = place.found.hand_R, l = place.found.hand_L;
     assert.ok(Math.abs(r.tx - l.tx) > 60 || place.matches.hand_L.score === 0, '두 손을 같은 자리에서 찾으면 안 된다');
   }
+});
+
+/** 기준 그림에서 color와 같은 색인 곳을 조금 어둡게 한다 (진짜 파츠 자리의 색이 시트와 조금 다른 그림). area 안만.
+ *  실제 그림에서 잰 색 점수 차이(0.08 안쪽)만큼만 흐리게 한다. */
+const DIM = 0.97;
+function shade(img: Raster, color: readonly number[], area: (x: number, y: number) => boolean): void {
+  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+    const i = (y * img.w + x) * 4;
+    if (area(x, y) && img.data[i] === color[0] && img.data[i + 1] === color[1] && img.data[i + 2] === color[2]) for (let c = 0; c < 3; c++) img.data[i + c] = Math.round(img.data[i + c] * DIM);
+  }
+}
+/** 시트에서 잘라낸 파츠를 k배로 줄여 기준 그림의 (x0, y0)에 덧그린다. 색이 시트와 똑같은 닮은꼴이다. */
+function copyOf(img: Raster, piece: PartPiece, k: number, x0: number, y0: number): void {
+  for (let y = 0; y < Math.floor(piece.box.h * k); y++) for (let x = 0; x < Math.floor(piece.box.w * k); x++) {
+    const s = Math.floor(y / k) * piece.box.w + Math.floor(x / k);
+    if (!piece.mask[s]) continue;
+    const d = ((y0 + y) * img.w + x0 + x) * 4;
+    for (let c = 0; c < 4; c++) img.data[d + c] = piece.image.data[s * 4 + c];
+  }
+}
+/** 시트의 파츠를 분석하고, 손댄 기준 그림에서 자리를 찾는다. */
+function placeOn(change: (ref: Raster, a: Analysis) => void): { analysis: Analysis; place: PlaceResult } {
+  const { analysis } = load({});
+  const ref = drawPuppetReference({});
+  change(ref, analysis);
+  return { analysis, place: placeWithReference(analysis, prepareRef(ref), {}) };
+}
+/** 찾은 파츠의 가운데가 바른 자리(시트 자리에서 dx, dy만큼 옮긴 곳)에서 얼마나 떨어졌는지. */
+function off(a: Analysis, place: PlaceResult, name: string, dx: number, dy: number): number {
+  const piece = a.parts.get(name)!.piece, [x, y] = xfApply(place.found[name], piece.cx, piece.cy);
+  return Math.hypot(x - (piece.cx + dx), y - (piece.cy + dy));
+}
+
+test('기준 그림에서 찾기: 색이 더 잘 맞는 반 크기 닮은꼴이 있어도, 몸통을 인물보다 작게 줄여 그곳에 얹지 않는다', () => {
+  // 틀린 예: 진짜 몸통 자리는 색이 어둡고, 옆에 시트 색 그대로인 0.45배 몸통이 있다.
+  const { analysis, place } = placeOn((ref, a) => {
+    shade(ref, SHIRT, () => true);
+    copyOf(ref, a.parts.get('torso')!.piece, 0.45, 420, 640);
+  });
+  assert.ok(place.found.torso.s > 0.85, `몸통 배율 ${place.found.torso.s}`);
+  assert.ok(off(analysis, place, 'torso', 100, 0) < 40, `몸통이 ${off(analysis, place, 'torso', 100, 0)}px 벗어남`);
+});
+
+test('기준 그림에서 찾기: 골반에서 먼 곳에 색이 더 잘 맞는 다리 닮은꼴이 있어도, 다리는 골반 가까이에서 찾는다', () => {
+  // 틀린 예: 진짜 다리는 색이 어둡고, 머리 옆에 시트 색 그대로인 다리가 하나 더 있다.
+  const { analysis, place } = placeOn((ref, a) => {
+    shade(ref, SKIN, (_x, y) => y > 560);
+    copyOf(ref, a.parts.get('leg_R')!.piece, 1, 430, 40);
+  });
+  assert.ok(off(analysis, place, 'leg_R', 100 - 305, -95) < 40, `앞쪽 다리가 ${off(analysis, place, 'leg_R', 100 - 305, -95)}px 벗어남`);
+});
+
+test('기준 그림에서 찾기: 긴 깃대처럼 가는 것이 머리 위로 솟아 인물 상자가 커져도, 몸통을 억지로 키우지 않는다', () => {
+  // 틀린 예: 인물보다 훨씬 높이 솟은 가는 막대. 상자 키로 정한 아래 끝을 그대로 믿으면 몸통이 1.2배 넘게 커진다.
+  const { analysis } = load({});
+  const plain = drawPuppetReference({});
+  const tall: Raster = { w: plain.w, h: plain.h + 550, data: new Uint8ClampedArray(plain.w * (plain.h + 550) * 4) };
+  for (let i = 0; i < tall.w * tall.h; i++) tall.data.set(plain.data.subarray(0, 4), i * 4);
+  tall.data.set(plain.data, 550 * plain.w * 4);
+  for (let y = 10; y < 700; y++) for (let x = 300; x < 306; x++) tall.data.set([20, 20, 20, 255], (y * tall.w + x) * 4);
+  const place = placeWithReference(analysis, prepareRef(tall), {});
+  assert.ok(Math.abs(place.found.torso.s - 1) < 0.15, `몸통 배율 ${place.found.torso.s}`);
+  assert.ok(off(analysis, place, 'torso', 100, 550) < 40);
+});
+
+test('기준 그림에서 찾기: 머리와 다리를 하나도 또렷이 찾지 못하면 견주지 못했다고 알리고, 찾으면 알리지 않는다', () => {
+  // 틀린 예: 머리와 다리의 색이 시트와 아주 다른 기준 그림. 견줄 것이 없는데 조용히 넘어가면 바꿔 붙인 이름이 지나간다.
+  const { place } = placeOn(ref => {
+    for (let i = 0; i < ref.w * ref.h; i++) {
+      const p = i * 4, y = Math.floor(i / ref.w);
+      if ((y < 340 || y > 560) && !(ref.data[p] === 255 && ref.data[p + 1] === 0 && ref.data[p + 2] === 255)) ref.data.set([(i * 37) % 256, (i * 91) % 256, (i * 53) % 256, 255], p);
+    }
+  });
+  assert.equal(Object.keys(place.refCentres).length, 0, JSON.stringify(place.matches));
+  assert.equal(place.unseen, true);
+  assert.equal(load({}).place.unseen, false);
 });
