@@ -102,6 +102,8 @@ test('손 크기: 소매가 손목보다 넓어도 손을 키우지 않는다. �
   const wide = await handScale(await run({ wideSleeves: true }));
   assert.ok(near(wide.R, 1) && near(wide.L, 1), `넓은 소매: ${wide.R}, ${wide.L}`);
   assert.match(wide.summary, /기준 그림을 따라/);
+  // 배율을 찾는 걸음보다 작은 차이(0.98배)는 잰 오차라서, 손을 줄이지 않는다.
+  assert.deepEqual([wide.R, wide.L], [1, 1]);
   // 기준 그림에서 손을 못 찾아도 소매면 그려진 그대로다.
   const hidden = await handScale(await run({ wideSleeves: true }, {}, 'puppet', { hideHands: true }));
   assert.deepEqual([hidden.R, hidden.L], [1, 1]); assert.match(hidden.summary, /소매 끝이라/); assert.match(hidden.notes, /소매라서 손 크기를 바꾸지 않음/);

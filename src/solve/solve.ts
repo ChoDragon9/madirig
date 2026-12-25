@@ -12,6 +12,8 @@ import { checkRigidJoint, checkMeshJoint, JointReport, RigidInput, sampleAngles 
 export const HAND_REF_SCORE = 0.6;
 /** 두 손의 배율이 이보다 더 다르면 기준 그림에서 손이 아닌 것을 찾은 것으로 본다. 기준표 가9의 배율 한계와 같은 값. */
 export const HAND_PAIR_RATIO = 1.11;
+/** 기준 그림에서 배율을 찾는 마지막 걸음이 4.5%라서 반 걸음쯤은 잰 오차다. 이보다 작은 차이면 손을 그려진 그대로 둔다. */
+export const HAND_REF_STEP = 0.03;
 /** 파츠의 한쪽 끝에서 살색인 몫. dir은 그 끝을 향하는 방향, 끝에서 폭의 0.35배까지를 본다. 가장 바깥은 선이라 뺀다. */
 export function endSkin(p: PartPiece, dir: [number, number], width: number, ref: Lab): number {
   const { w, h, data } = p.image, at = (x: number, y: number): number => x * dir[0] + y * dir[1]; let top = -Infinity;
@@ -510,7 +512,7 @@ export class Solver {
       const wp = al.distalWidth * (out[`arm_${side}`] ?? 1), s0 = out[name] ?? 1, wc = hd.wristWidth * s0, off = Math.abs(wp - wc) / Math.max(wp, wc);
       const log = (note: string): void => this.log({ phase: 'refine', scale: scaleName, joint: `wrist_${side}`, cue: '손 크기', score: 0, fails: [], note });
       let s1 = s0, because = '';
-      if (ref !== null) { s1 = ref; because = `기준 그림의 손이 몸에 견줘 ${ref.toFixed(2)}배라`; why.add(`손 크기는 기준 그림을 따라 ${ref.toFixed(2)}배`); }
+      if (ref !== null) { s1 = Math.abs(ref / s0 - 1) <= HAND_REF_STEP ? s0 : ref; because = `기준 그림의 손이 몸에 견줘 ${ref.toFixed(2)}배라`; why.add(`손 크기는 기준 그림을 따라 ${s1.toFixed(2)}배`); }
       else if (off <= 0.08) continue;
       else if (this.sleeve(side)) { why.add('소매 끝이라 손 크기는 그려진 그대로'); log(`팔 끝(${wp.toFixed(0)}px)과 손목(${wc.toFixed(0)}px)의 폭이 다르지만 소매라서 손 크기를 바꾸지 않음`); continue; }
       else { s1 = Math.max(s0 * 0.75, Math.min(s0 * 1.3, s0 * wp / wc)); because = `손목 폭 ${wc.toFixed(0)}px와 팔 끝 폭 ${wp.toFixed(0)}px가 달라`; why.add(`손 크기는 손목 폭에 맞춰 ${s1.toFixed(2)}배`); }
