@@ -85,6 +85,9 @@ export function extraParts(feats: PartFeatures[], parts: NamedPart[]): ExtraPart
   return out;
 }
 
+/** 손으로 치는 길쭉함(긴 쪽 ÷ 폭)의 윗값. 출처 없는 임시 값이고, 파츠 이름을 어림하는 데만 쓴다. */
+export const HAND_SLENDER = 3.5;
+
 export function nameParts(feats: PartFeatures[]): NamingResult {
   const named = new Map<number, NamedPart>();
   const free = (): PartFeatures[] => feats.filter(f => !named.has(f.id));
@@ -150,9 +153,9 @@ export function nameParts(feats: PartFeatures[]): NamingResult {
     else missing.push('arm');
   }
 
-  // 손: 작고 살색이 많은 것.
+  // 손: 작고 살색이 많은 것. 손가락을 편 손은 손목 그루터기까지 재면 길쭉해서 (가히리 bonui의 손 2.86), 팔다리를 먼저 고른 뒤라 넉넉히 받는다.
   const armArea = armPair ? Math.min(armPair.a.area, armPair.b.area) : (torso?.area ?? 0) * 0.2;
-  const hands = free().filter(f => f.area <= armArea * 0.75 && f.skin >= 0.3 && f.slender < 2.8).sort((a, b) => b.skin * b.area - a.skin * a.area).slice(0, 2)
+  const hands = free().filter(f => f.area <= armArea * 0.75 && f.skin >= 0.3 && f.slender < HAND_SLENDER).sort((a, b) => b.skin * b.area - a.skin * a.area).slice(0, 2)
     .sort((a, b) => a.cx - b.cx);
   if (hands.length === 2) {
     put(hands[0], 'hand', 0.8, '작고 살색이 많은 파츠, 시트에서 왼쪽이라 앞쪽(R)으로 봄', 'R');

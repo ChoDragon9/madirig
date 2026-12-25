@@ -55,6 +55,8 @@ export interface PuppetOptions {
   sleeves?: boolean;
   /** sleeves와 같이 쓴다. 소매 끝 아래로 손목 살 그루터기가 조금 나와 있다 (맞는 그림). */
   stub?: boolean;
+  /** 두 손을 손목 그루터기가 긴 가는 손으로 그린다 (긴 쪽이 폭의 3배쯤인 맞는 손). */
+  slimHands?: boolean;
   /** 팔을 하나 더 그린다 (팔이 셋인 시트). 뒤쪽 팔과 같은 그림을 시트의 빈 곳에 놓는다. 기준 그림에는 없다. */
   extraArm?: boolean;
   /** 몸통, 두 팔, 두 다리를 크림색 옷으로 덮는다. 살은 얼굴과 두 손에만 남는다 (맞는 그림: 긴 소매와 긴 바지). */
@@ -123,6 +125,10 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
+  } else if ((name === 'hand_R' || name === 'hand_L') && opts.slimHands) {
+    const x = first ? 740 : 860;
+    capO(x, 375, x, 462, 30); dotO(x, 492, 22); dot(x, 492, 22, SKIN); cap(x, 375, x, 462, 30, SKIN);
+    for (let yy = 345; yy < 368; yy++) strokeLine(img, (x - 30) * S, yy * S, (x + 30) * S, yy * S, 2 * S, KEY);
   } else if (name === 'hand_R' || name === 'hand_L') {
     // 손: 손목 그루터기와 주먹
     const x = first ? 740 : 860;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { drawPuppetSheet } from './helpers/puppet.js';
 import { splitSheet, estimateKey } from '../src/core/split.js';
 import { findSkinReference, measurePart, SKIN_MIN_REDNESS } from '../src/core/measure.js';
-import { nameParts, applyNameAnswers, BODY_NAMES } from '../src/core/naming.js';
+import { nameParts, applyNameAnswers, BODY_NAMES, HAND_SLENDER } from '../src/core/naming.js';
 
 test('배경색을 테두리에서 찾는다', () => {
   const { key, uniform } = estimateKey(drawPuppetSheet());
@@ -52,6 +52,15 @@ test('살색 기준: 크림색 옷이 살보다 여러 파츠에 있어도 살�
   assert.deepEqual(names.missing, []);
   const got = new Set(names.parts.map(p => p.name));
   for (const n of ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L']) assert.ok(got.has(n), `${n}이 없어요`);
+});
+
+test('손 이름: 손목 그루터기가 긴 가는 손(폭의 3배쯤)도 손으로 찾는다', () => {
+  const split = splitSheet(drawPuppetSheet({ slimHands: true }));
+  const skin = findSkinReference(split.parts);
+  const feats = split.parts.map(p => measurePart(p, skin)), names = nameParts(feats);
+  const hands = names.parts.filter(p => p.role === 'hand');
+  assert.equal(hands.length, 2, JSON.stringify(names.parts.map(p => [p.name, +feats.find(f => f.id === p.id)!.slender.toFixed(2)])));
+  for (const h of hands) { const sl = feats.find(f => f.id === h.id)!.slender; assert.ok(sl >= 2.8 && sl < HAND_SLENDER, `${sl}`); }
 });
 
 test('소품은 prop_번호로 남고, 답 파일로 이름을 바꿀 수 있다', () => {
