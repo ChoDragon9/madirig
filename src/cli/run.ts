@@ -486,6 +486,11 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 가9: 손이나 머리가 몸보다 크게 그려졌으면 기준 그림의 비율로 줄인다.
   const proportion = measureProportions(analysis, place.placements, ref, skin, name);
   if (proportion.measured.length) log(`[run] 배율 재기 (몸 = 1): ${proportion.measured.map(m => `${m.part} ${m.scale.toFixed(2)} (점수 ${m.score.toFixed(2)})`).join(', ')}`);
+  if (proportion.skipped.length) {
+    const why = [...new Set(proportion.skipped)].join('. ');
+    place.notes.push({ code: 'PART_SCALE_UNKNOWN', message: `손이나 머리가 몸과 같은 배율로 그려졌는지 다 확인하지 못했어요: ${why}. 그 파츠는 그려진 크기 그대로예요. 미리보기에서 크기를 확인해 주세요.` });
+    log(`[run] 배율을 다 재지 못함: ${why}`);
+  }
   const bigger = proportion.measured.filter(m => m.scale > 1 + SCALE_GAP);
   if (bigger.length) {
     const what = bigger.map(m => `${m.part === 'head' ? '머리' : '손'} ${m.scale.toFixed(2)}배`).join(', ');

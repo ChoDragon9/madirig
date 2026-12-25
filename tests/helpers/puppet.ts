@@ -63,6 +63,8 @@ export interface PuppetOptions {
   creamClothes?: boolean;
   /** 두 손만 시트에 이 배율로 그린다 (기준 그림은 그대로). 파츠마다 배율이 다른 시트. */
   sheetHandScale?: number;
+  /** 앞쪽 손(R)만 시트에 이 배율로 그린다. */
+  sheetFrontHandScale?: number;
   /** 머리만 시트에 이 배율로 그린다 (기준 그림은 그대로). 목 아래 끝은 제자리에 둔다. */
   sheetHeadScale?: number;
 }
@@ -208,7 +210,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
   const img = newRaster(W, H, KEY);
   for (const name of partList(opts)) {
     // 배율을 바꿔 그릴 때는 붙는 쪽 끝(손목, 목 아래)이 제자리에 있게 한다.
-    const k = /^hand_/.test(name) ? opts.sheetHandScale ?? 1 : name === 'head' ? opts.sheetHeadScale ?? 1 : 1;
+    const k = name === 'hand_R' && opts.sheetFrontHandScale ? opts.sheetFrontHandScale : /^hand_/.test(name) ? opts.sheetHandScale ?? 1 : name === 'head' ? opts.sheetHeadScale ?? 1 : 1;
     if (k !== 1) {
       const [ax, ay] = name === 'head' ? [170, 290] : [name === 'hand_R' ? 740 : 860, 412];
       stamp(img, drawPart(name, opts, S * k, Math.ceil(W * Math.max(1, k)), Math.ceil(H * Math.max(1, k))), Math.round(ax * (1 - k) * S), Math.round(ay * (1 - k) * S));
