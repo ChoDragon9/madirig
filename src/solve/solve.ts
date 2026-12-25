@@ -632,7 +632,7 @@ export class Solver {
 
   /** 리그 전체를 보는 검사들. 하나에 함수 하나씩이다. 자기 검사만 고치면 된다. 해당이 없으면 null을 준다. */
   private globalChecks(built: Built, choice: RigChoice): GlobalItem[] {
-    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.proportion(built), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
+    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.proportion(built), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. */
@@ -701,6 +701,19 @@ export class Solver {
       return ({ key: 'balance', label: '무게중심', value: `발 범위 ${lo.toFixed(0)}~${hi.toFixed(0)}, 중심 ${cx.toFixed(0)}`, pass: cx >= lo && cx <= hi, kind: 'fail', id: '아1', grade: 'warn', code: 'OFF_BALANCE', detail: '기본 자세에서 몸의 무게중심이 두 발 사이에 있어야 해요.' });
     }
     return null;
+  }
+
+  /**
+   * 가9: 두 손의 크기. 팔찌나 긴 소매 끝에서는 손을 그려진 그대로 두므로, 한 손만 크거나 작게 그린 시트가 아무 말 없이 합격할 수 있다.
+   * 자세(주먹, 편 손)에 덜 흔들리는 손목 폭을 리그의 배율로 견준다. 크게 다르면 보고 답하게만 한다.
+   */
+  private handPair(choice: RigChoice): GlobalItem | null {
+    const a = this.opt.analysis;
+    if (!a.hand.R || !a.hand.L || a.shared.has('hand_R') || a.shared.has('hand_L')) return null;
+    const r = a.hand.R.wristWidth * (choice.scale.hand_R ?? 1), l = a.hand.L.wristWidth * (choice.scale.hand_L ?? 1);
+    const d = Math.max(r, l) / Math.max(1e-9, Math.min(r, l));
+    if (d <= HAND_PAIR_RATIO) return null;
+    return ({ key: 'hands', label: '두 손의 크기', value: `손목 폭이 ${d.toFixed(2)}배 차이 (${r > l ? '앞쪽' : '뒤쪽'} 손이 큼)`, pass: false, kind: 'fail', id: '가9', grade: 'ask', code: 'REVIEW_NEEDED', detail: '한 사람의 두 손은 같은 크기예요. 한 손만 크거나 작게 그려진 것은 아닌지 보고 답해 주세요. 원근이나 손 모양 때문이면 ok예요.' });
   }
 
   /** 나13: 몸 비율. */
