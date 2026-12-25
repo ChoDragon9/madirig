@@ -178,8 +178,9 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const whole = { scaleMin: guess * 0.5, scaleMax: guess * 2.0, rotations: [-8, 0, 8] };
   /** 크기의 아래 끝을 걸어 다시 찾은 것은 색이 자유롭게 찾은 것에 가까울 때만 쓴다. 긴 깃발이나 지팡이로 인물 상자가 커지면 아래 끝이 틀린 것일 수 있다. */
   const sturdier = (free: RefMatch, held: RefMatch, n: string): RefMatch => {
-    // 몸통이 걸어 둔 아래 끝보다 도로 작아졌으면 그림이 그 크기를 가리키지 않는 것이다. 다리에는 걸지 않는다: 걸어 찾은 낮은 점수를 그대로 두어야 근거로 잘못 쓰지 않는다.
-    const drifted = n === 'torso' && held.scale < floor / SCALE_STEP;
+    // 몸통을 다시 찾았는데 도로 아래 끝보다 작고 자유롭게 찾은 것과 눈금 한 칸 안이면, 바뀐 것이 없으니 그대로 둔다 (모자나 막대로 인물 상자만 커진 것).
+    // 눈금 한 칸보다 크게 키워 찾았으면 아래 끝에 못 미쳐도 쓴다. 다리에는 걸지 않는다: 걸어 찾은 낮은 점수를 그대로 두어야 근거로 잘못 쓰지 않는다.
+    const drifted = n === 'torso' && held.scale < floor / SCALE_STEP && held.scale <= free.scale * SCALE_STEP;
     if (!drifted && held.score >= free.score - HELD_DROP) {
       progress?.(`${n}: 자유롭게 찾은 자리(${free.score.toFixed(2)}, ${free.scale.toFixed(2)}배) 대신 몸의 크기에 맞는 자리(${held.score.toFixed(2)}, ${held.scale.toFixed(2)}배)를 써요`);
       return held;

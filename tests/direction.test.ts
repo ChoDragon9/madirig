@@ -333,19 +333,19 @@ test('소품 붙일 곳: 기준 그림에서 손이 가려져 있으면 그 손�
 /** 기준 그림에서 color와 같은 색인 곳을 조금 어둡게 한다 (진짜 파츠 자리의 색이 시트와 조금 다른 그림). area 안만.
  *  실제 그림에서 잰 색 점수 차이(0.08 안쪽)만큼만 흐리게 한다. */
 const DIM = 0.97;
-function shade(img: Raster, color: readonly number[], area: (x: number, y: number) => boolean): void {
+function shade(img: Raster, color: readonly number[], area: (x: number, y: number) => boolean, dim = DIM): void {
   for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
     const i = (y * img.w + x) * 4;
-    if (area(x, y) && img.data[i] === color[0] && img.data[i + 1] === color[1] && img.data[i + 2] === color[2]) for (let c = 0; c < 3; c++) img.data[i + c] = Math.round(img.data[i + c] * DIM);
+    if (area(x, y) && img.data[i] === color[0] && img.data[i + 1] === color[1] && img.data[i + 2] === color[2]) for (let c = 0; c < 3; c++) img.data[i + c] = Math.round(img.data[i + c] * dim);
   }
 }
 /** 시트에서 잘라낸 파츠를 k배로 줄여 기준 그림의 (x0, y0)에 덧그린다. 색이 시트와 똑같은 닮은꼴이다. */
-function copyOf(img: Raster, piece: PartPiece, k: number, x0: number, y0: number): void {
+function copyOf(img: Raster, piece: PartPiece, k: number, x0: number, y0: number, dim = 1): void {
   for (let y = 0; y < Math.floor(piece.box.h * k); y++) for (let x = 0; x < Math.floor(piece.box.w * k); x++) {
     const s = Math.floor(y / k) * piece.box.w + Math.floor(x / k);
     if (!piece.mask[s]) continue;
     const d = ((y0 + y) * img.w + x0 + x) * 4;
-    for (let c = 0; c < 4; c++) img.data[d + c] = piece.image.data[s * 4 + c];
+    for (let c = 0; c < 4; c++) img.data[d + c] = c < 3 ? Math.round(piece.image.data[s * 4 + c] * dim) : piece.image.data[s * 4 + c];
   }
 }
 /** 시트의 파츠를 분석하고, 손댄 기준 그림에서 자리를 찾는다. */
@@ -369,6 +369,21 @@ test('기준 그림에서 찾기: 색이 더 잘 맞는 반 크기 닮은꼴이 
   });
   assert.ok(place.found.torso.s > 0.85, `몸통 배율 ${place.found.torso.s}`);
   assert.ok(off(analysis, place, 'torso', 100, 0) < 40, `몸통이 ${off(analysis, place, 'torso', 100, 0)}px 벗어남`);
+});
+
+test('기준 그림에서 찾기: 깃대 때문에 인물 상자가 커져 아래 끝이 조금 높아도, 작은 닮은꼴에 남지 않고 제 크기 몸통을 찾는다', () => {
+  // 틀린 예: 0.65배 몸통 닮은꼴이 있고, 머리 위로 솟은 막대 때문에 상자 키로 정한 아래 끝이 실제 크기보다 높다.
+  const { analysis } = load({});
+  const plain = drawPuppetReference({});
+  shade(plain, SHIRT, () => true, 0.99);
+  copyOf(plain, analysis.parts.get('torso')!.piece, 0.65, 420, 640, 0.975);
+  const tall: Raster = { w: plain.w, h: plain.h + 200, data: new Uint8ClampedArray(plain.w * (plain.h + 200) * 4) };
+  for (let i = 0; i < tall.w * tall.h; i++) tall.data.set(plain.data.subarray(0, 4), i * 4);
+  tall.data.set(plain.data, 200 * plain.w * 4);
+  for (let y = 10; y < 350; y++) for (let x = 300; x < 306; x++) tall.data.set([20, 20, 20, 255], (y * tall.w + x) * 4);
+  const place = placeWithReference(analysis, prepareRef(tall), {});
+  assert.ok(place.found.torso.s > 0.9, `몸통 배율 ${place.found.torso.s}`);
+  assert.ok(off(analysis, place, 'torso', 100, 200) < 40, `몸통이 ${off(analysis, place, 'torso', 100, 200)}px 벗어남`);
 });
 
 test('기준 그림에서 찾기: 골반에서 먼 곳에 색이 더 잘 맞는 다리 닮은꼴이 있어도, 다리는 골반 가까이에서 찾는다', () => {
