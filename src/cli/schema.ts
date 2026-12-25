@@ -27,6 +27,7 @@ export const SCHEMAS: Record<string, unknown> = {
       verdict: '한 줄 결론',
       candidates: '[{id, score, pass, verdict: pass|review|fail|unjudged, checks: [{id(기준표 번호), label, grade: error|warn|ask|info, pass, value, limit, text, where, provisional?, unjudged?, allowed?, look?: {id, state}}], summary, diff, files: {rig, score, preview, poses, seams, bends}, joints: [{joint, kind, score, pass, fails, cue}], global: [...]}]',
       problems: '[{code, title, kind: rig|parts|input|info, where, detail, fix, candidate(0이면 입력 전체)}]',
+      notices: '[problems와 같은 모양]. 할 일이 없는 알림과, 보고 괜찮다고 이미 답한 것. problems에는 고치거나 답할 것만 있다',
       parts_limits: '[{joint, code, item, best, limit, attempts}] 모든 시도에서 떨어져 그림 문제로 분류한 것',
       fix_guide: 'null | {file, zip, items: [{part, joint?, code, title}]}',
       eye: '{pending: [질문 id], failed: [문제], no_ask}',

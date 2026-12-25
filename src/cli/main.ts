@@ -12,6 +12,8 @@ import { cmdHandside } from './handside.js';
 import { cmdAnimate } from './animate.js';
 import { cmdMotionImport, cmdMotionList } from './motion.js';
 import { SCHEMAS } from './schema.js';
+import { cmdBundle } from './bundle.js';
+import { cmdOverview } from './overview.js';
 
 export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4, REVIEW: 5, UNJUDGED: 6 } as const;
 
@@ -39,6 +41,12 @@ const HELP = `madirig <명령> [옵션]
   animate <파츠 이미지|run 결과 폴더|rig.json> [--style 묶음] [--setup 설정.json] [--motions 파일,...] [--only 동작,...] [--out 폴더] [--height 640] [--candidate 1]
       리그에 동작을 입히고 검사해서 게임에 넣는 폴더(game/)와 확인용 페이지(demo.html)를 만든다. 이미지를 주면 run부터 한다
       손과 팔의 방향 검수를 통과하지 못한 그림에는 동작을 입히지 않는다. run의 옵션(--ref, --answers 등)도 쓸 수 있다
+  bundle <run 결과 폴더> [--out 파일.html] [--candidate 1] [--motion]
+      한 캐릭터의 보고서와 그림을 HTML 한 파일로 묶는다. 보고서가 가리키는 파일이 없으면 묶지 않고 이름을 말한다
+      움직이는 미리보기는 용량이 커서 빼고, --motion을 주면 고른 안의 것만 넣는다
+  overview <run 결과 폴더들|그 폴더들이 든 폴더> [--out 파일.webp]
+      여러 캐릭터를 한 장에 그린다. 조립한 모습과 기준 그림을 나란히 놓고 오류, 답할 것, 재지 못한 것의 수를 적는다
+      리깅하지 못한 캐릭터도 까닭과 함께 칸을 차지한다
   motion list [묶음]                    기본 동작 묶음과 그 안의 동작을 본다
   motion import <파일.bvh|.glb|.gltf> [--out 파일] [--clip 이름] [--name 이름] [--from 초] [--to 초] [--loop|--no-loop] [--hit 초|auto] [--turn fixed|follow] [--map 관절.json]
       밖에서 받은 사람 동작을 옆모습 동작으로 바꾼다
@@ -123,6 +131,16 @@ export async function main(argv: string[]): Promise<number> {
         }
         out({ status: 'error', error: 'madirig motion list [묶음] 또는 madirig motion import <파일.bvh|.glb|.gltf>로 써 주세요.' }); return EXIT.ERROR;
       }
+      case 'bundle': {
+        onlyOptions(args.options, ['out', 'candidate', 'motion']);
+        if (args.options.out === true) throw new Error('--out에 값을 주세요.');
+        if (args.positional.length > 1) throw new Error('bundle은 한 번에 결과 폴더 하나만 묶어요. 여러 명을 한 장에 보려면 overview를 쓰세요.');
+        return await cmdBundle(args.positional[0], { out: str(args.options.out), candidate: need(args.options, 'candidate'), motion: args.options.motion === true });
+      }
+      case 'overview':
+        onlyOptions(args.options, ['out']);
+        if (args.options.out === true) throw new Error('--out에 값을 주세요.');
+        return await cmdOverview(args.positional, str(args.options.out));
       case 'handside':
         return await cmdHandside(args.positional[0], str(args.options.axis) !== undefined ? num(args.options.axis, 270) : undefined);
       case 'check':

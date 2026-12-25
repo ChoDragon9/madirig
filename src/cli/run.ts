@@ -16,6 +16,7 @@ import { classifyHandSide, handDirection } from '../vision/handside.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { SCALE_GAP, measureProportions } from '../solve/proportion.js';
+import { joinedInReference } from '../solve/contact.js';
 import { Solver, SolveResult, SolvedRig, pickOf } from '../solve/solve.js';
 import { RigidInput } from '../solve/checks.js';
 import { renderPreview, sideBySide, posesSheet, seamsSheet, bendsSheet, FrameSet } from '../render/preview.js';
@@ -135,6 +136,12 @@ function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
   return [...out.values()];
 }
 
+/** 리깅하지 않고 멈출 때는 조립한 그림이 없다. 그 그림을 보라는 질문은 기준 그림에서 찾은 자리를 보게 바꾼다. */
+export function beforeRig(qs: Question[]): Question[] {
+  for (const q of qs) if (q.show.startsWith('candidates/')) q.show = 'debug/reference.webp';
+  return qs;
+}
+
 function answerTemplate(qs: Question[], answers: Answers): Answers {
   const t: Answers = { parts: { ...(answers.parts ?? {}) }, attach: { ...(answers.attach ?? {}) }, checks: { ...(answers.checks ?? {}) }, nudge: { ...(answers.nudge ?? {}) }, ...(answers.absent ? { absent: { ...answers.absent } } : {}), ...(answers.same_as ? { same_as: { ...answers.same_as } } : {}) };
   for (const q of qs) {
@@ -184,7 +191,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const keep = new Set([o.answers, o.ref].filter((x): x is string => !!x).map(x => resolve(x)));
   /** 리깅 결과와 보고서를 지운다. 리깅하지 않고 멈출 때도 부른다. */
   const clearStale = async (): Promise<void> => {
-    for (const stale of ['candidates', 'compare.webp', 'attempts.jsonl', 'fix-guide', 'report.json', 'REPORT.md', 'questions.json', 'answers.template.json', 'anatomy.json', 'debug/reference.webp', 'debug/hands.webp']) {
+    for (const stale of ['candidates', 'compare.webp', 'bundle.html', 'attempts.jsonl', 'fix-guide', 'report.json', 'REPORT.md', 'questions.json', 'answers.template.json', 'anatomy.json', 'debug/reference.webp', 'debug/hands.webp']) {
       if (!keep.has(resolve(join(dir, stale)))) await rm(join(dir, stale), { recursive: true, force: true });
     }
   };
@@ -343,7 +350,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const stopAtGate = async (gate: AnatomyResult, anatomy: { verdict: AnatomyResult['verdict']; hands_swapped: boolean; items: AnatomyResult['items'] }, extraShow: string[], placed: PlaceResult | null = null): Promise<number> => {
     // 모델과 답이 다르거나 다른 손을 기다리는 손도 물어본다.
     for (const i of gate.items) if (i.check === 'hand_side' && i.verdict === 'unknown') askHands.add(i.id);
-    const firstQs = buildQuestions(names, answers, placed, askHands, gate.items.filter(i => i.look));
+    const firstQs = beforeRig(buildQuestions(names, answers, placed, askHands, gate.items.filter(i => i.look)));
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 손 질문은 --no-ask로 건너뛸 수 없어요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(firstQs, answers), null, 1));
     const show = [...(hasHands ? ['debug/hands.webp'] : []), 'debug/numbered.webp', ...extraShow];
@@ -465,6 +472,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   //    --no-ask면 어림대로 끝까지 가되, 합격으로 치지 않는다.
   const attachOpen = place.attachIssues;
   if (attachOpen.length && !o.noAsk) {
+    beforeRig(qs);
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: qs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. attach의 unsure를 붙는 곳 이름으로 바꿔 주세요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(qs, answers), null, 1));
     const verdict = `소품을 어디에 붙일지 기준 그림으로 가리지 못해 리깅을 시작하지 않았어요. ${attachOpen.map(i => `${i.part}: ${i.why}`).join(' ')}`;
@@ -515,10 +523,11 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     place.notes.push({ code: 'PART_SCALE', message: `파츠 시트에서 몸과 다른 배율로 그려진 것이 있어 기준 그림의 비율에 맞췄어요: ${what} (가9, 차이 11% 넘음). 미리보기에서 크기를 확인해 주세요.` });
     log(`[run] 몸과 다른 배율로 그린 파츠를 기준 그림에 맞춤: ${what}`);
   }
+  const joinedProps = place.found.torso ? joinedInReference(ref, Object.entries(place.found).filter(([n]) => analysis.parts.has(n) && analysis.parts.get(n)!.named.role !== 'prop').map(([n, xf]) => ({ piece: analysis.parts.get(n)!.piece, xf })), place.placements.filter(p => analysis.parts.get(p.part)?.named.role === 'prop' && place.found[p.part]).map(p => ({ name: p.part, piece: analysis.parts.get(p.part)!.piece, xf: place.found[p.part] }))) : {};
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
-    namesOpen: openNames(names, answers).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    namesOpen: openNames(names, answers).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     refView: { ref: refRaster, found: place.found, score: Object.fromEntries(Object.entries(place.matches).map(([n, m]) => [n, m.score])) },
     progress: m => log(`[solve] ${m}`),
   });
@@ -551,13 +560,13 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     }
     // 보고 답할 것이 남아 있으면, 미리보기를 끄고 돌려도 그 그림은 낸다.
     const looks = [...r.judged.open, ...r.judged.cleared, ...r.judged.rejected];
-    if (!o.noPreview || looks.length) {
+    if (!o.noPreview || looks.length || qs.some(q => q.show.startsWith(`candidates/${id}/`))) {
       const inputs = new Map<string, RigidInput>();
       for (const j of r.built.joints) {
         const pick = j.kind === 'rigid' ? pickOf(r.choice, j.name) : undefined, inp = pick ? solver.rigidInput(j.name, pick, r.choice.scale) : null;
         if (inp) inputs.set(j.name, inp);
       }
-      if (!o.noPreview || looks.some(l => l.show === 'poses.webp')) await writeWebp(join(cdir, 'poses.webp'), posesSheet(r.built), 86);
+      if (!o.noPreview || looks.some(l => !l.settledAt && (l.show ?? 'poses.webp') === 'poses.webp') || qs.some(q => q.show === `candidates/${id}/poses.webp`)) await writeWebp(join(cdir, 'poses.webp'), posesSheet(r.built), 86);
       if (!o.noPreview || looks.some(l => l.show === 'seams.webp')) await writeWebp(join(cdir, 'seams.webp'), seamsSheet(r.built, r.joints, inputs), 88);
       if (!o.noPreview || looks.some(l => l.show === 'bends.webp')) await writeWebp(join(cdir, 'bends.webp'), bendsSheet(r.built, r.joints), 88);
     }

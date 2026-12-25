@@ -11,6 +11,7 @@ import { refSkinDelta } from './seamcolor.js';
 import { measureStep, StepResult } from './seam.js';
 import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, sweep, flippedAt } from './meshcheck.js';
 import { restLine } from './restcheck.js';
+import { contactLines } from './contact.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx } from '../core/screen.js';
@@ -134,6 +135,8 @@ export interface SolveOptions {
   reviewOpen?: Array<{ id: string; why: string }>;
   /** 답 파일이 일부러 리그에서 뺀 소품 (attach가 none). 이 밖의 소품이 리그에 들어가지 못했으면 합격으로 치지 않는다. */
   dropped?: string[];
+  /** 소품마다, 기준 그림에서 몸과 이어져 있는지 (contact.ts). 떨어져 그려진 소품은 떠 있어도 묻지 않는다. */
+  joinedProps?: Record<string, boolean>;
   /** 기준 그림에서 찾은 파츠의 배율 (몸통을 1로 보고)과 맞춤 점수. 손 크기를 정할 때 쓴다. */
   refScales?: Record<string, { score: number; scale: number }>;
   /** 기준 그림에서 재서 이미 정한 배율의 파츠 (가9). 손목 폭에 맞춘다고 다시 바꾸지 않는다. */
@@ -935,7 +938,7 @@ export class Solver {
     // 고른 안은 5도 간격으로 다시 재고, 가만히 세운 그림이 놓은 그림과 같은지도 본다.
     const final = picked.map(r => {
       const q = this.finish(r.variant, r.choice, assemble(this.opt.analysis, r.choice, this.opt.placements, this.opt.name), this.picksOf(r), 5);
-      q.lines.push(restLine(q.built.rig, p => q.built.pieces.get(p.name)?.image)); this.rejudge(q); // 다10
+      q.lines.push(restLine(q.built.rig, p => q.built.pieces.get(p.name)?.image), ...contactLines(q.built, this.opt.placements, n => this.opt.analysis.parts.get(n)?.named.role === 'prop', this.opt.joinedProps ?? {}, this.opt.seal)); this.rejudge(q); // 다10, 나17
       return q;
     });
     picked.splice(0, picked.length, ...final.sort(better));
@@ -962,12 +965,12 @@ export class Solver {
     const out: PartsLimit[] = [], seen = new Set<string>();
     for (const r of picked) for (const j of r.joints) {
       // 보고 괜찮다고 답한 경고는 그림 문제로 보내지 않는다.
-      const settled = new Set(r.judged.cleared.filter(l => l.where === jointKo(j.joint)).map(l => l.code));
+      const at = (v: CheckLine[]): Set<string | undefined> => new Set(v.filter(l => l.where === jointKo(j.joint)).map(l => l.code)), settled = at(r.judged.cleared), said = at(r.judged.rejected);
       if (j.kind !== 'rigid' || j.clean) continue;
       const scale = r.choice.scale, pool = this.pools.get(`${this.scaleKey(j.joint, scale)}|${j.joint}`) ?? [];
       // 촘촘히 재는 항목(구멍, 계단, 관절점)은 그렇게 잰 시도끼리 견준다.
       const looked = pool.slice(0, 10).map(e => this.inspect(j.joint, e, scale, Math.max(1, -r.built.rig.bounds.y0), 15));
-      const failing = Object.entries(j.items).filter(([, it]) => !it.pass && !it.skipped && it.grade !== 'info' && !settled.has(it.code));
+      const failing = Object.entries(j.items).filter(([, it]) => !it.pass && !it.skipped && it.grade !== 'info' && !settled.has(it.code) && (!it.unseen || said.has(it.code)));
       for (const [key, it] of failing) {
         const all = looked.map(q => q.items[key]).filter(x => x && !x.skipped);
         if (!all.length || all.some(x => x.pass)) continue;
@@ -977,7 +980,7 @@ export class Solver {
         out.push({ joint: j.joint, code: it.code, item: key, best: Math.min(...all.map(x => x.value)), limit: it.limit, scale: r.variant.scale, attempts: all.length });
       }
       // 항목은 번갈아 걸렸지만 깨끗한 시도가 하나도 없는 관절: 오류가 있으면 오류를, 없으면 가장 크게 넘은 항목을 그림 문제로 본다.
-      if (failing.length && !out.some(o => o.joint === j.joint) && looked.length && looked.every(q => !q.clean)) {
+      if (failing.length && !out.some(o => o.joint === j.joint) && looked.length && looked.every(q => Object.values(q.items).some(it => !it.pass && !it.skipped && it.grade !== 'info' && !it.unseen))) {
         const worst = failing.sort((x, y) => Number(y[1].grade === 'error') - Number(x[1].grade === 'error') || y[1].value / Math.max(1e-9, y[1].limit) - x[1].value / Math.max(1e-9, x[1].limit))[0];
         if (!seen.has(`${j.joint}|${worst[1].code}`)) { seen.add(`${j.joint}|${worst[1].code}`); out.push({ joint: j.joint, code: worst[1].code, item: worst[0], best: worst[1].value, limit: worst[1].limit, scale: r.variant.scale, attempts: pool.length, mixed: true }); }
       }

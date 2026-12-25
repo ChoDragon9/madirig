@@ -46,6 +46,8 @@ export interface CheckLine {
   code?: string;
   /** 보고 답할 그림. */
   show?: string;
+  /** 다른 파츠가 덮어 숫자로는 알 수 없고 눈으로 봐야 아는 것. */
+  unseen?: true;
   /** 이 줄이 무엇을 두고 한 말인지 가르는 값 (고른 관절 자리, 그림의 지문). 바뀌면 앞서 한 답은 쓰지 않는다. */
   about?: string;
 }

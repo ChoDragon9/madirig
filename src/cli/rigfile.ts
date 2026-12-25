@@ -33,7 +33,8 @@ export function rigFaults(rig: Rig, images: Map<string, Raster>): CheckLine[] {
   return [...j.errors, ...j.unjudged];
 }
 
-async function loadSource(path: string): Promise<RigSource> {
+/** 리그와 그 파츠 그림을 함께 읽는다. */
+export async function loadSource(path: string): Promise<RigSource> {
   const rig = await openRig(path);
   const pieces = new Map<string, { image: Raster }>();
   const cache = new Map<string, Raster>();

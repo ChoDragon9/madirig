@@ -79,7 +79,10 @@ export interface RunReport {
     global: Array<{ key: string; label: string; value: string; pass: boolean; kind: string }>;
   }>;
   best: number;
+  /** 고치거나 답해야 하는 것만. */
   problems: ReportProblem[];
+  /** 할 일이 없는 알림과, 보고 괜찮다고 이미 답한 것. 잰 값은 그대로 남긴다. */
+  notices: ReportProblem[];
   parts_limits: SolveResult['partsLimits'];
   fix_guide: GuideResult | null;
   /** 리깅 전에 한 해부학 사전 검수 (손 좌우, 팔꿈치 방향, 발끝 방향). */
@@ -99,37 +102,47 @@ interface BuildArgs {
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
 
-const lookState = (r: SolvedRig, l: CheckLine): 'open' | 'cleared' | 'rejected' | undefined => (r.judged.open.includes(l) ? 'open' : r.judged.cleared.includes(l) ? 'cleared' : r.judged.rejected.includes(l) ? 'rejected' : undefined);
+const lookState = (r: Pick<SolvedRig, 'judged'>, l: CheckLine): 'open' | 'cleared' | 'rejected' | undefined => (r.judged.open.includes(l) ? 'open' : r.judged.cleared.includes(l) ? 'cleared' : r.judged.rejected.includes(l) ? 'rejected' : undefined);
 
-/** 기준을 넘은 줄과 재지 못한 줄을 문제로 적는다. 모든 시도에서 걸린 이음매는 그림 문제다. */
-function jointProblems(r: SolvedRig, id: number, limits: SolveResult['partsLimits']): ReportProblem[] {
-  const out: ReportProblem[] = [];
+/**
+ * 기준을 넘은 줄과 재지 못한 줄을 문제와 알림으로 나눈다. 모든 시도에서 걸린 이음매는 그림 문제다.
+ * 알림 등급이거나 보고 괜찮다고 답한 것만 알림이다: 오류, 답하지 않은 경고와 묻기, 재지 못한 것은 할 일이 남아 있어 문제다.
+ */
+export function lineProblems(r: Pick<SolvedRig, 'lines' | 'judged'>, id: number, limits: SolveResult['partsLimits']): { problems: ReportProblem[]; notices: ReportProblem[] } {
+  const out = { problems: [] as ReportProblem[], notices: [] as ReportProblem[] };
   for (const l of r.lines) {
     if (l.pass || !l.code) continue;
-    const d = doc(l.code), lim = limits.find(q => q.code === l.code && jointKo(q.joint) === l.where), state = lookState(r, l);
-    out.push({
+    const d = doc(l.code), lim = limits.find(q => q.code === l.code && jointKo(q.joint) === l.where), state = lookState(r, l), notice = l.grade === 'info' || state === 'cleared' || r.judged.allowed.includes(l);
+    // 폭 차이는 그것만으로는 알림이고, 같은 관절에 계단이 정말 있을 때만 그 까닭으로 붙인다.
+    const width = !notice && l.code === 'CONTOUR_STEP' && !l.unseen ? r.lines.find(q => q.code === 'WIDTH_MISMATCH' && q.where === l.where && !q.pass) : undefined;
+    out[notice ? 'notices' : 'problems'].push({
       code: l.code, title: d.title, kind: l.grade === 'info' ? 'info' : lim ? 'parts' : d.kind, where: l.where ?? l.label, candidate: id,
-      detail: `${l.where ? `${l.label}: ` : ''}${l.unjudged ? `재지 못했어요. ${l.unjudged}` : l.text}${state === 'cleared' ? '. 보고 괜찮다고 답했어요' : state === 'rejected' ? '. 보고 문제가 있다고 답했어요' : ''}${lim ? (lim.mixed ? `. 이 관절은 자리를 ${lim.attempts}번 바꿔 봤지만 걸린 것이 없는 자리가 없었어요. 그림을 고쳐야 해요` : `. 이 관절은 좋은 자리 ${lim.attempts}곳이 모두 이 항목에서 걸렸어요. 그림을 고쳐야 해요`) : ''}.`,
-      fix: lim ? 'fix-guide 폴더의 수정 가이드를 보세요.' : d.fix,
+      detail: `${l.where ? `${l.label}: ` : ''}${l.unjudged ? `재지 못했어요. ${l.unjudged}` : l.text}${state === 'cleared' ? '. 보고 괜찮다고 답했어요' : state === 'rejected' ? '. 보고 문제가 있다고 답했어요' : ''}${lim ? (lim.mixed ? `. 이 관절은 자리를 ${lim.attempts}번 바꿔 봤지만 걸린 것이 없는 자리가 없었어요. 그림을 고쳐야 해요` : `. 이 관절은 좋은 자리 ${lim.attempts}곳이 모두 이 항목에서 걸렸어요. 그림을 고쳐야 해요`) : ''}${width ? `. 두 파츠의 폭도 달라요: ${width.text}` : ''}.`,
+      fix: notice ? '' : l.unseen && state !== 'rejected' ? 'seams.webp에서 목이 어긋나 보이는지 보고, questions.json의 질문에 ok나 problem으로 답하세요. 답하기 전에는 그림을 고치지 마세요.' : lim ? 'fix-guide 폴더의 수정 가이드를 보세요.' : d.fix,
     });
   }
   return out;
 }
 
+/** 질문은 따로 없지만 그림을 보고 확인해 달라고 하는 것. 할 일이 있으므로 알림으로 보내지 않는다. */
+const LOOK_AT = new Set(['PART_SCALE', 'PART_SCALE_UNKNOWN']);
+
 export function buildReport(a: BuildArgs): RunReport {
   const best = a.solved.rigs[0];
   const status = bestStatus(a.solved.rigs), anyPass = status === 'ok';
-  const problems: ReportProblem[] = [];
+  const problems: ReportProblem[] = [], notices: ReportProblem[] = [];
+  /** 입력 쪽에서 나온 것. 문제 코드의 종류가 알림이고 답할 질문도 없는 것만 알림으로 보낸다. */
+  const put = (code: string, where: string, detail: string, ask = false): void => { const d = doc(code), notice = d.kind === 'info' && !ask; (notice ? notices : problems).push({ code, title: d.title, kind: d.kind, where, candidate: 0, detail, fix: d.fix }); };
   for (const w of a.split.warnings) { const d = doc(w.code); problems.push({ code: w.code, title: d.title, kind: d.kind, where: '시트', candidate: 0, detail: w.message, fix: d.fix }); }
   for (const m of a.names.missing) { const d = doc('ROLE_MISSING'); problems.push({ code: 'ROLE_MISSING', title: d.title, kind: d.kind, where: m, candidate: 0, detail: `${m} 역할의 파츠를 찾지 못했어요.`, fix: d.fix }); }
   // 사전 검수에서 가리지 못해 알리기만 한 것 (방향을 가리지 못한 파츠).
-  for (const i of a.anatomy.items) if (!i.blocking && i.verdict === 'unknown' && i.code) { const d = doc(i.code); problems.push({ code: i.code, title: d.title, kind: d.kind, where: partKo(i.part), candidate: 0, detail: i.why, fix: d.fix }); }
-  for (const n of a.place.notes) { const d = doc(n.code); problems.push({ code: n.code, title: d.title, kind: d.kind, where: n.part ? partKo(n.part) : '자리 찾기', candidate: 0, detail: n.message, fix: d.fix }); }
-  for (const n of best.built.notes) { const d = doc(n.code); problems.push({ code: n.code, title: d.title, kind: d.kind, where: '조립', candidate: 0, detail: n.message, fix: d.fix }); }
+  for (const i of a.anatomy.items) if (!i.blocking && i.verdict === 'unknown' && i.code) put(i.code, partKo(i.part), i.why, i.grade === 'warn');
+  for (const n of a.place.notes) put(n.code, n.part ? partKo(n.part) : '자리 찾기', n.message, !!n.part && (a.pending.includes(`place_${n.part}`) || a.eyeFailed.some(f => f.startsWith(`${n.part}의 자리`))) || LOOK_AT.has(n.code));
+  for (const n of best.built.notes) put(n.code, '조립', n.message);
   const droppedProps = new Set(a.place.notes.filter(n => n.code === 'PROP_DROPPED').map(n => n.part));
   const lost = best.built.unplaced.filter(u => !droppedProps.has(u));
   for (const u of lost) { const d = doc('PROP_UNPLACED'); if (!problems.some(p => p.code === 'PROP_UNPLACED' && p.detail.includes(u))) problems.push({ code: 'PROP_UNPLACED', title: d.title, kind: d.kind, where: u, candidate: 0, detail: `${u} 파츠는 붙일 자리를 몰라 리그에서 뺐어요.`, fix: d.fix }); }
-  a.solved.rigs.forEach((r, i) => problems.push(...jointProblems(r, i + 1, a.solved.partsLimits)));
+  a.solved.rigs.forEach((r, i) => { const v = lineProblems(r, i + 1, a.solved.partsLimits); problems.push(...v.problems); notices.push(...v.notices); });
 
   const files = (id: number) => ({
     rig: `candidates/${id}/rig.json`, score: `candidates/${id}/score.json`,
@@ -166,7 +179,7 @@ export function buildReport(a: BuildArgs): RunReport {
       joints: r.joints.map(j => ({ joint: j.joint, kind: j.kind, score: j.score, pass: j.pass, fails: j.fails, cue: j.cue })),
       global: r.global.map(g => ({ key: g.key, label: g.label, value: g.value, pass: g.pass, kind: g.kind })),
     })),
-    best: 1, problems, parts_limits: a.solved.partsLimits, fix_guide: a.guide,
+    best: 1, problems, notices, parts_limits: a.solved.partsLimits, fix_guide: a.guide,
     anatomy: a.anatomy,
     eye: { pending: a.pending, failed: a.eyeFailed, no_ask: a.noAsk, hands_swapped: a.handsSwapped },
     search: { combinations: a.solved.considered, attempts: a.solved.attempts.length, refine_limit_note: '관절마다 후보를 모두 검수하고, 합격한 후보가 없으면 가장 나은 후보 둘레를 옮겨 가며 다시 검수해요. 기록은 attempts.jsonl에 있어요.' },
@@ -263,11 +276,12 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
   }
 
   L.push('## 문제와 고치는 법', '');
-  const shown = r.problems.filter(p => p.candidate <= 1);
+  const shown = r.problems.filter(p => p.candidate <= 1), told = r.notices.filter(p => p.candidate <= 1);
+  if (told.length) L.push(`고치거나 답할 것만 적었어요. 할 일이 없는 알림 ${told.length}건은 맨 아래 "알림"에 잰 값과 함께 따로 모았어요.`, '');
   if (!shown.length) L.push('입력과 1안에서 나온 문제가 없어요.', '');
   else {
     L.push('| 코드 | 어디 | 무엇이 | 고치는 법 | 종류 |', '|---|---|---|---|---|');
-    const kindKo: Record<string, string> = { rig: '리깅', parts: '그림', input: '입력', info: '알림' };
+    const kindKo: Record<string, string> = { rig: '리깅', parts: '그림', input: '입력', info: '확인' };
     for (const p of shown) L.push(`| ${p.code} | ${p.where} | ${p.detail} | ${p.fix} | ${kindKo[p.kind] ?? p.kind} |`);
     L.push('', '코드의 뜻은 `madirig explain <코드>`로 볼 수 있어요.', '');
   }
@@ -298,6 +312,11 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
   }
 
   if (r.next.length) { L.push('## 다음에 할 일', ''); for (const n of r.next) L.push(`- ${n}`); L.push(''); }
+  if (told.length) {
+    L.push('## 알림', '', '판정에 쓰지 않은 기록이라, 할 일은 없어요. 이미 보고 괜찮다고 답한 것도 여기 있어요. 소매와 손목처럼 옷이 얹혀 원래 폭이나 윤곽이 다른 곳이 많이 나와요.', '', '| 코드 | 어디 | 무엇이 |', '|---|---|---|');
+    for (const p of told) L.push(`| ${p.code} | ${p.where} | ${p.detail} |`);
+    L.push('');
+  }
   L.push('## 파일', '');
   L.push('- `report.json`: 이 보고서의 기계용 원본', '- `candidates/N/rig.json`: N안의 리그 (형식 madirig-rig-1)', '- `candidates/N/score.json`: N안의 관절별 검수 값', '- `attempts.jsonl`: 관절마다 시도한 자리와 점수', '- `parts/`: 나눈 파츠 그림과 parts.json', '- `debug/numbered.webp`: 번호 붙인 시트', '- `questions.json`, `answers.template.json`: 비서에게 묻는 질문과 답 틀', '');
   return L.join('\n');

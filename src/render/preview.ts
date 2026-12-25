@@ -3,7 +3,7 @@ import { Raster, newRaster, downscale, blit, strokeLine, strokeCircle, drawText,
 import { Built } from '../core/assemble.js';
 import { RigPlayer, Pose, Rig } from '../player/rig.js';
 import { Clip, previewClips, keyPoses } from '../player/clips.js';
-import { drawRig, Textures, View } from './draw.js';
+import { drawRig, fitView, Textures, View } from './draw.js';
 import { RigidInput, seamMap, JointReport } from '../solve/checks.js';
 
 /** 그리는 데 필요한 것만: 리그와 파츠 그림. Built도 이 모양이고, rig.json에서 읽은 것도 이 모양이다. */
@@ -18,6 +18,13 @@ export function texturesFor(built: RigSource, scale: number): Textures {
   const images = new Map<string, Raster>();
   for (const p of built.rig.parts) if (!images.has(p.image)) images.set(p.image, k > 1 ? downscale(built.pieces.get(p.name)!.image, k) : built.pieces.get(p.name)!.image);
   return { images, uvScale: 1 / k };
+}
+
+/** 가만히 세운 모습 한 장. 떨어져 나간 소품까지 리그 전체가 들어오게 맞춘다. */
+export function restPicture(built: RigSource, width: number, height: number, bg: RGBA = BG): Raster {
+  const view = fitView(built.rig, width, height, 0.04), fr = newRaster(width, height, bg);
+  drawRig(fr, new RigPlayer(built.rig), texturesFor(built, view.scale), {}, view);
+  return fr;
 }
 
 /** 동작 중에 팔다리가 나가도 잘리지 않게 넉넉히 잡은 보기. */

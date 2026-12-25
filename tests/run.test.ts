@@ -682,7 +682,8 @@ test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합�
   await writeFile(answers, JSON.stringify({ parts: t.parts, attach: { stick: 'none' }, checks: SEEN }));
   const c = await run({ prop: true }, { answers, noAsk: false }, 'puppet', { noProp: true });
   assert.equal(c.code, EXIT.OK);
-  assert.ok(c.report!.problems.some(p => p.code === 'PROP_DROPPED'));
+  // 빼라고 답한 것은 할 일이 없는 알림이다. 문제로 세지 않고, 기록은 알림에 남는다.
+  assert.ok(c.report!.notices.some(p => p.code === 'PROP_DROPPED')); assert.ok(!c.report!.problems.some(p => p.code === 'PROP_DROPPED'));
   assert.ok(!c.report!.problems.some(p => p.code === 'ATTACH_UNSURE'));
   assert.ok(!c.report!.problems.some(p => p.code === 'PROP_UNPLACED'), '일부러 뺀 소품을 "자리를 몰라 뺐다"고 하면 안 된다');
   assert.ok(!c.report!.next.some(n => /리그에서 빠진 파츠/.test(n)));

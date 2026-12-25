@@ -106,6 +106,15 @@ test('다4 계단: 턱이 목을 덮어 두 목이 이어지는 곳이 안 보�
   assert.equal(look({ ...o, capped: false }).items.step.grade, 'error', '덮이지 않았으면 그대로 보이므로 오류다'); assert.equal(look({ ...o, capped: false }).pass, false);
 });
 
+test('다4 계단: 옷깃(살이 아닌 색)이 목을 덮고 가운데선이 어긋나 있으면, 옷이라고 알림으로 내리지 않고 "가려서 보고 정해야 함"으로 묻는다', () => {
+  const o: JointDraw = { name: 'neck', capped: true, shift: 9, parentColor: CLOTH, range: [-25, 25] }, r = look(o);
+  assert.equal(r.items.step.pass, false); assert.equal(r.items.step.grade, 'warn', r.items.step.text); assert.equal(r.items.step.label, '가려서 보고 정해야 함'); assert.equal(r.items.step.unseen, true); assert.ok(r.pass, '불합격은 아니다');
+  // 맞는 예: 덮였지만 목이 곧게 이어졌다. 묻지 않는다.
+  const fine = look({ ...o, shift: 0 }).items.step; assert.ok(fine.pass, fine.text); assert.equal(fine.unseen, undefined);
+  // 덮이지 않아 그대로 보이는 어긋남은, 목폴라처럼 한쪽이 옷이어도 묻는다.
+  const open = look({ ...o, capped: false }).items.step; assert.equal(open.pass, false); assert.equal(open.grade, 'warn', open.text);
+});
+
 test('다4 계단: 가늘어지는 팔에 이어지는 손목은 통과하고, 굵기만 다르면 막지 않고 보고 정하게 한다', () => {
   const ok = look({ taper: 0.08 });
   assert.ok(ok.items.step.pass, ok.items.step.text);

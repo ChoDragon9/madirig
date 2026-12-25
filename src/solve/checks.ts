@@ -20,6 +20,8 @@ export interface CheckItem {
   /** 합격선. value가 이 값 이하면 통과. */
   limit: number;
   pass: boolean;
+  /** 다른 파츠가 덮어 눈으로 봐야 아는 것. 보고 문제라고 답하기 전에는 그림을 다시 그리라고 하지 않는다. */
+  unseen?: true;
   /** 해당 없음이면 true. */
   skipped?: boolean;
   /** 떨어졌을 때의 문제 코드. */
@@ -149,7 +151,7 @@ export function itemLine(it: CheckItem, where: string, about?: string, show?: st
   const n = (v: number): string => (it.unit === 'ΔE' ? v.toFixed(1) : it.unit === '화면 px' ? `${v.toFixed(1)}px` : `${(v * 100).toFixed(1)}%`);
   return {
     id: it.id, label: it.label, grade: it.grade, pass: it.pass, value: it.value, limit: it.limit, where, code: it.code, ...(about ? { about } : {}), ...(show ? { show } : {}),
-    ...(it.provisional ? { provisional: true as const } : {}), ...(it.unjudged ? { unjudged: it.unjudged } : {}),
+    ...(it.provisional ? { provisional: true as const } : {}), ...(it.unjudged ? { unjudged: it.unjudged } : {}), ...(it.unseen ? { unseen: true as const } : {}),
     text: it.text ?? `${n(it.value)} (${it.provisional ? '임시 기준' : '기준'} ${n(it.limit)} 이하, ${it.unit})`,
   };
 }
@@ -377,11 +379,12 @@ export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: numbe
     const hidden = kind === 'neck' && step.tubeShift === null, lim = SEAM_LIMITS.step.value, covered = hidden && (step.shift ?? 0) >= lim, sh = (kind === 'neck' ? step.tubeShift : step.shift) ?? 0, s = sh >= lim, near = !s && sh >= lim - MEASURE_ERROR_PX, jut = !s && (step.px ?? 0) >= lim + MEASURE_ERROR_PX, n = near || jut;
     const v = near && !jut ? sh : Math.max(sh, step.px ?? 0), why = jut ? '폭이 달라서 생긴 턱이라' : `재는 오차 ${MEASURE_ERROR_PX}px 안이라`;
     items.step = seamItem('step', s ? sh : v, {
-      pass: hidden ? !covered : !s && !n, grade: !skinSeam && !doubt || hidden && !covered ? 'info' : n || covered || doubt ? 'warn' : 'error',
+      pass: hidden ? !covered : !s && !n, grade: covered || doubt || kind === 'neck' && s && !skinSeam ? 'warn' : !skinSeam || hidden ? 'info' : n ? 'warn' : 'error', // 옷깃이 목을 덮었다는 것은 못 봤다는 뜻이지 괜찮다는 뜻이 아니다. 알림으로 내리지 않고 묻는다.
       ...(step.px === null && !hidden ? { unjudged: '관절 둘레에서 두 파츠의 끝을 찾지 못해 윤곽선을 견주지 못했어요' } : {}),
       text: hidden ? `턱이나 옷깃이 목을 덮어 두 목이 이어지는 곳이 안 보여요${covered ? `. 덮인 곳의 가운데선은 ${px(step.shift!)} 달라요. 그림에서 목이 어긋나 보이는지 보고 정해야 해요` : ''}` : step.px === null ? '재지 못함' : `${s ? `옆으로 ${px(sh)} 밀림` : `가장 크게 보일 때 ${px(v)} 어긋남`}${skinSeam ? '' : doubt ? (s || n ? ' (옅은 옷인지 살갗인지 확신하지 못해 보고 정해야 해요)' : '') : ' (옷이나 장갑이 얹히는 곳이라 알리기만 해요)'}${n && skinSeam ? ` (${why} 보고 정해야 해요)` : ''}`,
     });
-    if (step.px === null && !skinSeam && !doubt) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
+    if (covered) { items.step.label = '가려서 보고 정해야 함'; items.step.unseen = true; }
+    if (step.px === null && !skinSeam && !doubt && !covered) { items.step.unjudged = undefined; items.step.skipped = true; items.step.pass = true; }
   }
   // 관절점: 자식 파츠의 폭 가운데. 목과 손목은 부모 파츠의 폭 가운데도 본다. 어깨와 골반의 부모(몸통)는 기준 그림의 자리와 견줘야 한다.
   const w = Math.max(4, inp.width), offs: Array<[string, number]> = [];
