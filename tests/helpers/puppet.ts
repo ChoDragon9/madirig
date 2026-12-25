@@ -1,5 +1,5 @@
-// 테스트용 가짜 파츠 시트를 그린다. 실제 그림 없이도 테스트가 돌게 하려는 것.
-import { Raster, newRaster, fillCircle, strokeLine, RGBA } from '../../src/core/raster.js';
+// 테스트용 가짜 파츠 시트와 가짜 기준 그림(조립된 전신 그림)을 그린다. 실제 그림 없이도 테스트가 돌게 하려는 것.
+import { Raster, newRaster, fillCircle, strokeLine, RGBA, mirrorRaster } from '../../src/core/raster.js';
 
 export const KEY: RGBA = [255, 0, 255, 255];
 const INK: RGBA = [60, 40, 30, 255];
@@ -8,6 +8,13 @@ const SHIRT: RGBA = [70, 110, 200, 255];
 const PANTS: RGBA = [40, 60, 120, 255];
 const HAIR: RGBA = [40, 170, 160, 255];
 const BOOT: RGBA = [150, 96, 60, 255];
+const GOLD: RGBA = [236, 190, 40, 255];
+const EAR: RGBA = [150, 80, 60, 255];
+const RED: RGBA = [200, 60, 50, 255];
+const STICK: RGBA = [120, 60, 160, 255];
+
+/** 파츠 이름. 시트에서 왼쪽에 그린 팔, 손, 다리가 앞쪽(R)이다. */
+export type PuppetPart = 'head' | 'hair_front' | 'hair_back' | 'torso' | 'arm_R' | 'arm_L' | 'hand_R' | 'hand_L' | 'leg_R' | 'leg_L' | 'prop' | 'hat';
 
 export interface PuppetOptions {
   size?: number;
@@ -17,44 +24,83 @@ export interface PuppetOptions {
   thinWrist?: boolean;
   /** 앞쪽 손의 살색을 다르게 칠한다 (색이 안 맞는 입력). */
   offColorHand?: boolean;
-  /** 소품을 하나 넣는다. */
+  /** 소품(막대)을 하나 넣는다. 기준 그림에서는 앞쪽 손에 쥐고 있다. */
   prop?: boolean;
   /** 손에 엄지를 그린다 (윤곽이 좌우 비대칭이 되어 오른손인지 왼손인지 눈 확인이 필요해진다). */
   thumbs?: boolean;
   /** 앞쪽 팔을 팔꿈치에서 굽혀 그린다. forward는 아래팔이 앞(화면 오른쪽)으로, backward는 등 쪽으로 꺾인 잘못된 팔. */
   bentArm?: 'forward' | 'backward';
+  /**
+   * 좌우를 가릴 수 있는 무늬를 그린다: 몸통의 비스듬한 띠, 머리의 귀, 팔 소매의 한쪽 줄.
+   * 무늬가 없으면 이 인형의 머리, 몸통, 팔은 좌우가 거의 같아서 뒤집혀도 그림으로는 알 수 없다.
+   */
+  marks?: boolean;
+  /** 모자를 하나 넣는다. 기준 그림에서는 머리에 쓰고 있다. */
+  hat?: boolean;
+  /** 시트에서 좌우로 뒤집어 그릴 파츠 (망가뜨린 입력). 기준 그림은 바르게 그린다. */
+  mirror?: PuppetPart[];
+  /** 앞쪽 팔을 손목 쪽이 가는 팔로 그린다. */
+  taperedArm?: boolean;
+  /** 앞쪽 팔을 손목 쪽이 가는 팔로 그리고, 시트에서 위아래를 뒤바꿔 놓는다 (어깨 쪽 끝이 아래로 간 망가뜨린 입력). */
+  upsideDownArm?: boolean;
 }
 
-export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
-  const S = (opts.size ?? 1024) / 1024;
-  const img = newRaster(Math.round(1024 * S), Math.round(1024 * S), KEY);
+/** 기준 그림에만 쓰는 선택지. */
+export interface PuppetRefOptions {
+  /** 앞쪽 손을 그리지 않는다 (기준 그림에서 손이 가려진 경우). */
+  hideNearHand?: boolean;
+  /** 소품을 그리지 않는다 (기준 그림에 없는 소품). */
+  noProp?: boolean;
+  /** 소품을 몸에서 멀리 떨어뜨려 그린다 (어디에 붙는지 알 수 없는 경우). */
+  floatingProp?: boolean;
+  /** 기준 그림 전체를 좌우로 뒤집는다 (시트와 반대쪽을 보는 기준 그림). */
+  mirrored?: boolean;
+  /** 파츠를 기준 그림의 다른 자리에 그린다: 몸통의 시트 자리를 기준으로 옮길 거리 (1024 기준 px). 예: 손을 모자 옆으로 든 자세. */
+  at?: Partial<Record<PuppetPart, [number, number]>>;
+}
+
+/** 파츠 하나만 시트 자리에 그린 그림 (배경은 KEY). */
+function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H: number): Raster {
+  const img = newRaster(W, H, KEY);
   const o = 4 * S;
   const cap = (x0: number, y0: number, x1: number, y1: number, w: number, c: RGBA) => strokeLine(img, x0 * S, y0 * S, x1 * S, y1 * S, w * S, c);
   const capO = (x0: number, y0: number, x1: number, y1: number, w: number) => strokeLine(img, x0 * S, y0 * S, x1 * S, y1 * S, w * S + o * 2, INK);
   const dot = (x: number, y: number, r: number, c: RGBA) => fillCircle(img, x * S, y * S, r * S, c);
   const dotO = (x: number, y: number, r: number) => fillCircle(img, x * S, y * S, r * S + o, INK);
+  const first = name.endsWith('_R');
 
-  // 머리 (목 그루터기 포함)
-  dotO(170, 150, 95); capO(170, 235, 170, 268, 44);
-  dot(170, 150, 95, SKIN); cap(170, 235, 170, 268, 44, SKIN);
-  dot(140, 150, 9, INK); dot(205, 150, 9, INK); cap(160, 195, 190, 195, 5, INK);
-  // 앞머리, 뒷머리
-  dotO(400, 130, 58); dotO(470, 130, 58); dot(400, 130, 58, HAIR); dot(470, 130, 58, HAIR);
-  dotO(720, 150, 105); dot(720, 150, 105, HAIR);
-  // 몸통: 목, 윗몸, 두 다리 구멍
-  capO(170, 345, 170, 400, 44); capO(170, 450, 170, 560, 170); dotO(125, 600, 46); dotO(215, 600, 46);
-  cap(170, 450, 170, 560, 170, SHIRT); dot(125, 600, 46, PANTS); dot(215, 600, 46, PANTS); cap(170, 345, 170, 400, 44, SKIN);
-  // 팔 둘: 위쪽은 소매, 아래쪽은 살색
-  for (const [x, first] of [[420, true], [560, false]] as Array<[number, boolean]>) {
-    if (first && opts.bentArm) {
+  if (name === 'head') {
+    // 머리 (목 그루터기 포함)
+    dotO(170, 150, 95); capO(170, 235, 170, 268, 44);
+    dot(170, 150, 95, SKIN); cap(170, 235, 170, 268, 44, SKIN);
+    dot(140, 150, 9, INK); dot(205, 150, 9, INK); cap(160, 195, 190, 195, 5, INK);
+    if (opts.marks) dot(105, 160, 26, EAR);
+  } else if (name === 'hair_front') {
+    dotO(400, 130, 58); dotO(470, 130, 58); dot(400, 130, 58, HAIR); dot(470, 130, 58, HAIR);
+  } else if (name === 'hair_back') {
+    dotO(720, 150, 105); dot(720, 150, 105, HAIR);
+  } else if (name === 'torso') {
+    // 몸통: 목, 윗몸, 두 다리 구멍
+    capO(170, 345, 170, 400, 44); capO(170, 450, 170, 560, 170); dotO(125, 600, 46); dotO(215, 600, 46);
+    cap(170, 450, 170, 560, 170, SHIRT); dot(125, 600, 46, PANTS); dot(215, 600, 46, PANTS); cap(170, 345, 170, 400, 44, SKIN);
+    if (opts.marks) cap(118, 428, 222, 532, 30, GOLD);
+  } else if (name === 'arm_R' || name === 'arm_L') {
+    // 팔: 위쪽은 소매, 아래쪽은 살색
+    const x = first ? 420 : 560;
+    if (first && (opts.taperedArm || opts.upsideDownArm)) {
+      // 어깨 쪽은 굵고 손목 쪽은 가는 팔.
+      capO(x, 410, x + 4, 510, 52); capO(x + 4, 510, x + 8, 610, 30);
+      cap(x, 410, x + 4, 510, 52, SKIN); cap(x + 4, 510, x + 8, 610, 30, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT);
+    } else if (first && opts.bentArm) {
       const dx = opts.bentArm === 'forward' ? 46 : -46;
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
     } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
+    if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
-  }
-  // 손 둘: 손목 그루터기와 주먹
-  for (const [x, first] of [[740, true], [860, false]] as Array<[number, boolean]>) {
+  } else if (name === 'hand_R' || name === 'hand_L') {
+    // 손: 손목 그루터기와 주먹
+    const x = first ? 740 : 860;
     const wristW = first && opts.thinWrist ? 22 : 36;
     // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
     const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
@@ -64,12 +110,102 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
     if (opts.thumbs) dot(x + 30, 478, 13, skin);
     // 그루터기 끝은 평평하게
     for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 30) * S, yy * S, (x + 30) * S, yy * S, 2 * S, KEY);
-  }
-  // 다리 둘: 살색 다리와 장화
-  for (const x of [430, 600]) {
+  } else if (name === 'leg_R' || name === 'leg_L') {
+    // 다리: 살색 다리와 장화
+    const x = first ? 430 : 600;
     capO(x, 700, x, 925, 62); capO(x - 4, 952, x + 44, 962, 46);
     cap(x, 700, x, 925, 62, SKIN); cap(x - 4, 952, x + 44, 962, 46, BOOT); cap(x, 905, x, 940, 66, BOOT);
+  } else if (name === 'prop') {
+    // 장화와 같은 색이면 기준 그림에서 장화 위에 얹혀 찾아지므로 다른 색으로 칠한다.
+    // 길게 그린다: 기준 그림에서 주먹에 가려지는 몫이 작아야 소품을 찾을 수 있다.
+    capO(850, 560, 905, 985, 16); cap(850, 560, 905, 985, 16, STICK);
+  } else if (name === 'hat') {
+    // 모자: 둥근 윗부분과 챙
+    dotO(190, 800, 78); capO(100, 850, 280, 850, 30);
+    dot(190, 800, 78, RED); cap(100, 850, 280, 850, 30, RED);
+    // 챙 아래는 평평하게
+    for (let yy = 868; yy < 900; yy++) strokeLine(img, 70 * S, yy * S, 310 * S, yy * S, 2 * S, KEY);
   }
-  if (opts.prop) { capO(860, 700, 900, 940, 16); cap(860, 700, 900, 940, 16, BOOT); }
   return img;
+}
+
+const isKey = (r: Raster, i: number): boolean => r.data[i] === KEY[0] && r.data[i + 1] === KEY[1] && r.data[i + 2] === KEY[2];
+
+/** 그려진 곳의 상자 안에서 좌우(또는 위아래까지)를 뒤집는다. */
+function flipInPlace(r: Raster, vertical: boolean): void {
+  let x0 = r.w, x1 = -1, y0 = r.h, y1 = -1;
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) if (!isKey(r, (y * r.w + x) * 4)) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return;
+  const src = new Uint8ClampedArray(r.data);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const sx = x0 + x1 - x, sy = vertical ? y0 + y1 - y : y;
+    const d = (y * r.w + x) * 4, s = (sy * r.w + sx) * 4;
+    r.data[d] = src[s]; r.data[d + 1] = src[s + 1]; r.data[d + 2] = src[s + 2]; r.data[d + 3] = src[s + 3];
+  }
+}
+
+/** 파츠 그림을 (dx, dy)만큼 옮겨 덧그린다. KEY 색은 비치는 곳이다. */
+function stamp(dst: Raster, part: Raster, dx: number, dy: number): void {
+  for (let y = 0; y < part.h; y++) {
+    const ty = y + dy;
+    if (ty < 0 || ty >= dst.h) continue;
+    for (let x = 0; x < part.w; x++) {
+      const s = (y * part.w + x) * 4;
+      if (isKey(part, s)) continue;
+      const tx = x + dx;
+      if (tx < 0 || tx >= dst.w) continue;
+      const d = (ty * dst.w + tx) * 4;
+      dst.data[d] = part.data[s]; dst.data[d + 1] = part.data[s + 1]; dst.data[d + 2] = part.data[s + 2]; dst.data[d + 3] = 255;
+    }
+  }
+}
+
+function partList(opts: PuppetOptions): PuppetPart[] {
+  const list: PuppetPart[] = ['head', 'hair_front', 'hair_back', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'];
+  if (opts.prop) list.push('prop');
+  if (opts.hat) list.push('hat');
+  return list;
+}
+
+export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
+  const S = (opts.size ?? 1024) / 1024;
+  const W = Math.round(1024 * S), H = Math.round(1024 * S);
+  const img = newRaster(W, H, KEY);
+  for (const name of partList(opts)) {
+    const part = drawPart(name, opts, S, W, H);
+    if (name === 'arm_R' && opts.upsideDownArm) flipInPlace(part, true);
+    if (opts.mirror?.includes(name)) flipInPlace(part, false);
+    stamp(img, part, 0, 0);
+  }
+  return img;
+}
+
+/**
+ * 조립된 전신 그림. 시트의 파츠를 그대로 가져다 몸에 붙여 그린다 (오른쪽을 보는 모습, 팔을 몸 옆으로 내린 자세).
+ * 두 손은 다리 옆에 둔다. 맨다리 위에 놓인 살색 손은 다리의 살색과 구별되지 않아, 도구가 손 자리를 믿지 않는다.
+ * 뒤에서 앞으로: 뒷머리, 뒤쪽 팔과 손, 다리, 몸통, 머리, 앞머리, 모자, 앞쪽 팔, 소품(막대), 앞쪽 손.
+ * 시트를 망가뜨리는 선택지(mirror, upsideDownArm, cutArmTop, thinWrist, offColorHand, bentArm)는 따르지 않는다. 기준 그림은 바른 그림이다.
+ */
+export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
+  const S = (opts.size ?? 1024) / 1024;
+  const W = Math.round(1024 * S), H = Math.round(1024 * S);
+  const clean: PuppetOptions = { size: opts.size, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
+  // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
+  const OX = 100;
+  const at: Record<PuppetPart, [number, number]> = {
+    hair_back: [-555, 105], arm_L: [-290, 30], hand_L: [-582, 215], leg_L: [-385, -95], leg_R: [-305, -95], torso: [0, 0],
+    head: [0, 110], hair_front: [-265, 55], hat: [-20, -650], prop: ref.floatingProp ? [-477, -23] : [-794, -23], arm_R: [-350, 30], hand_R: [-662, 215],
+    ...(ref.at ?? {}),
+  };
+  const order: PuppetPart[] = ['hair_back', 'arm_L', 'hand_L', 'leg_L', 'leg_R', 'torso', 'head', 'hair_front', 'hat', 'arm_R', 'prop', 'hand_R'];
+  const have = partList(clean);
+  for (const name of order) {
+    if (!have.includes(name)) continue;
+    if (name === 'hand_R' && ref.hideNearHand) continue;
+    if (name === 'prop' && ref.noProp) continue;
+    const [dx, dy] = at[name];
+    stamp(img, drawPart(name, clean, S, W, H), Math.round((dx + OX) * S), Math.round(dy * S));
+  }
+  return ref.mirrored ? mirrorRaster(img) : img;
 }

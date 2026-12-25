@@ -5,7 +5,7 @@ import { access, copyFile, cp, mkdtemp, readFile, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drawCape, drawSpear, puppetRig, thrust } from './helpers/rigged.js';
-import { drawPuppetSheet } from './helpers/puppet.js';
+import { drawPuppetReference, drawPuppetSheet } from './helpers/puppet.js';
 import { writePng } from '../src/io/image.js';
 import { main } from '../src/cli/main.js';
 import { Character, CharacterData } from '../src/player/actor.js';
@@ -43,7 +43,7 @@ test('animate: 리그 폴더에서 게임 폴더, 확인용 페이지, 보고서
 
 test('animate: 그림에서 바로 시작하면 리깅부터 하고, 손 검수에서 멈추면 동작을 입히지 않는다', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'madirig-animate-')), good = join(dir, 'doll_parts.png'), bad = join(dir, 'bent_parts.png'), thumb = join(dir, 'thumb_parts.png');
-  await writePng(good, drawPuppetSheet({})); await writePng(bad, drawPuppetSheet({ bentArm: 'backward' })); await writePng(thumb, drawPuppetSheet({ thumbs: true }));
+  await writePng(good, drawPuppetSheet({})); await writePng(bad, drawPuppetSheet({ bentArm: 'backward' })); await writePng(thumb, drawPuppetSheet({ thumbs: true })); for (const n of ['doll', 'bent', 'thumb']) await writePng(join(dir, `${n}_ref.png`), drawPuppetReference());
   const r = await cli('animate', good, '--no-ask', '--no-preview', '--no-vision', '--only', 'idle', '--out', join(dir, 'good')); assert.equal(r.code, 0); assert.equal(r.lines, 1); assert.ok(await exists(join(dir, 'good/game/doll.json'))); assert.ok(await exists(join(dir, 'good/rig/REPORT.md')));
   const b = await cli('animate', bad, '--no-ask', '--no-preview', '--no-vision', '--out', join(dir, 'bad')); assert.equal(b.code, 4, '거꾸로 꺾인 팔'); assert.equal(b.json.status, 'blocked'); assert.ok(!await exists(join(dir, 'bad/game')));
   const t = await cli('animate', thumb, '--no-ask', '--no-preview', '--no-vision', '--out', join(dir, 'thumb')); assert.equal(t.code, 3, '손을 확인하지 않음'); assert.ok(!await exists(join(dir, 'thumb/game')));

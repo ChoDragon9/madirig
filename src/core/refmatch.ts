@@ -21,6 +21,35 @@ export interface RefMatch {
   rot: number;
 }
 
+/** 기준 그림에서 파츠들을 찾은 결과. 방향 검수가 같은 조건으로 다시 맞춰 볼 때 쓴다. */
+export interface RefContext {
+  ref: RefImage;
+  /** 시트 px → 기준 그림 px 배율 (몸통 기준). */
+  K: number;
+  torso: RefMatch;
+  matches: Map<string, RefMatch>;
+  /** 파츠 이름 → 그 파츠를 찾기 직전에 앞쪽 파츠들이 차지하고 있던 곳. */
+  before: Map<string, Uint8Array[]>;
+  /** 모든 파츠를 찾은 뒤의 가려진 곳. */
+  after: Uint8Array[];
+}
+
+/** 파츠를 제 상자 안에서 좌우로 뒤집은 것. 상자는 그대로이고 그림, 마스크, 무게중심만 뒤집힌다. */
+export function mirrorPiece(piece: PartPiece): PartPiece {
+  const { w, h } = piece.box;
+  const image: Raster = { w: piece.image.w, h: piece.image.h, data: new Uint8ClampedArray(piece.image.data.length) };
+  const mask = new Uint8Array(piece.mask.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const s = y * w + x, d = y * w + (w - 1 - x);
+    mask[d] = piece.mask[s];
+    image.data[d * 4] = piece.image.data[s * 4]; image.data[d * 4 + 1] = piece.image.data[s * 4 + 1];
+    image.data[d * 4 + 2] = piece.image.data[s * 4 + 2]; image.data[d * 4 + 3] = piece.image.data[s * 4 + 3];
+  }
+  return { ...piece, image, mask, cx: mirrorX(piece, piece.cx) };
+}
+/** 파츠 상자 안에서 좌우로 뒤집었을 때 x가 가는 자리 (시트 좌표). */
+export const mirrorX = (piece: PartPiece, x: number): number => 2 * piece.box.x + piece.box.w - x;
+
 export function prepareRef(ref: Raster, tolerance = 110): RefImage {
   const { w, h, data } = ref;
   const img: Raster = { w, h, data: new Uint8ClampedArray(data) };
@@ -180,6 +209,11 @@ export interface MatchOptions {
   window?: { x0: number; y0: number; x1: number; y1: number };
   /** 이미 자리 잡은 앞쪽 파츠가 차지한 곳 (단계별). */
   claimed?: Uint8Array[];
+  /**
+   * 파츠의 한 점(시트 좌표 sx, sy)이 기준 그림의 한 점(rx, ry)에서 radius(기준 그림 px) 안에 오는 자리만 찾는다.
+   * 팔처럼 어디에 달려 있어야 하는지 아는 파츠에 쓴다 (어깨 쪽 끝은 몸통의 어깨 가까이에 있어야 한다).
+   */
+  pin?: { sx: number; sy: number; rx: number; ry: number; radius: number };
 }
 
 interface Cand { c: number; scale: number; rot: number; cx: number; cy: number }
@@ -201,7 +235,15 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
   let worstKept = 1e9;
   for (const rot of opt.rotations) for (const scale of scales) {
     const of = offsets(sc, scale, rot, coarse.factor);
-    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    let ax0 = x0, ax1 = x1, ay0 = y0, ay1 = y1;
+    if (opt.pin) {
+      // 고정점이 제자리에 오려면 무게중심이 놓여야 하는 곳.
+      const r = rot * Math.PI / 180, dx = opt.pin.sx - piece.cx, dy = opt.pin.sy - piece.cy;
+      const gx = opt.pin.rx - scale * (Math.cos(r) * dx - Math.sin(r) * dy), gy = opt.pin.ry - scale * (Math.sin(r) * dx + Math.cos(r) * dy);
+      ax0 = Math.max(x0, Math.floor((gx - opt.pin.radius) / coarse.factor)); ax1 = Math.min(x1, Math.ceil((gx + opt.pin.radius) / coarse.factor));
+      ay0 = Math.max(y0, Math.floor((gy - opt.pin.radius) / coarse.factor)); ay1 = Math.min(y1, Math.ceil((gy + opt.pin.radius) / coarse.factor));
+    }
+    for (let ty = ay0; ty <= ay1; ty++) for (let tx = ax0; tx <= ax1; tx++) {
       const limit = keep.length >= K ? worstKept : 1e9;
       const c = cost(sc, of, tx, ty, coarse.img, coarse.mask, claimedOf(cl), limit);
       if (keep.length >= K && c >= worstKept) continue;
@@ -233,11 +275,11 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
       return best;
     }).sort((a, b) => a.c - b.c).slice(0, li === 1 ? 3 : 6);
   }
-  const b = cands[0];
+  const b = cands[0] ?? { c: 1, scale: sMid, rot: opt.rotations[0] ?? 0, cx: (win.x0 + win.x1) / 2, cy: (win.y0 + win.y1) / 2 };
   const r = b.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
   // 무게중심(시트)이 (cx, cy)(기준 그림)에 오는 변환.
   const xf: Xf = { s: b.scale, cos, sin, tx: b.cx - b.scale * (cos * piece.cx - sin * piece.cy), ty: b.cy - b.scale * (sin * piece.cx + cos * piece.cy) };
-  return { score: Math.max(0, 1 - b.c), xf, scale: b.scale, rot: b.rot };
+  return { score: Math.max(0, Math.min(1, 1 - b.c)), xf, scale: b.scale, rot: b.rot };
 }
 
 /** 자리 잡은 파츠가 덮는 픽셀을 단계별 마스크에 적는다. */

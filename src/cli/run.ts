@@ -8,10 +8,12 @@ import { findSkinReference, measurePart } from '../core/measure.js';
 import { nameParts, applyNameAnswers, NamingResult } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
-import { anatomyGate, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict } from '../core/anatomy.js';
+import { anatomyGate, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
+import { directionGate, referenceFacesOtherWay, needsFacingCheck, DIR_MARGIN } from '../core/direction.js';
+import { mirrorRaster } from '../core/raster.js';
 import { classifyHandSide } from '../vision/handside.js';
 import { prepareRef } from '../core/refmatch.js';
-import { placeWithReference, placeWithoutReference, PlaceResult } from '../solve/place.js';
+import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { Solver, SolveResult, SolvedRig } from '../solve/solve.js';
 import { RigidInput } from '../solve/checks.js';
 import { renderPreview, sideBySide, posesSheet, seamsSheet, FrameSet } from '../render/preview.js';
@@ -71,6 +73,14 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
   }
   if (has('hair_front') && has('hair_back')) check('hair', '앞머리(hair_front)와 뒷머리(hair_back)가 바뀌지 않았나요?', ['ok', 'swapped', 'unsure'], 'debug/numbered.webp');
   check('view', '모든 파츠가 같은 시점(오른쪽을 보는 3/4 옆모습)으로 그려졌나요? 정면에서 본 파츠가 섞여 있으면 mixed라고 답해 주세요.', ['ok', 'mixed', 'unsure'], 'debug/numbered.webp');
+  // 소품을 붙일 곳: 기준 그림으로 믿을 만큼 가리지 못한 것은 답이 있어야 합격할 수 있다.
+  if (place) for (const is of place.attachIssues) {
+    const onlyNone = is.options.length === 1;
+    qs.push({
+      id: `attach_${is.part}`, type: 'attach', blocking: true, show: 'debug/reference.webp', options: is.options, guess: is.guess ? { [is.part]: is.guess } : undefined, answered: false,
+      ask: `${is.part}: ${is.why} debug/reference.webp와 기준 그림을 보고, answers.json의 attach에 { "${is.part}": "붙는 곳" } 꼴로 적어 주세요. ${onlyNone ? '이 소품 없이 리깅하려면 none이라고 적어 주세요. 꼭 있어야 하는 소품이면 이 소품이 또렷이 보이는 기준 그림으로 다시 실행하세요.' : `고를 수 있는 곳: ${is.options.join(', ')}. none은 이 소품을 리그에서 빼라는 뜻이에요.`}${is.guess ? ` 도구의 어림은 ${is.guess}예요. 그림을 보지 않고 어림을 그대로 적지 마세요.` : ''}`,
+    });
+  }
   if (place) for (const pl of place.placements) if (pl.source === 'heuristic' || pl.confidence < 0.62) {
     check(`place_${pl.part}`, `${pl.part}의 자리가 맞나요? 기준 그림에서 또렷이 찾지 못해 어림으로 놓았어요. 틀리면 answers.json의 nudge에 { "${pl.part}": { "dx": 0, "dy": 0, "scale": 1 } } 꼴로 옮길 값을 적어 주세요 (머리 파츠 그림의 px 단위).`, ['ok', 'wrong', 'unsure'], 'candidates/1/poses.webp');
   }
@@ -82,6 +92,7 @@ function answerTemplate(qs: Question[], answers: Answers): Answers {
   for (const q of qs) {
     if (q.type === 'name_parts' && q.guess) for (const [id, name] of Object.entries(q.guess)) if (t.parts![id] === undefined) t.parts![id] = name;
     if (q.type === 'choice' && t.checks![q.id] === undefined) t.checks![q.id] = 'unsure';
+    if (q.type === 'attach' && t.attach![q.id.slice(7)] === undefined) t.attach![q.id.slice(7)] = 'unsure';
   }
   return t;
 }
@@ -115,6 +126,16 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const name = o.name ?? input.name;
   const dir = o.out ?? join('out', name);
   await mkdir(dir, { recursive: true });
+  // 같은 폴더에 앞선 실행의 결과가 남아 있으면, 이번에 멈췄을 때 옛 합격 결과가 이번 것처럼 보인다. 시작할 때 모두 지운다.
+  // (입력으로 쓰는 parts 폴더, 답 파일은 지우지 않는다.)
+  const keep = new Set([o.answers, o.ref].filter((x): x is string => !!x).map(x => resolve(x)));
+  /** 리깅 결과와 보고서를 지운다. 리깅하지 않고 멈출 때도 부른다. */
+  const clearStale = async (): Promise<void> => {
+    for (const stale of ['candidates', 'compare.webp', 'attempts.jsonl', 'fix-guide', 'report.json', 'REPORT.md', 'questions.json', 'answers.template.json', 'anatomy.json', 'debug/reference.webp', 'debug/hands.webp']) {
+      if (!keep.has(resolve(join(dir, stale)))) await rm(join(dir, stale), { recursive: true, force: true });
+    }
+  };
+  await clearStale();
   const { split } = input;
   lap('split', t);
   log(`[run] 파츠 ${split.parts.length}개로 나눔`);
@@ -171,6 +192,24 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     dropped: split.dropped, warnings: split.warnings,
   }, null, 1));
 
+  const refPath = o.ref ?? input.autoRef;
+  const partsOut = names.parts.map(p => ({ id: p.id, name: p.name, role: p.role, confidence: +p.confidence.toFixed(2), why: p.why }));
+  const inputOut = { image: o.input, sha256: await sha256File(input.hashPath).catch(() => ''), size: [split.sheet.w, split.sheet.h], reference: refPath ?? null, mode: split.mode };
+  const hasHands = handParts.length > 0;
+
+  // 기준 그림이 없으면 리깅하지 않는다. 파츠가 좌우로 뒤집혔는지, 소품이 어디에 붙는지는 기준 그림과 견줘야 알 수 있다.
+  // 다른 질문에 답하게 한 뒤에야 알려 주면 헛일이 되므로 가장 먼저 본다.
+  if (!refPath) {
+    const verdict = '기준 그림(조립된 전신 그림)이 없어서 리깅을 시작하지 않았어요. 파츠가 좌우로 뒤집혀 그려졌는지, 모자나 소품이 어디에 붙는지는 기준 그림과 견줘야 확인할 수 있어요.';
+    const show = ['debug/numbered.webp'];
+    const report = { tool: 'madirig', version: await version(), status: 'needs_input', headline: '리깅하지 않음: 기준 그림이 필요함', name, verdict, input: inputOut, parts: partsOut, anatomy: { verdict: 'unknown' as const, hands_swapped: handsSwapped, items: [] }, fix_guide: null, show, next: ['조립된 전신 그림을 --ref로 주고 다시 실행하세요. 파츠 그림 이름이 <이름>_parts.png이면 같은 폴더의 <이름>_ref.png를 알아서 찾아요.', '기준 그림은 파츠 시트와 같은 캐릭터, 같은 옷, 같은 방향(오른쪽을 보는 모습)이어야 해요.'] };
+    await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
+    await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
+    log('[run] 기준 그림이 없어서 리깅하지 않고 멈춰요');
+    out({ status: 'needs_input', reason: 'REFERENCE_NEEDED', out: dir, message: verdict, show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
+    return EXIT.NEEDS_INPUT;
+  }
+
   // 답이 꼭 필요한지.
   const firstQs = buildQuestions(names, answers, null, askHands);
   const blocking = firstQs.filter(q => q.type === 'name_parts' && q.blocking && !q.answered);
@@ -187,27 +226,20 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const infos: PartInfo[] = names.parts.map(n => ({ piece: split.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! }));
   const analysis = analyze(infos);
   if (!analysis.torso) { out({ status: 'error', error: '몸통 파츠를 찾지 못했어요. answers.json의 parts에서 몸통 번호에 torso를 지정해 주세요.', show: [join(dir, 'debug', 'numbered.webp')] }); return EXIT.ERROR; }
-  const refPath = o.ref ?? input.autoRef;
 
   // 해부학 사전 검수: 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 본다. 통과하지 못하면 리깅하지 않는다.
   const limbIn = (kind: 'arm' | 'leg'): LimbInput[] => SIDES.flatMap(sd => {
     const lm = analysis[kind][sd], info = analysis.parts.get(`${kind}_${sd}`);
     return lm && info && !analysis.shared.has(`${kind}_${sd}`) ? [{ name: `${kind}_${sd}`, id: info.named.id, side: sd, landmarks: lm }] : [];
   });
-  const gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks);
-  const anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
-  await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
-  if (gate.verdict !== 'pass') {
+  /** 사전 검수를 통과하지 못했을 때: 답이 필요하면 needs_input으로, 정상이 아니면 blocked로 멈춘다. */
+  const stopAtGate = async (gate: AnatomyResult, anatomy: { verdict: AnatomyResult['verdict']; hands_swapped: boolean; items: AnatomyResult['items'] }, extraShow: string[]): Promise<number> => {
     // 모델과 답이 다르거나 다른 손을 기다리는 손도 물어본다.
     for (const i of gate.items) if (i.check === 'hand_side' && i.verdict === 'unknown') askHands.add(i.id);
     const firstQs = buildQuestions(names, answers, null, askHands);
-    // 앞선 실행의 리깅 결과가 남아 있으면 헷갈리니 지운다.
-    for (const stale of ['candidates', 'compare.webp', 'attempts.jsonl', 'fix-guide']) await rm(join(dir, stale), { recursive: true, force: true });
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 손 질문은 --no-ask로 건너뛸 수 없어요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(firstQs, answers), null, 1));
-    const partsOut = names.parts.map(p => ({ id: p.id, name: p.name, role: p.role, confidence: +p.confidence.toFixed(2), why: p.why }));
-    const inputOut = { image: o.input, sha256: await sha256File(input.hashPath).catch(() => ''), size: [split.sheet.w, split.sheet.h], reference: refPath ?? null, mode: split.mode };
-    const show = ['debug/hands.webp', 'debug/numbered.webp'];
+    const show = [...(hasHands ? ['debug/hands.webp'] : []), 'debug/numbered.webp', ...extraShow];
     if (gate.verdict === 'unknown') {
       const need = gate.items.filter(i => i.blocking && i.verdict === 'unknown');
       const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${need.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 ${o.noVision ? '' : '손 인식 모델이 가리지 못했거나 답과 달라서 '}눈 확인 답이 필요해요.`;
@@ -220,27 +252,68 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     }
     const bad = gate.items.filter(i => i.blocking && i.verdict === 'fail');
     const handWrong: HandWrong[] = bad.filter(i => i.code === 'HAND_WRONG_SIDE').map(i => ({ part: i.part, id: i.id, is: i.measured.side as 'right' | 'left', by: String(i.measured.source ?? 'answer') }));
-    const guide = await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
-    const verdict = `해부학 사전 검수에서 떨어져 리깅을 하지 않았어요. ${bad.map(i => `${i.part}: ${i.why}`).join(' ')}`;
-    const report = { tool: 'madirig', version: await version(), status: 'blocked', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: guide, show: guide ? [...show, guide.file] : show, next: [guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.', '눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.'] };
+    // 그림이 보는 쪽이 문제면 (시트가 왼쪽을 보거나, 시트와 기준 그림이 서로 반대쪽을 봄) 다시 그릴 일이 아니라 입력을 뒤집을 일이다.
+    // 이때 나온 다른 불합격은 뒤집은 뒤에 다시 봐야 하므로, 요청서를 내지 않는다.
+    const facing = bad.filter(i => i.code === 'FACING_LEFT' || i.code === 'REF_FACING_MISMATCH');
+    const guide = facing.length ? null : await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
+    const verdict = `해부학 사전 검수에서 떨어져 리깅을 하지 않았어요. ${(facing.length ? facing : bad).map(i => `${i.part}: ${i.why}`).join(' ')}`;
+    const next: string[] = [];
+    if (facing.some(i => i.code === 'FACING_LEFT')) next.push('왼쪽을 보는 시트예요. 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집은 뒤(한쪽만 뒤집으면 안 돼요) 다시 실행하세요. 그러면 오른쪽을 보는 캐릭터로 리깅돼요.');
+    else if (facing.length) next.push('파츠 시트와 기준 그림이 서로 반대쪽을 보고 있어요. 오른쪽을 보는 그림은 그대로 두고, 왼쪽을 보는 그림만 좌우로 뒤집어 다시 실행하세요. 파츠를 다시 그릴 필요는 없어요.');
+    if (facing.length && bad.length > facing.length) next.push('다른 불합격 항목은 그림을 뒤집은 뒤에 다시 검수해요.');
+    if (!facing.length) next.push(guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.');
+    if (!facing.length && bad.some(i => i.check === 'hand_side')) next.push('눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.');
+    const report = { tool: 'madirig', version: await version(), status: 'blocked', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: guide, show: guide ? [...show, guide.file] : show, next };
     await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
     await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
     log('[run] 해부학 사전 검수 불합격: 리깅하지 않아요');
     out({ status: 'blocked', reason: 'ANATOMY_FAILED', out: dir, message: verdict, anatomy: bad.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), fix_guide: guide ? join(dir, guide.file) : null, show: report.show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
     return EXIT.BLOCKED;
-  }
-  let place: PlaceResult;
-  if (refPath) {
-    log(`[run] 기준 그림 ${refPath}에서 파츠 자리 찾는 중`);
-    const refRaster = await readRaster(refPath);
-    const ref = prepareRef(refRaster);
-    place = placeWithReference(analysis, ref, answers.attach ?? {}, m => log(`[ref] ${m}`));
+  };
+
+  // 1) 그림만으로 볼 수 있는 것: 손 좌우, 팔꿈치가 꺾인 방향, 발끝 방향, 보는 쪽.
+  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks);
+  let anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
+  await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
+  if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, []);
+
+  // 2) 기준 그림에서 파츠 자리를 찾고, 파츠마다 기준 그림과 같은 방향인지 견준다.
+  log(`[run] 기준 그림 ${refPath}에서 파츠 자리 찾는 중`);
+  const refRaster = await readRaster(refPath);
+  const ref = prepareRef(refRaster);
+  // 답 파일의 attach에서 아직 답하지 않은 칸(unsure, 빈칸)은 뺀다.
+  const attach: Record<string, string> = {};
+  for (const [k, v] of Object.entries(answers.attach ?? {})) if (v && v !== 'unsure' && v !== '?') attach[k] = v;
+  const place: PlaceResult = placeWithReference(analysis, ref, attach, m => log(`[ref] ${m}`));
+  {
     // 기준 그림에서 찾은 자리를 눈으로 확인하는 그림. 앞에 그려지는 파츠가 위에 오게 그린다.
     const seen = Object.entries(place.found).filter(([n]) => (place.matches[n]?.score ?? 0) >= 0.6 && analysis.parts.has(n));
     const backToFront = ['hair_back', 'leg_L', 'leg_R', 'torso', 'head', 'hand_L', 'hand_R'];
     seen.sort((x, y) => (backToFront.indexOf(x[0]) < 0 ? 50 : backToFront.indexOf(x[0])) - (backToFront.indexOf(y[0]) < 0 ? 50 : backToFront.indexOf(y[0])));
     await writeWebp(join(dir, 'debug', 'reference.webp'), referenceOverlay(refRaster, seen.map(([n, xf]) => ({ piece: analysis.parts.get(n)!.piece, xf, label: String(analysis.parts.get(n)!.named.id) }))), 84);
-  } else place = placeWithoutReference(analysis);
+  }
+  if (place.ctx) {
+    const tDir = Date.now();
+    let direction = directionGate(analysis, place.ctx, m => log(`[dir] ${m}`));
+    const torsoDir = direction.find(d => d.part === 'torso');
+    const torsoBad = torsoDir && needsFacingCheck(torsoDir) ? torsoDir : undefined;
+    if (torsoBad) {
+      // 몸통이 뒤집혀 보이거나, 기준 그림에서 몸통을 찾지 못했다. 몸통만 뒤집혀 그려진 것인지, 기준 그림이 시트와 반대쪽을 보고 있는 것인지 가린다:
+      // 기준 그림을 좌우로 뒤집어 다시 견줬을 때 몸통이 맞고 뒤집힌 파츠가 하나도 없으면, 그림은 멀쩡하고 보는 쪽만 반대다.
+      // (실제 그림에서는 반대쪽을 보는 기준 그림에서 몸통을 아예 찾지 못해 "뒤집힘"이 아니라 "가릴 수 없음"으로 나오기도 한다.)
+      log('[dir] 몸통이 기준 그림과 맞지 않아, 기준 그림이 반대쪽을 보고 있는 것은 아닌지 확인하는 중');
+      const place2 = placeWithReference(analysis, prepareRef(mirrorRaster(refRaster)), attach);
+      const dir2 = place2.ctx ? directionGate(analysis, place2.ctx) : [];
+      if (referenceFacesOtherWay(dir2)) {
+        direction = [{ part: 'torso', id: torsoBad.id, verdict: 'fail', code: 'REF_FACING_MISMATCH', asDrawn: torsoBad.asDrawn, mirrored: torsoBad.mirrored, why: `파츠 시트와 기준 그림이 서로 반대쪽을 보고 있어요. 기준 그림을 좌우로 뒤집어 견주면 ${dir2.filter(d => d.verdict === 'pass').map(d => d.part).join(', ')} 파츠가 그대로 맞아요. 파츠가 잘못 그려진 것이 아니에요.` }];
+      }
+    }
+    lap('direction', tDir);
+    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN });
+    anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
+    await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
+    if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp']);
+  }
   // 답 파일의 미세 이동.
   for (const [part, n] of Object.entries(answers.nudge ?? {})) {
     const pl = place.placements.find(p => p.part === part);
@@ -251,6 +324,21 @@ export async function cmdRun(o: RunOptions): Promise<number> {
 
   // 눈 확인 상태.
   const qs = buildQuestions(names, answers, place, askHands);
+  // 3) 소품을 붙일 곳을 믿을 만큼 가리지 못했으면 묻는다. 엉뚱한 데 붙은 채로 합격이 나가면 안 된다.
+  //    --no-ask면 어림대로 끝까지 가되, 합격으로 치지 않는다.
+  const attachOpen = place.attachIssues;
+  if (attachOpen.length && !o.noAsk) {
+    await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: qs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. attach의 unsure를 붙는 곳 이름으로 바꿔 주세요.' }, null, 1));
+    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(qs, answers), null, 1));
+    const verdict = `소품을 어디에 붙일지 기준 그림으로 가리지 못해 리깅을 시작하지 않았어요. ${attachOpen.map(i => `${i.part}: ${i.why}`).join(' ')}`;
+    const show = ['debug/reference.webp', 'debug/numbered.webp'];
+    const report = { tool: 'madirig', version: await version(), status: 'needs_input', headline: '리깅하지 않음: 소품을 붙일 곳에 답이 필요함', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: null, show, attach: attachOpen, next: ['debug/reference.webp(기준 그림에서 찾은 파츠 자리)와 기준 그림을 보고, questions.json의 attach 질문에 답해 answers.json으로 저장한 뒤 --answers로 다시 실행하세요.', '소품 없이 리깅하려면 그 소품에 none이라고 적어 주세요.'] };
+    await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
+    await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
+    log('[run] 소품을 붙일 곳에 답이 필요해서 멈춰요');
+    out({ status: 'needs_input', reason: 'ATTACH_UNSURE', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), attach: attachOpen.map(i => ({ part: i.part, code: i.code, guess: i.guess, options: i.options, why: i.why })), show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
+    return EXIT.NEEDS_INPUT;
+  }
   const choice = qs.filter(q => q.type === 'choice');
   const eyeFailed: string[] = [];
   if (answers.checks?.view === 'mixed') eyeFailed.push('시점이 다른 파츠가 섞여 있다고 답함');
@@ -267,7 +355,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
-    eye: { pending: pending.length, failed: eyeFailed }, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     progress: m => log(`[solve] ${m}`),
   });
   const solved: SolveResult = solver.solve();
@@ -288,7 +376,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const r: SolvedRig = solved.rigs[i], id = i + 1, cdir = join(dir, 'candidates', String(id));
     await mkdir(cdir, { recursive: true });
     r.built.rig.source = { image: o.input, sha256: sha, size: [split.sheet.w, split.sheet.h], ...(refPath ? { reference: refPath } : {}) };
-    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: gate.verdict, parts: partHashes, attach: answers.attach ?? {} };
+    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: gate.verdict, parts: partHashes, attach };
     await writeFile(join(cdir, 'rig.json'), JSON.stringify(r.built.rig));
     await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, pass: r.pass, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
     if (!o.noPreview) {

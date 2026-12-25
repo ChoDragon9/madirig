@@ -29,7 +29,8 @@ export interface LimbLandmarks {
   dist: Candidate[];
   /** 굽는 자리에서의 폭. */
   bendWidth: number;
-  foot?: { heel: [number, number]; toe: [number, number]; soleY: number; length: number; forward: 1 | -1 };
+  /** forward: 발끝이 향한 쪽 (화면 오른쪽 +1, 왼쪽 -1). lean: 그 판단이 얼마나 또렷한지. 정강이 가운데선에서 발끝 쪽과 뒤꿈치 쪽으로 나온 길이의 차를 발 길이로 나눈 값 (0이면 좌우가 같은 발). */
+  foot?: { heel: [number, number]; toe: [number, number]; soleY: number; length: number; forward: 1 | -1; lean: number };
   notes: string[];
 }
 
@@ -178,7 +179,8 @@ export function limbLandmarks(part: PartPiece, kind: 'arm' | 'leg', extraLength 
     const heelT = argExt(forward > 0 ? p.lo : p.hi, Math.round(L * 0.86), L - 1, (forward > 0 ? -1 : 1) as 1 | -1);
     const toe = profilePoint(p, toeT, toeS), heel = profilePoint(p, heelT, heelS);
     const sole = profilePoint(p, L - 1);
-    foot = { heel, toe, soleY: Math.max(sole[1], toe[1], heel[1]), length: footLen, forward: (p.vx * forward >= 0 ? 1 : -1) as 1 | -1 };
+    const lean = Math.abs((hi - shinMid) - (shinMid - lo)) / Math.max(1, footLen);
+    foot = { heel, toe, soleY: Math.max(sole[1], toe[1], heel[1]), length: footLen, forward: (p.vx * forward >= 0 ? 1 : -1) as 1 | -1, lean };
     // 발목: 발 위쪽에서 가장 잘록한 곳. 장화처럼 발목이 가려져 있으면 장화 윗단 아래에서 가장 잘록한 곳.
     let a0 = Math.round(clamp(L - 1 - footLen * 1.15, L * 0.55, L - 6));
     const a1 = Math.round(clamp(tf - footLen * 0.12, a0 + 2, L - 3));

@@ -66,6 +66,10 @@ export interface SolveOptions {
   maxRefine: number;
   /** 눈 확인에서 나온 문제와 남은 질문 수. */
   eye: { pending: number; failed: string[] };
+  /** 붙일 곳을 믿을 만큼 가리지 못했는데 답도 없는 소품들 (한 줄 설명). 하나라도 있으면 합격으로 치지 않는다. */
+  attachOpen?: string[];
+  /** 답 파일이 일부러 리그에서 뺀 소품 (attach가 none). 이 밖의 소품이 리그에 들어가지 못했으면 합격으로 치지 않는다. */
+  dropped?: string[];
   /** 기준 그림에서 잰 파츠 중심 (몸통 시트 좌표). 닮음 검사에 쓴다. */
   refCentres?: Record<string, [number, number]>;
   progress?: (msg: string) => void;
@@ -435,6 +439,14 @@ export class Solver {
         items.push({ key: 'reference', label: '기준 그림과 닮음', value: sim.toFixed(2), pass: sim >= 0.8, kind: 'info', detail: `기준 그림에서 찾은 파츠 중심과의 거리 (몸통 길이 대비): ${errs.join(', ')}. 기준 그림은 자세가 달라서 알림만 해요.` });
       }
     }
+    // 소품을 붙일 곳: 어림으로 붙였거나 붙이지 못한 소품이 있으면 합격이 아니다.
+    const open = [...(this.opt.attachOpen ?? [])];
+    // 자리 찾기가 놓쳤더라도, 리그에 들어가지 못한 소품이 있으면 여기서 한 번 더 막는다.
+    for (const u of built.unplaced) {
+      if (this.opt.analysis.parts.get(u)?.named.role !== 'prop' || (this.opt.dropped ?? []).includes(u) || open.some(o => o.startsWith(`${u}:`))) continue;
+      open.push(`${u}: 붙일 곳이 없어 리그에 들어가지 못했어요.`);
+    }
+    if (open.length) items.push({ key: 'attach', label: '소품을 붙일 곳', value: `확인 안 됨 ${open.length}건`, pass: false, kind: 'fail', code: 'ATTACH_UNSURE', detail: `${open.join(' / ')} answers.json의 attach에 붙는 곳을 적으면 확인됨으로 바뀌어요.` });
     // 눈 확인.
     const eye = this.opt.eye;
     if (eye.failed.length) items.push({ key: 'eye', label: '눈 확인', value: `문제 ${eye.failed.length}건`, pass: false, kind: 'fail', code: 'EYE_CHECK_FAILED', detail: eye.failed.join(' / ') });
