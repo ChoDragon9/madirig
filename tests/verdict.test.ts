@@ -1,7 +1,8 @@
 // 공통 틀: 오류, 경고, 묻기, 알림을 모아 합격, 확인 필요, 불합격, 판정 못 함으로 정하는 곳.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CheckLine, Limit, checkLine, judge, lookId, verdictRank } from '../src/core/verdict.js';
+import { CheckLine, EXCUSABLE, Limit, checkLine, judge, lookId, verdictRank } from '../src/core/verdict.js';
+import { MOTION_RULES, RULE_IDS } from '../src/motion/rules.js';
 import { MAX_SCREEN_HEIGHT, VISIBLE_PX, toScreenPx, unitsPerScreenPx } from '../src/core/screen.js';
 
 const sourced: Limit = { value: 1, unit: 'px', about: '테스트', source: '정의' };
@@ -58,9 +59,26 @@ test('옛 답으로 새 리그를 통과시키지 못한다: 잰 값, 자리, �
   assert.match(lookId(w), /^look_다1_앞쪽-어깨_[0-9a-z]{8}$/);
 });
 
+test('줄이 하나도 없거나 꼭 있어야 하는 검사의 줄이 빠지면 합격이 아니라 판정 못 함이다', () => {
+  assert.equal(judge([]).verdict, 'unjudged');
+  const ok = line({ pass: true }); assert.equal(judge([ok], {}, ['다1']).verdict, 'pass');
+  const j = judge([ok], {}, ['다1', '라2']); assert.equal(j.verdict, 'unjudged'); assert.deepEqual(j.unjudged.map(l => l.id), ['라2']);
+  assert.equal(judge([line()], {}, ['라2']).verdict, 'fail', '오류가 있으면 불합격이 먼저다');
+});
+
+test('푸는 곳이 따로 있는 줄(소품 붙일 곳, 눈 확인)은 그 줄에 ok라고 적어도 풀리지 않는다', () => {
+  const l = line({ id: '차9', grade: 'ask', settledAt: 'checks' }); assert.equal(judge([l], { [lookId(l)]: 'ok' }).verdict, 'review');
+});
+
 test('적어 둔 까닭으로 봐준 것은 막지 않지만 목록에 남는다', () => {
-  const j = judge([line({ allowed: '마법으로 떠 있음' })]);
+  const j = judge([line({ id: '아3', allowed: '마법으로 떠 있음' })]);
   assert.equal(j.verdict, 'pass'); assert.equal(j.allowed.length, 1);
+});
+
+test('봐줄 수 있는 번호가 아니면 까닭을 달아도 봐주지 않는다', () => {
+  for (const id of ['사4', '다1', '라2']) { const j = judge([line({ id, allowed: '일부러 그랬음' })]); assert.equal(j.verdict, 'fail', id); assert.equal(j.allowed.length, 0); }
+  // 동작 쪽 규칙표에서 봐주는 이름이 있는 번호와 같은 목록이어야 한다.
+  assert.deepEqual(RULE_IDS.filter(id => 'allow' in MOTION_RULES[id]).sort(), [...EXCUSABLE].sort());
 });
 
 test('좋은 결과가 앞에 온다', () => {

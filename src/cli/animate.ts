@@ -20,7 +20,8 @@ import { validateSetup } from '../motion/setup.js';
 import { Motion } from '../motion/format.js';
 import { motionGrid, motionStrips, overlapSheet, setupPicture } from '../render/motion.js';
 import { cmdRun, RunOptions } from './run.js';
-import { loadRig } from './rigfile.js';
+import { openRig, rigFaults } from './rigfile.js';
+import { Verdict, verdictRank } from '../core/verdict.js';
 import { motionReport, AnimateSummary } from './motionreport.js';
 import { readMotionFile } from './motionfile.js';
 import { EXIT, log, out, version } from './main.js';
@@ -76,7 +77,8 @@ async function findRig(o: AnimateOptions): Promise<{ rig: string } | { code: num
   let shown = ''; const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((t: string) => { shown += t; return true; }) as typeof process.stdout.write;
   let code: number; try { code = await cmdRun({ ...o.run, input: o.input, out: dir, name, noPreview: o.noPreview }); } finally { process.stdout.write = write; }
-  if (code !== EXIT.OK && code !== EXIT.BELOW) { process.stdout.write(shown); return { code }; }
+  // 확인 필요(5)와 판정 못 함(6)은 리그가 있으니 동작을 입혀 보되, 결과도 합격이라고 하지 않는다.
+  if (code !== EXIT.OK && code !== EXIT.BELOW && code !== EXIT.REVIEW && code !== EXIT.UNJUDGED) { process.stdout.write(shown); return { code }; }
   const rig = join(dir, 'candidates', String(o.candidate), 'rig.json');
   if (!await isFile(rig)) throw new Error(`${o.candidate}번째 안이 없어요. run이 낸 안의 수를 넘었어요.`);
   return { rig };
@@ -85,7 +87,7 @@ async function findRig(o: AnimateOptions): Promise<{ rig: string } | { code: num
 export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   if (o.name !== undefined && !/^[\w가-힣-]+$/.test(o.name)) throw new Error(`이름은 글자, 숫자, _, -만 쓸 수 있어요: ${o.name}`);
   const found = await findRig(o); if ('code' in found) return found.code;
-  const t0 = Date.now(), base = await loadRig(found.rig), meta = (base.meta ?? {}) as Record<string, unknown>;
+  const t0 = Date.now(), base = await openRig(found.rig), meta = (base.meta ?? {}) as Record<string, unknown>;
   if (meta.anatomy !== 'pass') {
     out({ status: 'blocked', reason: 'ANATOMY_NOT_CHECKED', message: '이 리그에는 손과 팔의 방향을 검수했다는 기록이 없어서 동작을 입히지 않아요. 파츠 그림으로 madirig run을 다시 돌려 주세요.', rig: found.rig });
     return EXIT.BLOCKED;
@@ -159,11 +161,15 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
     shown.unshift(join(dir, 'motions.webp'), join(dir, 'overlaps.webp'));
   }
 
+  // 리그의 판정. 판정이 적히기 전의 리그는 합격이라고 하지 않는다.
+  // run이 적어 둔 판정과, 지금 이 파일을 다시 잰 것 가운데 나쁜 쪽을 쓴다.
+  const faults = rigFaults(base, images), madeVerdict: Verdict = meta.verdict === 'pass' || meta.verdict === 'review' || meta.verdict === 'fail' ? meta.verdict : 'unjudged';
+  const rigVerdict = [madeVerdict, faults.some(l => !l.unjudged) ? 'fail' as const : faults.length ? 'unjudged' as const : 'pass' as const].sort((p, q) => verdictRank(q) - verdictRank(p))[0];
   // 경고와 묻기에 대한 답. run의 답 파일과 같은 파일의 checks에 적는다.
   const answers = o.run.answers ? ((await readJson(o.run.answers)) as { checks?: Record<string, unknown> }).checks ?? {} : {};
   const looks = looksOf(set, clips, JSON.stringify([seal, x.rig.bones.length])), judged = judge(set, looks, answers);
   const summary: AnimateSummary = {
-    tool: 'madirig', version: ver, name, style, main, guessed: x.guessed, rig: { file: found.rig, candidate: meta.candidate as number | undefined, score: meta.score as number | undefined, pass: meta.pass !== false },
+    tool: 'madirig', version: ver, name, style, main, guessed: x.guessed, rig: { file: found.rig, candidate: meta.candidate as number | undefined, score: meta.score as number | undefined, pass: rigVerdict === 'pass', verdict: rigVerdict },
     notes: x.notes, weapons: x.rig.weapons ?? [], springs: (x.rig.springs ?? []).map(s => s.name), faces: x.rig.faces ?? [],
     files: { character: `game/${name}.json`, image: `game/${name}.webp`, player: 'game/madirig-player.mjs', script: 'game/madirig-player.js', demo: 'demo.html', setup: 'setup.json' },
     size: { atlas: pk.data.imageSize, json: JSON.stringify(pk.data).length, image: atlas.length, player: bundle.esm.length }, clips, motions: reports, whole: set.whole, verdict: judged.verdict, looks: judged.open, problems: judged.problems,
@@ -171,14 +177,14 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await writeFile(join(dir, 'motion-report.json'), JSON.stringify({ ...summary, clips: clips.map(c => ({ name: c.name, title: c.title, seconds: c.frames / c.fps, loop: c.loop, events: c.events ?? [], speed: c.speed, travel: c.travel })) }, null, 1));
   await writeFile(join(dir, 'MOTION.md'), motionReport(summary));
   if (judged.open.length) await writeFile(join(dir, 'answers.template.json'), JSON.stringify({ checks: { ...answers, ...Object.fromEntries(judged.open.map(l => [l.id, 'unsure'])) } }, null, 1));
-  const failed = reports.filter(r => r.result === 'fail'), badWhole = openLines(set.whole).filter(c => c.grade === 'error'), status = judged.verdict === 'fail' || !summary.rig.pass ? 'below' : judged.verdict === 'review' ? 'review' : 'ok';
+  const failed = reports.filter(r => r.result === 'fail'), badWhole = openLines(set.whole).filter(c => c.grade === 'error'), verdict = [judged.verdict, rigVerdict].sort((p, q) => verdictRank(q) - verdictRank(p))[0], status = { pass: 'ok', review: 'review', unjudged: 'unjudged', fail: 'below' }[verdict];
   const allowed = reports.flatMap(r => r.checks.filter(c => c.allowed !== undefined).map(c => ({ motion: r.name, check: `${c.id} ${c.label}`, why: c.allowed })));
   out({
     status, out: dir, character: join(game, `${name}.json`), demo: join(dir, 'demo.html'), style, guessed: x.guessed, motions: clips.map(c => c.name),
     failed: [...failed.map(r => ({ motion: r.name, checks: openLines(r.checks).filter(c => c.grade === 'error').map(lineText) })), ...(badWhole.length ? [{ motion: null, checks: badWhole.map(lineText) }] : []), ...judged.problems.map(l => ({ motion: l.motion, checks: [`그림을 보고 문제가 있다고 답함: ${l.title}`] }))],
     look: judged.open.map(l => ({ id: l.id, motion: l.motion, checks: l.lines })), ...(judged.open.length ? { answer_template: join(dir, 'answers.template.json'), how: 'overlaps.webp, strips.webp, motions.webp를 보고 checks의 값을 ok, problem, unsure 중 하나로 고친 뒤 --answers로 넘겨 다시 실행하세요.' } : {}), allowed,
-    rig: { score: summary.rig.score ?? null, pass: summary.rig.pass }, notes: x.notes.map(n => n.message), show: shown, report: join(dir, 'MOTION.md'), setup: join(dir, 'setup.json'),
+    rig: { score: summary.rig.score ?? null, pass: summary.rig.pass, verdict: rigVerdict, ...(faults.length ? { faults: faults.map(l => ({ id: l.id, label: l.label, where: l.where ?? '', text: l.text })) } : {}) }, notes: x.notes.map(n => n.message), show: shown, report: join(dir, 'MOTION.md'), setup: join(dir, 'setup.json'),
   });
-  return status === 'ok' ? EXIT.OK : status === 'review' ? EXIT.REVIEW : EXIT.BELOW;
+  return { pass: EXIT.OK, review: EXIT.REVIEW, unjudged: EXIT.UNJUDGED, fail: EXIT.BELOW }[verdict];
 }
 export type { Rig };

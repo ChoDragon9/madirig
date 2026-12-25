@@ -13,7 +13,7 @@ import { cmdAnimate } from './animate.js';
 import { cmdMotionImport, cmdMotionList } from './motion.js';
 import { SCHEMAS } from './schema.js';
 
-export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4, REVIEW: 5 } as const;
+export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4, REVIEW: 5, UNJUDGED: 6 } as const;
 
 export async function version(): Promise<string> {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -45,7 +45,7 @@ const HELP = `madirig <명령> [옵션]
   handside <손 그림> [--axis 도]        손 그림 한 장이 오른손인지 왼손인지 손 인식 모델로 가린다
       --axis는 손목에서 손끝으로 가는 방향 (0 오른쪽, 90 아래, 270 위). 없으면 윤곽에서 찾는다
   split <파츠 이미지> [--out 폴더]      파츠만 나누고 번호 그림을 낸다
-  check <rig.json>                      리그 파일의 구조, 웨이트, 가동 범위, 굽힘 변형을 검사한다
+  check <rig.json> [--answers 답.json]  리그 파일의 뼈, 숫자, 웨이트, 굽힌 메시, 검사한 각도, 가만히 세운 그림을 검사한다
   preview <rig.json> [--out 파일.webp] [--poses 파일.webp]  리그의 동작 미리보기를 만든다
   export <rig.json> --format joints|bones  관절 자리(입력 그림 px)나 뼈 위치를 내보낸다
   doctor                                실행 환경을 점검한다
@@ -53,7 +53,9 @@ const HELP = `madirig <명령> [옵션]
   explain <문제 코드>                   문제 코드의 뜻과 고치는 법
   --version
 
-종료 코드: 0 합격한 안이 있음, 2 안은 냈지만 합격선 미달 (animate는 리그나 동작이 기준 아래), 3 비서의 답이나 기준 그림이 필요함 (리깅 안 함),
+종료 코드: 0 합격한 안이 있음, 2 안은 냈지만 불합격 (animate는 리그나 동작이 기준 아래),
+           5 오류는 없지만 그림을 보고 답해야 합격 (확인 필요), 6 재지 못한 검사가 있음 (판정 못 함),
+           3 비서의 답이나 기준 그림이 필요함 (리깅 안 함),
            4 해부학 사전 검수 불합격 (손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향이라 리깅 안 함), 1 오류
 `;
 
@@ -124,7 +126,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'handside':
         return await cmdHandside(args.positional[0], str(args.options.axis) !== undefined ? num(args.options.axis, 270) : undefined);
       case 'check':
-        return await cmdCheck(args.positional[0]);
+        return await cmdCheck(args.positional[0], str(args.options.answers));
       case 'preview':
         return await cmdPreview(args.positional[0], str(args.options.out), str(args.options.poses), num(args.options.width, 340), num(args.options.height, 440));
       case 'export':

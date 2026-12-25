@@ -13,6 +13,9 @@ const EAR: RGBA = [150, 80, 60, 255];
 const RED: RGBA = [200, 60, 50, 255];
 const STICK: RGBA = [120, 60, 160, 255];
 
+/** 인형의 눈 확인 질문에 모두 "괜찮다"고 답한 것. 답하지 않은 질문이 있으면 합격이 아니라 확인 필요(종료 코드 5)다. */
+export const SEEN = { hair: 'ok', view: 'ok', place_hair_back: 'ok' } as const;
+
 /** 파츠 이름. 시트에서 왼쪽에 그린 팔, 손, 다리가 앞쪽(R)이다. */
 export type PuppetPart = 'head' | 'hair_front' | 'hair_back' | 'torso' | 'arm_R' | 'arm_L' | 'hand_R' | 'hand_L' | 'leg_R' | 'leg_L' | 'prop' | 'hat';
 
@@ -20,6 +23,8 @@ export interface PuppetOptions {
   size?: number;
   /** 앞쪽 팔의 둥근 위쪽 끝을 잘라 낸다 (망가뜨린 입력). */
   cutArmTop?: boolean;
+  /** 두 손의 손목을 팔 끝보다 가늘게 그린다 (손을 팔보다 작게 그린 시트). */
+  smallHands?: boolean;
   /** 앞쪽 손의 손목을 가늘게 만든다 (폭이 안 맞는 입력). */
   thinWrist?: boolean;
   /** 앞쪽 손의 살색을 다르게 칠한다 (색이 안 맞는 입력). */
@@ -113,15 +118,16 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
   } else if (name === 'hand_R' || name === 'hand_L') {
     // 손: 손목 그루터기와 주먹
     const x = first ? 740 : 860;
-    const wristW = first && opts.thinWrist ? 22 : 36;
+    // 손목은 팔 끝(폭 52)과 폭이 거의 같다. 맨살끼리 만나는 손목에 계단이 있으면 맞는 그림이 아니다.
+    const wristW = first && opts.thinWrist ? 22 : opts.smallHands ? 36 : 50, fist = opts.smallHands ? 30 : 37;
     // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
     const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
-    capO(x, 420, x, 462, wristW); dotO(x, 492, 30);
-    if (opts.thumbs) dotO(x + 30, 478, 13);
-    dot(x, 492, 30, skin); cap(x, 420, x, 462, wristW, skin);
-    if (opts.thumbs) dot(x + 30, 478, 13, skin);
+    capO(x, 420, x, 462, wristW); dotO(x, 492, fist);
+    if (opts.thumbs) dotO(x + fist, 478, 13);
+    dot(x, 492, fist, skin); cap(x, 420, x, 462, wristW, skin);
+    if (opts.thumbs) dot(x + fist, 478, 13, skin);
     // 그루터기 끝은 평평하게
-    for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 30) * S, yy * S, (x + 30) * S, yy * S, 2 * S, KEY);
+    for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 36) * S, yy * S, (x + 36) * S, yy * S, 2 * S, KEY);
   } else if (name === 'leg_R' || name === 'leg_L') {
     // 다리: 살색 다리와 장화
     const x = first ? 430 : 600;
@@ -201,7 +207,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, wideSleeves: opts.wideSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, smallHands: opts.smallHands, wideSleeves: opts.wideSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;

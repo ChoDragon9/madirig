@@ -1,5 +1,6 @@
 // 바. 자세와 관절 각도. 자르기 전에 받은 동작과 그려진 자세를 함께 본다. 파일 입출력 없음.
 import { normDeg } from '../player/rig.js';
+import { contacts } from './check-gait.js';
 import type { FitResult } from './fit.js';
 import { SIDES } from './format.js';
 import { JointAngles, jointLabel, jointTrack } from './human.js';
@@ -9,7 +10,7 @@ import { MOTION_LIMITS as L, MOTION_MEASURES as Q, MotionLimitKey } from './rule
 
 type Fitted = Pick<FitResult, 'asked' | 'stats' | 'knee'>;
 /** 관절마다 [넘으면 경고하는 기준, 어느 쪽]. */
-const RANGE: Array<[string, MotionLimitKey, 1 | -1]> = [['elbow', 'elbowFlex', 1], ['knee', 'kneeFlex', 1], ['hip', 'hipFlex', 1], ['hip', 'hipBack', -1], ['shoulder', 'shoulderUp', 1], ['ankle', 'ankleUp', 1], ['ankle', 'ankleDown', -1], ['neck', 'neck', 1], ['neck', 'neck', -1], ['trunk', 'trunkFront', 1], ['trunk', 'trunkBack', -1]];
+const RANGE: Array<[string, MotionLimitKey, 1 | -1]> = [['elbow', 'elbowFlex', 1], ['knee', 'kneeFlex', 1], ['hip', 'hipFlex', 1], ['hip', 'hipBack', -1], ['shoulder', 'shoulderUp', 1], ['ankle', 'ankleUp', 1], ['ankle', 'ankleLoaded', 1], ['ankle', 'ankleDown', -1], ['neck', 'neck', 1], ['neck', 'neck', -1], ['trunk', 'trunkFront', 1], ['trunk', 'trunkBack', -1]];
 
 /** 때리거나 던지는 동작인지. 이벤트에 적힌 것만 본다. */
 export const strikes = (p: Probe): boolean => !!p.clip.events?.some(e => e.name === 'hit' || e.name === 'throw');
@@ -20,13 +21,17 @@ export function checkPose(cx: CheckContext, p: Probe, out: Lines, fit?: Fitted):
   if (asked && fit?.knee) for (const s of SIDES) fit.knee[s]?.forEach((v, f) => { if (asked[f]) asked[f][`knee_${s}`] = v; });
   // 받은 동작은 프레임마다, 그려진 자세는 프레임 사이까지 본다.
   const views: Array<{ who: string; track: JointAngles[]; per: number }> = [...(asked ? [{ who: '받은 동작', track: asked, per: 1 }] : []), { who: '그려진 자세', track: drawn, per: sub }];
-  const scan = (pick: (a: JointAngles, joint: string) => number | null, joints: (k: string) => boolean): { v: number; where: string; who: string; k: string } => {
+  const on = contacts(cx, p).on;
+  /** 그때 그 다리의 발이 바닥을 딛고 있는지. i는 프레임 사이까지 센 때. */
+  const planted = (joint: string, i: number): boolean => { const s = joint.endsWith('_L') ? 'L' : 'R'; return !!on[s][Math.min(on[s].length - 1, i)]; };
+  const scan = (pick: (a: JointAngles, joint: string, i: number) => number | null, joints: (k: string) => boolean): { v: number; where: string; who: string; k: string } => {
     let best = { v: -1e9, where: '', who: '', k: '' };
-    for (const w of views) w.track.forEach((a, i) => { for (const k of Object.keys(a)) if (joints(k)) { const v = pick(a, k); if (v !== null && v > best.v + 0.05) best = { v, where: `${jointLabel(k)} ${Math.round(i / w.per)}프레임`, who: w.who, k }; } });
+    for (const w of views) w.track.forEach((a, i) => { for (const k of Object.keys(a)) if (joints(k)) { const v = pick(a, k, i * (sub / w.per)); if (v !== null && v > best.v + 0.05) best = { v, where: `${jointLabel(k)} ${Math.round(i / w.per)}프레임`, who: w.who, k }; } });
     return best;
   };
   // 바1: 사람이 움직일 수 있는 범위. 넘은 것이 여럿이면 가장 많이 넘은 것을 앞에 적는다.
-  const over = RANGE.map(([j, key, dir]) => ({ key, ...scan((a, k) => a[k] * dir - L[key].value, k => k.split('_')[0] === j) })).filter(q => q.v > 0.05).sort((a, b) => b.v - a.v);
+  const over = RANGE.map(([j, key, dir]) => ({ key, // 발목은 디딘 때와 뗀 때의 한계가 다르다. 체중이 실리면 더 굽는다.
+    ...scan((a, k, i) => (j === 'ankle' && dir > 0 && planted(k, i) !== (key === 'ankleLoaded') ? null : a[k] * dir - L[key].value), k => k.split('_')[0] === j) })).filter(q => q.v > 0.05).sort((a, b) => b.v - a.v);
   if (over.length) out.put('바1', false, 'warn', over[0].v, over.slice(0, 3).map(q => `${q.who}의 ${q.where.split(' ').slice(0, -1).join(' ')} ${(L[q.key].value + q.v).toFixed(0)}도 (${L[q.key].about}, 기준 ${L[q.key].value}도)`).join(', '), [], over.map(q => q.where).slice(0, 3).join(', '));
   else out.put('바1', true, 'warn', 0, '모든 관절이 사람을 잰 범위 안', []);
   if (!asked) out.note('바1', '받은 동작을 몰라 그려진 자세만 봄');

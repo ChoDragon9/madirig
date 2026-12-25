@@ -16,10 +16,12 @@ import { mirrorRaster } from '../core/raster.js';
 import { classifyHandSide } from '../vision/handside.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
-import { Solver, SolveResult, SolvedRig } from '../solve/solve.js';
+import { Solver, SolveResult, SolvedRig, pickOf } from '../solve/solve.js';
 import { RigidInput } from '../solve/checks.js';
-import { renderPreview, sideBySide, posesSheet, seamsSheet, FrameSet } from '../render/preview.js';
-import { buildReport, reportMarkdown, blockedMarkdown, Question, Answers, RunReport } from './report.js';
+import { renderPreview, sideBySide, posesSheet, seamsSheet, bendsSheet, FrameSet } from '../render/preview.js';
+import { GRADE_KO, LOOK_OPTIONS, lookId } from '../core/verdict.js';
+import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
+import { buildReport, reportMarkdown, blockedMarkdown, bestStatus, Question, Answers, RunReport } from './report.js';
 import { writeFixGuide, HandWrong } from '../guide/guide.js';
 import { out, log, EXIT, version } from './main.js';
 
@@ -104,6 +106,23 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
     check(`place_${pl.part}`, `${pl.part}의 자리가 맞나요? 기준 그림에서 또렷이 찾지 못해 어림으로 놓았어요. 틀리면 answers.json의 nudge에 { "${pl.part}": { "dx": 0, "dy": 0, "scale": 1 } } 꼴로 옮길 값을 적어 주세요 (머리 파츠 그림의 px 단위).`, ['ok', 'wrong', 'unsure'], 'candidates/1/poses.webp');
   }
   return qs;
+}
+
+/** 경고와 묻기마다, 그림을 보고 답할 질문. 잰 값이나 그림이 바뀌면 이름이 바뀌어 옛 답은 쓰이지 않는다. */
+function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
+  const out = new Map<string, Question>();
+  rigs.forEach((r, i) => {
+    for (const l of [...r.judged.open, ...r.judged.cleared, ...r.judged.rejected]) {
+      // 소품 붙일 곳과 눈 확인은 저마다 제 질문이 따로 있다.
+      if (l.settledAt) continue;
+      const id = lookId(l), answer = answers.checks?.[id];
+      if (!out.has(id)) out.set(id, {
+        id, type: 'choice', blocking: false, options: [...LOOK_OPTIONS], show: `candidates/${i + 1}/${l.show ?? 'poses.webp'}`, answered: answer === 'ok' || answer === 'problem', answer,
+        ask: `[${l.id} ${GRADE_KO[l.grade]}] ${l.where ? `${l.where}: ` : ''}${l.label}. ${l.text}. 그림을 크게 보고, 이상해 보이지 않으면 ok, 이상하면 problem이라고 답해 주세요. 보지 않고 답하지 말고, 모르겠으면 unsure로 두세요. problem이면 불합격이 돼요.`,
+      });
+    }
+  });
+  return [...out.values()];
 }
 
 function answerTemplate(qs: Question[], answers: Answers): Answers {
@@ -422,7 +441,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
-    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), reviewOpen: reviewOpen.map(i => `${i.part}: ${i.why}`), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
+    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    refView: { ref: refRaster, found: place.found, score: Object.fromEntries(Object.entries(place.matches).map(([n, m]) => [n, m.score])) },
     progress: m => log(`[solve] ${m}`),
   });
   const solved: SolveResult = solver.solve();
@@ -443,30 +464,33 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const r: SolvedRig = solved.rigs[i], id = i + 1, cdir = join(dir, 'candidates', String(id));
     await mkdir(cdir, { recursive: true });
     r.built.rig.source = { image: o.input, sha256: sha, size: [split.sheet.w, split.sheet.h], ...(refPath ? { reference: refPath } : {}) };
-    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: reviewOpen.length ? 'unknown' : gate.verdict, parts: partHashes, attach };
+    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, verdict: r.verdict, checked: r.checked, screen_height: MAX_SCREEN_HEIGHT, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: reviewOpen.length ? 'unknown' : gate.verdict, parts: partHashes, attach };
     await writeFile(join(cdir, 'rig.json'), JSON.stringify(r.built.rig));
-    await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, pass: r.pass, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
+    await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, pass: r.pass, verdict: r.verdict, checks: r.lines, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
     if (!o.noPreview) {
       log(`[run] ${id}안 미리보기 그리는 중`);
       const fs = renderPreview(r.built, PW, PH, `${id}  ${r.score.toFixed(1)}`);
       sets.push(fs);
       await writeAnimatedWebp(join(cdir, 'preview.webp'), fs.frames, fs.delays, 78);
-      await writeWebp(join(cdir, 'poses.webp'), posesSheet(r.built), 86);
+    }
+    // 보고 답할 것이 남아 있으면, 미리보기를 끄고 돌려도 그 그림은 낸다.
+    const looks = [...r.judged.open, ...r.judged.cleared, ...r.judged.rejected];
+    if (!o.noPreview || looks.length) {
       const inputs = new Map<string, RigidInput>();
       for (const j of r.built.joints) {
-        if (j.kind !== 'rigid') continue;
-        const [kind, side] = j.name.split('_');
-        const pick = kind === 'neck' ? r.choice.neck : (r.choice as unknown as Record<string, Record<string, typeof r.choice.neck>>)[kind]?.[side];
-        const inp = pick ? solver.rigidInput(j.name, pick, r.choice.scale) : null;
+        const pick = j.kind === 'rigid' ? pickOf(r.choice, j.name) : undefined, inp = pick ? solver.rigidInput(j.name, pick, r.choice.scale) : null;
         if (inp) inputs.set(j.name, inp);
       }
-      await writeWebp(join(cdir, 'seams.webp'), seamsSheet(r.built, r.joints, inputs), 88);
+      if (!o.noPreview || looks.some(l => l.show === 'poses.webp')) await writeWebp(join(cdir, 'poses.webp'), posesSheet(r.built), 86);
+      if (!o.noPreview || looks.some(l => l.show === 'seams.webp')) await writeWebp(join(cdir, 'seams.webp'), seamsSheet(r.built, r.joints, inputs), 88);
+      if (!o.noPreview || looks.some(l => l.show === 'bends.webp')) await writeWebp(join(cdir, 'bends.webp'), bendsSheet(r.built, r.joints), 88);
     }
   }
   if (!o.noPreview && sets.length) {
     const cmp = sideBySide(sets);
     await writeAnimatedWebp(join(dir, 'compare.webp'), cmp.frames, cmp.delays, 76);
   }
+  qs.push(...lookQuestions(solved.rigs, answers));
   await writeFile(join(dir, 'attempts.jsonl'), solved.attempts.map(a => JSON.stringify(a)).join('\n') + '\n');
   await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: qs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요.' }, null, 1));
   await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(qs, answers), null, 1));
@@ -482,13 +506,15 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk, handsSwapped, anatomy });
   await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
   await writeFile(join(dir, 'REPORT.md'), reportMarkdown(report, solved.rigs));
-  const anyPass = solved.rigs.some(r => r.pass);
+  const status = bestStatus(solved.rigs);
   out({
-    status: anyPass ? 'ok' : 'below', out: dir, best: 1,
-    candidates: solved.rigs.map((r, i) => ({ id: i + 1, score: r.score, pass: r.pass, rig: join(dir, 'candidates', String(i + 1), 'rig.json') })),
-    show: report.show.map(s => join(dir, s)), report: join(dir, 'REPORT.md'),
+    status, out: dir, best: 1,
+    candidates: solved.rigs.map((r, i) => ({ id: i + 1, score: r.score, pass: r.pass, verdict: r.verdict, rig: join(dir, 'candidates', String(i + 1), 'rig.json') })),
+    // 1안을 합격시키려면 보고 답해야 하는 것.
+    look: solved.rigs[0].judged.open.filter(l => !l.settledAt).map(l => ({ id: lookId(l), check: l.id, where: l.where ?? '', text: l.text, show: join(dir, 'candidates', '1', l.show ?? 'poses.webp') })),
+    show: report.show.map(s => join(dir, s)), report: join(dir, 'REPORT.md'), questions: join(dir, 'questions.json'),
     fix_guide: guide ? join(dir, guide.file) : null,
     pending_checks: pending, problems: report.problems.map(p => p.code).filter((c, i, a) => a.indexOf(c) === i),
   });
-  return anyPass ? EXIT.OK : EXIT.BELOW;
+  return { ok: EXIT.OK, review: EXIT.REVIEW, unjudged: EXIT.UNJUDGED, below: EXIT.BELOW }[status];
 }

@@ -80,6 +80,18 @@ test('바1 다리: 그려진 자세의 고관절, 무릎, 발목도 잰다', asy
   await at(c => every(c, 'foot_R', () => -(L.ankleUp.value + 6)), '발등'); await at(c => every(c, 'foot_R', () => L.ankleDown.value + 20), '발끝');
 });
 
+test('바1 발목: 디딘 발은 60도, 뗀 발은 48도까지다. 쪼그려 앉아 55도 굽은 디딘 발목은 통과, 같은 각도의 뜬 발과 65도 굽은 디딘 발목은 경고', async () => {
+  const { cx } = await setup(), rest = jointAngles(cx.dirs, { hip: 0, leg_R_up: 0, leg_R_lo: 0, foot_R: 0 }).ankle_R;
+  const len = (b: string): number => cx.rig.bones.find(q => q.name === b)!.len, leg = len('leg_R_up') + len('leg_R_lo');
+  // 허벅지는 앞으로, 정강이는 뒤로 같은 만큼 기울여 쪼그려 앉는다. 발은 거꾸로 돌려 바닥과 나란히 두고, 다리가 짧아진 만큼 몸을 내린다.
+  const squat = (deg: number, up = 0) => spoil(motion('squat', 12, { 'hip.y': -up, 'ankle_R.y': -up, 'ankle_L.y': -up }), c => {
+    for (const s of ['R', 'L']) { every(c, `leg_${s}_up`, () => -deg - rest); every(c, `leg_${s}_lo`, () => 2 * (deg - rest)); every(c, `foot_${s}`, () => -(deg - rest)); }
+    if (!up) shift(c, none, () => leg * (1 - Math.cos((deg - rest) * Math.PI / 180)));
+  });
+  const ankle = async (deg: number, up = 0) => { const q = line(await squat(deg, up), '바1'); return q.pass || !/발목/.test(q.text); };
+  assert.equal(await ankle(55), true, '디딘 55도'); assert.equal(await ankle(55, 1), false, '뜬 55도'); assert.equal(await ankle(65), false, '디딘 65도'); assert.equal(await ankle(45, 1), true, '뜬 45도');
+});
+
 test('바2 말없이 잘라 낸 각도: 리그가 못 하는 자세는 얼마를 어디서 잘랐는지 알린다. 자른 곳이 없으면 통과', async () => {
   const r = await check(motion('nod', 20, { head: f => (f === 7 ? 40 : 0) })), c = line(r, '바2'); caught(r, '바2', 'warn'); assert.match(c.where!, /head 7프레임/); assert.ok(Math.abs(c.value - 15) < 0.6, c.text);
   caught(await check(motion('small', 10, { head: 27 })), '바2', 'warn', '조금 자른 것도 알린다'); fine(await check(walk()), '바2');
@@ -187,7 +199,7 @@ test('사13 나아가는 동작: 나아간 만큼을 넣어 재고, 디딘 동�
 });
 
 test('라2 접힌 그림: 관절 밖에서 몸의 삼각형이 하나라도 뒤집히면 불합격, 관절 안쪽과 천은 넓이의 2%를 넘으면 경고', async () => {
-  const r = await spoil(idle(), c => { every(c, 'arm_R_lo', () => -178); every(c, 'arm_L_lo', () => 178); }); caught(r, '라2', 'warn'); assert.match(line(r, '라2').where!, /arm_/); fine(await check(idle()), '라2');
+  const r = await spoil(idle(), c => { every(c, 'arm_R_lo', () => -220); every(c, 'arm_L_lo', () => 220); }); caught(r, '라2', 'warn'); /* 도움 뼈가 셋이라 180도까지는 거의 접히지 않는다 */ assert.match(line(r, '라2').where!, /arm_/); fine(await check(idle()), '라2');
   // 관절에서 먼 점 하나가 엉뚱한 뼈를 따르면, 팔꿈치를 굽힐 때 그 둘레의 삼각형이 뒤집힌다.
   const { d } = await setup(), rig = JSON.parse(JSON.stringify(d.rig)) as Dressed['rig'], part = rig.parts.find(p => p.name === 'arm_R')!, up = d.player.bonePoint('arm_R_up', d.player.restWorld), lo = rig.bones.findIndex(b => b.name === 'arm_R_lo'), elbow = d.player.bonePoint('arm_R_lo', d.player.restWorld), mid = [up[0] * 0.75 + elbow[0] * 0.25, up[1] * 0.75 + elbow[1] * 0.25];
   let pick = 0, near = 1e9; for (let i = 0; i < part.vertices.length / 2; i++) { const q = Math.hypot(part.vertices[i * 2] - mid[0], part.vertices[i * 2 + 1] - mid[1]); if (q < near) { near = q; pick = i; } } part.weights[pick] = [lo, 1];
@@ -298,7 +310,7 @@ test('기준표: 모든 검사와 기준에 설명이 있고, 출처 없는 기�
   const keys = Object.entries(L) as Array<[string, MotionLimit]>; for (const [k, v] of keys) { assert.ok(v.about && v.unit && v.rule && RULE_IDS.includes(v.rule), k); if (MOTION_RULES[v.rule!].grade === 'error' && !['atlas', 'fold'].includes(k)) assert.ok(v.source && v.source.length > 10, `${k}는 불합격을 가르니 출처가 있어야 한다`); }
   for (const [k, v] of Object.entries(MOTION_MEASURES) as Array<[string, MotionLimit]>) assert.ok(v.about && v.unit, k); assert.deepEqual(RULE_IDS.filter(id => MOTION_RULES[id].grade === 'error'), ['마4', '바3', '사4', '다9', '라2', '자1']);
   assert.deepEqual(Object.fromEntries(keys.map(([k, v]) => [k, +v.value.toFixed(6)])), {
-    turn: 180, exportShift: 1, exportFine: 0.000056, atlas: 0.2, elbowFlex: 166, kneeFlex: 164, hipFlex: 159, hipBack: 42, shoulderUp: 192, ankleUp: 48, ankleDown: 90, neck: 45, trunkFront: 90, trunkBack: 30, cut: 0.5, range: 0.5, backWarn: 10, elbowBack: 22, kneeBack: 19, straightLeg: 115, wristFlex: 80, wristExt: 70,
+    turn: 180, exportShift: 1, exportFine: 0.000056, atlas: 0.2, elbowFlex: 166, kneeFlex: 164, hipFlex: 159, hipBack: 42, shoulderUp: 192, ankleUp: 48, ankleLoaded: 60, ankleDown: 90, neck: 45, trunkFront: 90, trunkBack: 30, cut: 0.5, range: 0.5, backWarn: 10, elbowBack: 22, kneeBack: 19, straightLeg: 115, wristFlex: 80, wristExt: 70,
     flight: 0.06, armPhase: 90, slowWarn: 0.016, fastWarn: 0.028, slowBad: 0.029, fastBad: 0.115, soleGap: 0.003, soleSink: 0.003, floor: 0.02, floorSoft: 0.12, thighWalk: 60, thighRun: 90, bob: 0.01, uneven: 0.13, slideSpeed: 0.118, slideTotal: 0.0124, fixSlide: 0.12, fixHeight: 0.04, fixSlow: 0.65, fixFast: 1.15, foldBody: 0, fold: 0.02, lean: 0, float: 0.01, floatTime: 0.2, lieGap: 0.003,
     lengthWarn: 0.027, stretchBad: 0.069, shrinkBad: 0.197, jump: 30, jumpFast: 45, snap: 60, snapArm: 120, snapMove: 0.2, seam: 1.5, groundShift: 1, comeBack: 0.05, windup: 0.03, face: 0.3, grip: 1,
   });
