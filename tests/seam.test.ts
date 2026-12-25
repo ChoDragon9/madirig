@@ -1,11 +1,12 @@
 // 이음매 검사 (기준표 다): 일부러 틀리게 그린 관절은 잡고, 맞게 그린 관절은 막지 않는지 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { joint, JointDraw, CLOTH, SKIN } from './helpers/joint.js';
+import { joint, JointDraw, piece, CLOTH, SKIN } from './helpers/joint.js';
 import { CHECKS, JointReport, RefAt, checkRigidJoint, inspectRigid, seamItem } from '../src/solve/checks.js';
 import { measureHoles, measureStep, SEAM_LIMITS } from '../src/solve/seam.js';
 import { COLOR_LIMIT, refSkinDelta } from '../src/solve/seamcolor.js';
-import { KEEP_RANGE, rangeLine, sideShift } from '../src/solve/solve.js';
+import { KEEP_RANGE, rangeLine, sideShift, endSkin, widthSkin } from '../src/solve/solve.js';
+import { limbLandmarks } from '../src/core/landmarks.js';
 import { sweep } from '../src/solve/meshcheck.js';
 import { newRaster, fillRect, RGBA } from '../src/core/raster.js';
 import { rgbToLab } from '../src/core/color.js';
@@ -198,4 +199,20 @@ test('크기: 그림과 키를 함께 두 배로 해도 판정과 화면 px이 �
 
 test('합격선에 딱 맞는 값은 통과한다', () => {
   assert.ok(seamItem('cover', CHECKS.cover.limit.value).pass); assert.equal(seamItem('cover', CHECKS.cover.limit.value + 0.001).pass, false);
+});
+
+test('손 크기: 소매 끝에 살 그루터기가 조금 나온 팔은 폭을 잰 자리가 소매라서 살갗끼리 만나는 손목으로 치지 않는다', () => {
+  const ref = rgbToLab(SKIN[0], SKIN[1], SKIN[2]), CREAM: RGBA = [224, 216, 200, 255];
+  const round = (x: number, y: number, cy: number, r: number): boolean => (x - 100) ** 2 + (y - cy) ** 2 <= r * r;
+  // 폭 40px 팔, 그 끝에 폭 56px 소맷부리, 그 아래로 폭 30px 살 그루터기.
+  const cuffed = piece(200, 400, (x, y) => (y >= 40 && y <= 300 && Math.abs(x - 100) <= 20) || round(x, y, 40, 20) || (y > 290 && y <= 345 && Math.abs(x - 100) <= 28)
+    || (y > 345 && y <= 350 && Math.abs(x - 100) <= 15) || round(x, y, 350, 15), (_x, y) => (y > 345 ? SKIN : CREAM));
+  const bare = piece(200, 400, (x, y) => (y >= 40 && y <= 350 && Math.abs(x - 100) <= 20) || round(x, y, 40, 20) || round(x, y, 350, 20), SKIN);
+  const at = (p: typeof bare): { end: number; width: number } => {
+    const al = limbLandmarks(p, 'arm');
+    return { end: endSkin(p, [al.profile.ux, al.profile.uy], al.distalWidth, ref), width: widthSkin(p, al.profile, al.distalWidth, ref) };
+  };
+  const c = at(cuffed), b = at(bare);
+  assert.ok(c.end >= 0.5, `끝만 보면 살이다: ${c.end}`); assert.ok(c.width < 0.5, `폭을 잰 자리는 소매다: ${c.width}`);
+  assert.ok(b.end >= 0.5 && b.width >= 0.5, `맨팔은 둘 다 살이다: ${b.end}, ${b.width}`);
 });

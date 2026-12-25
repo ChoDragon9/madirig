@@ -30,6 +30,23 @@ export function endSkin(p: PartPiece, dir: [number, number], width: number, ref:
   return n ? skin / n : 0;
 }
 
+/**
+ * 팔 끝의 폭을 잰 자리(끝에서 폭의 0.6배, limbLandmarks의 distalWidth)를 가로지르는 줄의 살색 몫 (외곽선처럼 어두운 점은 뺀다).
+ * 소매 끝에 살 그루터기가 조금 나온 팔은 끝(endSkin)은 살색이어도 폭을 잰 자리는 소매라, 손목 폭을 그 폭에 맞추면 손이 커진다.
+ */
+export function widthSkin(p: PartPiece, profile: Profile, width: number, ref: Lab): number {
+  const { data } = p.image, { w, h } = p.box, t0 = Math.max(0, Math.min(profile.L - 1, Math.round(profile.L - 1 - width * 0.6)));
+  let n = 0, skin = 0;
+  for (let t = Math.max(0, t0 - 2); t <= Math.min(profile.L - 1, t0 + 2); t++) for (let s = profile.lo[t]; s <= profile.hi[t]; s++) {
+    const [sx, sy] = profilePoint(profile, t, s), x = Math.floor(sx - p.box.x), y = Math.floor(sy - p.box.y);
+    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+    const o = (y * w + x) * 4;
+    if (data[o + 3] < 255 || luma(data[o], data[o + 1], data[o + 2]) < 70) continue;
+    n++; if (isSkin(rgbToLab(data[o], data[o + 1], data[o + 2]), ref)) skin++;
+  }
+  return n ? skin / n : 0;
+}
+
 export type Preset = 'balanced' | 'tight' | 'cue';
 export interface Variant { scale: string; preset: Preset; feet: 'drawn' | 'level' }
 
@@ -816,11 +833,12 @@ export class Solver {
     return { scale: out, why: [...why].join(', ') };
   }
 
-  /** 팔 끝이 소매인지: 살색을 알고, 팔 끝이나 손목 끝의 절반 넘게가 살색이 아니다. */
+  /** 팔 끝이 소매인지: 살색을 알고, 팔 끝이나 손목 끝, 또는 팔의 폭을 잰 자리의 절반 넘게가 살색이 아니다. */
   private sleeve(side: Side): boolean {
     const a = this.opt.analysis, arm = a.parts.get(`arm_${side}`), hand = a.parts.get(`hand_${side}`), al = a.arm[side], hd = a.hand[side], ref = this.opt.skin;
     if (!ref || !arm || !hand || !al || !hd) return false;
-    return endSkin(arm.piece, [al.profile.ux, al.profile.uy], al.distalWidth, ref) < 0.5 || endSkin(hand.piece, [-hd.dir[0], -hd.dir[1]], hd.wristWidth, ref) < 0.5;
+    return endSkin(arm.piece, [al.profile.ux, al.profile.uy], al.distalWidth, ref) < 0.5 || widthSkin(arm.piece, al.profile, al.distalWidth, ref) < 0.5
+      || endSkin(hand.piece, [-hd.dir[0], -hd.dir[1]], hd.wristWidth, ref) < 0.5;
   }
 
   /**

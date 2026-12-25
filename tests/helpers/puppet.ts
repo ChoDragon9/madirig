@@ -53,6 +53,8 @@ export interface PuppetOptions {
   upsideDownArm?: boolean;
   /** 두 팔을 어깨부터 손목까지 천 소매로 그린다. 소매 끝은 손목보다 1.4배 넓다 (맞는 그림). */
   sleeves?: boolean;
+  /** sleeves와 같이 쓴다. 소매 끝 아래로 손목 살 그루터기가 조금 나와 있다 (맞는 그림). */
+  stub?: boolean;
   /** 팔을 하나 더 그린다 (팔이 셋인 시트). 뒤쪽 팔과 같은 그림을 시트의 빈 곳에 놓는다. 기준 그림에는 없다. */
   extraArm?: boolean;
   /** 몸통, 두 팔, 두 다리를 크림색 옷으로 덮는다. 살은 얼굴과 두 손에만 남는다 (맞는 그림: 긴 소매와 긴 바지). */
@@ -114,6 +116,9 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       const dx = opts.bentArm === 'forward' ? 46 : opts.bentArm === 'slight_backward' ? -30 : -46;
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
+    } else if (opts.sleeves && opts.stub) {
+      capO(x + 8, 581, x + 8.6, 607, 34); cap(x + 8, 581, x + 8.6, 607, 34, SKIN);
+      capO(x, 410, x + 8, 580, 60); cap(x, 410, x + 8, 580, 60, SHIRT);
     } else if (opts.creamClothes) { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, CREAM); }
     else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);

@@ -133,6 +133,11 @@ test('손 크기: 소매가 손목보다 넓어도 손을 키우지 않는다. �
   assert.match(small.notes, /기준 그림의 손이 몸에 견줘 0\.\d\d배라 손 크기를 1\.00배에서 0\.\d\d배로 바꿈/);
 });
 
+test('손 크기: 소매 끝에 살 그루터기가 조금 나온 팔에서 손을 소매 폭에 맞춰 키우지 않는다', async () => {
+  const s = await handScale(await run({ sleeves: true, stub: true }));
+  assert.ok(s.R <= 1.05 && s.L <= 1.05, `${s.R}, ${s.L}`); assert.doesNotMatch(s.summary, /손목 폭에 맞춰/);
+});
+
 test('손 크기: 살갗끼리 만나는 손목이면 손목 폭에 맞춘다', async () => {
   const r = await run({}), s = await handScale(r);
   assert.ok(s.R > 1.08 && s.R <= 1.3 * 1.06 && s.R === s.L, `${s.R}, ${s.L}`); assert.match(s.summary, /손목 폭에 맞춰/);
