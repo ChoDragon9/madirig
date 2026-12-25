@@ -4,7 +4,7 @@ import { Lab, deltaE } from '../core/color.js';
 import { JointPick, xfAbout, xfInvert, Xf } from '../core/assemble.js';
 import { CheckLine, Grade, Limit, isProvisional } from '../core/verdict.js';
 import { COLOR_LIMIT, bareSkin, nearSkin, sideColor, skinDelta } from './seamcolor.js';
-import { SEAM_LIMITS, HoleResult, StepResult, HOLE_SHORT_PX, MEASURE_ERROR_PX, measureHoles, measureStep } from './seam.js';
+import { SEAM_LIMITS, HoleResult, StepResult, HOLE_SHORT_PX, MEASURE_ERROR_PX, holeMeter, measureStep } from './seam.js';
 
 export interface CheckItem {
   /** 기준표의 번호와 판정 (오류, 경고, 묻기, 알림). */
@@ -344,14 +344,15 @@ export interface RefAt {
  */
 export function inspectRigid(rep: JointReport, inp: RigidInput, rigHeight: number, angles: number[], keep: [number, number], ref: RefAt = {}): JointReport {
   const items = { ...rep.items }, px = (v: number): string => `${v.toFixed(1)}px`;
-  let hole = measureHoles(inp, [0], rigHeight), range: [number, number] = [...inp.range];
+  const holes = holeMeter(inp, rigHeight);
+  let hole = holes([0]), range: [number, number] = [...inp.range];
   const holed = (h: HoleResult): boolean => h.px >= SEAM_LIMITS.hole.value - HOLE_SHORT_PX;
   if (!holed(hole)) {
     // 0도에서 양쪽으로 나가며 처음 구멍이 나는 각도를 찾는다.
     for (const dir of [-1, 1] as const) {
       const list = angles.filter(a => a * dir > 1e-6).sort((a, b) => (a - b) * dir); let last = 0;
       for (const a of list) {
-        const h = measureHoles(inp, [a], rigHeight);
+        const h = holes([a]);
         hole = { ...hole, drawnPx: Math.max(hole.drawnPx, h.drawnPx) };
         if (!holed(h)) { if (h.px > hole.px) hole = { ...h, drawnPx: hole.drawnPx }; last = a; continue; }
         if (dir < 0 ? last <= keep[0] : last >= keep[1]) { range[dir < 0 ? 0 : 1] = last; break; } // 이 앞까지만 쓰게 한다.

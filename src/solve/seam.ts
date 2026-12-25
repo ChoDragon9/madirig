@@ -49,6 +49,14 @@ export interface HoleResult {
 
 /** 관절을 돌려 가며 뒤가 비치는 구멍을 찾는다. rigHeight는 기본 자세의 키(리그 좌표). */
 export function measureHoles(inp: RigidInput, angles: number[], rigHeight: number): HoleResult {
+  return holeMeter(inp, rigHeight)(angles);
+}
+
+/**
+ * 한 관절의 구멍을 여러 번 잴 때 쓴다. 부모 그림(각도와 상관없다)은 한 번만 만들고, 부를 때마다 그 각도들만 새로 잰다.
+ * inp이나 rigHeight가 다르면 새로 만들어야 한다.
+ */
+export function holeMeter(inp: RigidInput, rigHeight: number): (angles: number[]) => HoleResult {
   const w = Math.max(4, inp.width), step = unitsPerScreenPx(rigHeight) / SAMPLES;
   const half = w * 1.1, n = Math.min(900, Math.max(24, Math.ceil(half * 2 / step))), st = half * 2 / n;
   const J: [number, number] = [inp.pick.parent[0] * inp.parentScale, inp.pick.parent[1] * inp.parentScale];
@@ -58,42 +66,45 @@ export function measureHoles(inp: RigidInput, angles: number[], rigHeight: numbe
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) P[y * n + x] = alphaAt(inp.parent, (J[0] + at(x)) / inp.parentScale, (J[1] + at(y)) / inp.parentScale) / 255;
   const C = new Float32Array(n * n), bg = new Uint8Array(n * n), seen = new Uint8Array(n * n), hole = new Uint8Array(n * n);
   const rDisc = 0.45 * w, stack = new Int32Array(n * n);
-  const best: HoleResult = { px: 0, angle: 0, x: 0, y: 0, drawnPx: 0 };
-  const pxPer = st / unitsPerScreenPx(rigHeight);
-  for (const deg of angles) {
-    const r = -deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-    // 시트 좌표로 바로 가는 아핀 (칸마다 삼각함수를 부르지 않게).
-    const O = xfInvert(cx, J[0], J[1]), ax = xfInvert(cx, J[0] + c, J[1] + s), ay = xfInvert(cx, J[0] - s, J[1] + c);
-    const ux = ax[0] - O[0], uy = ax[1] - O[1], vx = ay[0] - O[0], vy = ay[1] - O[1];
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const X = at(x), Y = at(y), p = y * n + x;
-      C[p] = alphaAt(inp.child, O[0] + ux * X + vx * Y, O[1] + uy * X + vy * Y) / 255;
-      bg[p] = 1 - (1 - P[p]) * (1 - C[p]) < 0.5 ? 1 : 0;
-    }
-    seen.fill(0); hole.fill(0);
-    let any = false, drawn = false;
-    const drawnMask = new Uint8Array(n * n);
-    for (let q = 0; q < n * n; q++) {
-      if (!bg[q] || seen[q]) continue;
-      // 뒤가 비치는 덩어리 하나. 창 끝에 닿으면 바깥이다.
-      let top = 0, open = false, near = false, rp = 0, rc = 0, ring = 0; const cells: number[] = [];
-      stack[top++] = q; seen[q] = 1;
-      while (top) {
-        const p = stack[--top], x = p % n, y = (p / n) | 0; cells.push(p);
-        if (x === 0 || y === 0 || x === n - 1 || y === n - 1) { open = true; continue; }
-        const X = at(x), Y = at(y); if (X * X + Y * Y <= w * w * 0.25) near = true;
-        for (const k of [p - 1, p + 1, p - n, p + n]) { if (bg[k]) { if (!seen[k]) { seen[k] = 1; stack[top++] = k; } } else { ring++; if (P[k] >= 0.5) rp++; if (C[k] >= 0.5) rc++; } }
+  return (angles: number[]): HoleResult => {
+    const best: HoleResult = { px: 0, angle: 0, x: 0, y: 0, drawnPx: 0 };
+    const pxPer = st / unitsPerScreenPx(rigHeight);
+    for (const deg of angles) {
+      const r = -deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+      // 시트 좌표로 바로 가는 아핀 (칸마다 삼각함수를 부르지 않게).
+      const O = xfInvert(cx, J[0], J[1]), ax = xfInvert(cx, J[0] + c, J[1] + s), ay = xfInvert(cx, J[0] - s, J[1] + c);
+      const ux = ax[0] - O[0], uy = ax[1] - O[1], vx = ay[0] - O[0], vy = ay[1] - O[1];
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const X = at(x), Y = at(y), p = y * n + x;
+        C[p] = alphaAt(inp.child, O[0] + ux * X + vx * Y, O[1] + uy * X + vy * Y) / 255;
+        bg[p] = 1 - (1 - P[p]) * (1 - C[p]) < 0.5 ? 1 : 0;
       }
-      if (open || !near) continue;
-      // 둘레가 한 파츠로만 이루어진 구멍은 그 파츠 안에 그려진 것이다 (뚫린 갑옷). 관절 원 안이면 그래도 센다.
-      const single = rp >= ring * 0.98 && rc <= ring * 0.02 || rc >= ring * 0.98 && rp <= ring * 0.02;
-      for (const p of cells) if (single) { drawnMask[p] = 1; drawn = true; } else { hole[p] = 1; any = true; }
+      seen.fill(0); hole.fill(0);
+      let any = false, drawn = false;
+      const drawnMask = new Uint8Array(n * n);
+      for (let q = 0; q < n * n; q++) {
+        if (!bg[q] || seen[q]) continue;
+        // 뒤가 비치는 덩어리 하나. 창 끝에 닿으면 바깥이다.
+        let top = 0, open = false, near = false, rp = 0, rc = 0, ring = 0; const cells: number[] = [];
+        stack[top++] = q; seen[q] = 1;
+        while (top) {
+          const p = stack[--top], x = p % n, y = (p / n) | 0; cells.push(p);
+          if (x === 0 || y === 0 || x === n - 1 || y === n - 1) { open = true; continue; }
+          const X = at(x), Y = at(y); if (X * X + Y * Y <= w * w * 0.25) near = true;
+          // 이웃 네 칸. 배열을 만들지 않는다 (비치는 칸마다 도는 곳이라 느려진다).
+          for (let m = 0; m < 4; m++) { const k = m === 0 ? p - 1 : m === 1 ? p + 1 : m === 2 ? p - n : p + n; if (bg[k]) { if (!seen[k]) { seen[k] = 1; stack[top++] = k; } } else { ring++; if (P[k] >= 0.5) rp++; if (C[k] >= 0.5) rc++; } }
+        }
+        if (open || !near) continue;
+        // 둘레가 한 파츠로만 이루어진 구멍은 그 파츠 안에 그려진 것이다 (뚫린 갑옷). 관절 원 안이면 그래도 센다.
+        const single = rp >= ring * 0.98 && rc <= ring * 0.02 || rc >= ring * 0.98 && rp <= ring * 0.02;
+        for (const p of cells) if (single) { drawnMask[p] = 1; drawn = true; } else { hole[p] = 1; any = true; }
+      }
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const X = at(x), Y = at(y), p = y * n + x; if (bg[p] && X * X + Y * Y <= rDisc * rDisc) { hole[p] = 1; any = true; } }
+      if (any) { const d = depthOf(hole, n); for (let p = 0; p < n * n; p++) { const v = d[p] ? (2 * d[p] - 0.5) * pxPer : 0; if (v > best.px) { best.px = v; best.angle = deg; best.x = at(p % n); best.y = at((p / n) | 0); } } }
+      if (drawn) { const d = depthOf(drawnMask, n); for (let p = 0; p < n * n; p++) best.drawnPx = Math.max(best.drawnPx, d[p] ? (2 * d[p] - 0.5) * pxPer : 0); }
     }
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const X = at(x), Y = at(y), p = y * n + x; if (bg[p] && X * X + Y * Y <= rDisc * rDisc) { hole[p] = 1; any = true; } }
-    if (any) { const d = depthOf(hole, n); for (let p = 0; p < n * n; p++) { const v = d[p] ? (2 * d[p] - 0.5) * pxPer : 0; if (v > best.px) { best.px = v; best.angle = deg; best.x = at(p % n); best.y = at((p / n) | 0); } } }
-    if (drawn) { const d = depthOf(drawnMask, n); for (let p = 0; p < n * n; p++) best.drawnPx = Math.max(best.drawnPx, d[p] ? (2 * d[p] - 0.5) * pxPer : 0); }
-  }
-  return best;
+    return best;
+  };
 }
 
 export interface EdgeSide {

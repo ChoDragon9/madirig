@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { joint, JointDraw, piece, CLOTH, SKIN } from './helpers/joint.js';
 import { CHECKS, JointReport, RefAt, checkRigidJoint, inspectRigid, seamItem } from '../src/solve/checks.js';
-import { measureHoles, measureStep, SEAM_LIMITS } from '../src/solve/seam.js';
+import { holeMeter, measureHoles, measureStep, SEAM_LIMITS } from '../src/solve/seam.js';
 import { COLOR_LIMIT, refSkinDelta } from '../src/solve/seamcolor.js';
 import { KEEP_RANGE, rangeLine, sideShift, endSkin, widthSkin } from '../src/solve/solve.js';
 import { limbLandmarks } from '../src/core/landmarks.js';
@@ -50,6 +50,22 @@ test('다1 구멍: 파츠 안에 일부러 뚫어 그린 구멍(갑옷)은 막�
   const { inp, height } = joint({ armour: { x: 0, y: -55, d: 16 }, overlap: 10 });
   const h = measureHoles(inp, [0], height);
   assert.ok(h.px < 0.75, `그려진 구멍을 이음매 구멍으로 셌다 (${h.px})`); assert.ok(h.drawnPx > 3, `${h.drawnPx}`);
+});
+
+test('다1 구멍: 부모 그림을 한 번만 만들고 각도마다 다시 재도 새로 잰 값과 같다. 앞에 잰 각도의 구멍이 남지 않고, 벌어진 틈은 몇 번째에 재도 잡는다', () => {
+  // 관절에서 뚝 잘린 팔: 가만히 두면 구멍이 없고, 많이 돌리면 틈이 벌어진다.
+  const { inp, height } = joint({ name: 'shoulder_R', overlap: 0, range: [-170, 60] });
+  const cut = { ...inp.parent, image: { ...inp.parent.image, data: inp.parent.image.data.slice() }, mask: inp.parent.mask.slice() };
+  for (let y = 260; y < 400; y++) for (let x = 0; x < 400; x++) { cut.image.data[(y * 400 + x) * 4 + 3] = 0; cut.mask[y * 400 + x] = 0; }
+  const bad = { ...inp, parent: cut }, meter = holeMeter(bad, height), seen: number[] = [];
+  for (const a of [0, -90, 0, -45, -90, 60, 0]) {
+    const h = meter([a]);
+    assert.deepEqual(h, measureHoles(bad, [a], height), `${a}도`);
+    seen.push(h.px);
+  }
+  assert.ok(seen[1] > 3 && seen[4] > 3, `벌어진 틈을 놓쳤다 (${seen})`);
+  assert.ok(seen[0] < seen[1] && seen[2] === seen[0] && seen[6] === seen[0], `앞에 잰 구멍이 남았다 (${seen})`);
+  assert.deepEqual(meter([0, -90]), measureHoles(bad, [0, -90], height));
 });
 
 test('다1 구멍: 관절에서 뚝 잘린 팔은 돌리면 틈이 벌어져 불합격', () => {
