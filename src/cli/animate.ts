@@ -2,7 +2,7 @@
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Raster } from '../core/raster.js';
+import { newRaster, Raster } from '../core/raster.js';
 import { decodeImage, encodeWebp, rasterHash, readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
 import { bundlePlayer } from '../io/bundle.js';
 import { demoPage } from '../io/demo.js';
@@ -114,9 +114,15 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   // 꾸밈 설정과 표정.
   const setup = (o.setup ? await readJson(o.setup) : {}) as Setup, wrong = validateSetup(setup, new Map([...images].map(([n, r]) => [n, [r.w, r.h]])), [...base.bones.map(b => b.name), 'neck', 'hip', ...['R', 'L'].flatMap(s => ['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle'].map(j => `${j}_${s}`))]);
   if (wrong.length) throw new Error(`${o.setup}에 잘못된 곳이 있어요. ${wrong.join(' ')}`);
-  const faces = new Map<string, Raster>();
-  for (const [k, f] of Object.entries(setup.faces ?? {})) { const im = await readRaster(resolve(dirname(o.setup!), f)); faces.set(k, im); images.set(`face_${k}`, im); }
+  const faces = new Map<string, Raster | Map<string, Raster>>(), pic = (f: string): Promise<Raster> => readRaster(resolve(dirname(o.setup!), f));
+  for (const [k, f] of Object.entries(setup.faces ?? {})) {
+    if (typeof f === 'string') { const im = await pic(f); faces.set(k, im); images.set(`face_${k}`, im); continue; }
+    // 얼굴 파츠만 바꾸는 표정. null은 그 표정에서 끄는 것이라 빈 그림을 끼운다.
+    const some = new Map<string, Raster>(); for (const [slot, q] of Object.entries(f)) { const own = images.get(slot)!, im = q === null ? newRaster(own.w, own.h) : await pic(q); some.set(slot, im); }
+    faces.set(k, some);
+  }
   const x = addExtras({ rig: base, images, setup, attach: (meta.attach ?? {}) as Record<string, string>, faces });
+  for (const [k, f] of faces) if (f instanceof Map) for (const [slot, im] of f) images.set(`face_${k}_${slot}`, im);
   for (const n of x.notes) log(`[animate] ${n.message}`);
 
   // 동작 고르기.
@@ -151,7 +157,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await writeFile(join(dir, 'demo.html'), demoPage({ title: name, player: bundle.classic, data: pk.data, image: `data:image/webp;base64,${atlas.toString('base64')}` }));
 
   // 다음에 고쳐 쓸 설정과, 무기와 흔들리는 곳을 확인하는 그림.
-  await writeFile(join(dir, 'setup.json'), JSON.stringify({ ...x.setup, style, main, ...(setup.flip ? { flip: setup.flip } : {}), ...(setup.faces ? { faces: Object.fromEntries(Object.entries(setup.faces).map(([k, f]) => [k, relative(dir, resolve(dirname(o.setup!), f))])) } : {}) }, null, 1));
+  await writeFile(join(dir, 'setup.json'), JSON.stringify({ ...x.setup, style, main, ...(setup.flip ? { flip: setup.flip } : {}), ...(setup.faces ? { faces: Object.fromEntries(Object.entries(setup.faces).map(([k, f]) => { const to = (q: string): string => relative(dir, resolve(dirname(o.setup!), q)); return [k, typeof f === 'string' ? to(f) : Object.fromEntries(Object.entries(f).map(([s, q]) => [s, q === null ? null : to(q)]))]; })) } : {}) }, null, 1));
   await writeWebp(join(dir, 'setup.webp'), setupPicture(ch, pk.atlas, o.height), 88);
   const shown = [join(dir, 'setup.webp')];
   if (!o.noPreview) {

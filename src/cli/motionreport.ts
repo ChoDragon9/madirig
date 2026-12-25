@@ -23,7 +23,7 @@ export function motionReport(s: AnimateSummary): string {
   L.push(`# ${s.name}에 동작 입힌 결과`, '');
   L.push(s.verdict === 'fail' ? `**불합격이에요.** ${[bad.length ? `동작 ${s.motions.length}개 중 ${bad.length}개에 오류가 있어요: ${names(bad)}.` : '', wrong.length ? `내보낸 파일에 오류가 있어요.` : '', s.problems.length ? `그림을 보고 문제가 있다고 답한 동작이 있어요: ${names(s.problems)}.` : ''].filter(Boolean).join(' ')}`
     : s.verdict === 'review' ? `**아직 합격이 아니에요.** 오류는 없지만, 그림을 보고 답해야 하는 동작이 ${s.looks.length}개 남았어요: ${names(s.looks)}.` : `**합격이에요.** 동작 ${s.motions.length}개에 오류가 없고, 경고와 묻기는 모두 그림을 보고 괜찮다고 답했어요.`);
-  L.push('', '검사하지 않는 것: 그 동작답게 자연스러운지, 표정, 천과 머리카락이 흔들리는 세기, 맞는 순간과 반응의 박자, 몸을 돌리는 동작이 옆모습에서 맞는지. 숫자로 재지 못하는 것이라 눈으로 봐야 해요.');
+  L.push('', '검사하지 않는 것: 그 동작답게 자연스러운지, 표정이 그 마음으로 읽히는지, 천과 머리카락이 흔들리는 세기, 맞는 순간과 반응의 박자, 몸을 돌리는 동작이 옆모습에서 맞는지. 숫자로 재지 못하는 것이라 눈으로 봐야 해요.');
   if (!s.rig.pass) L.push('', `리그의 판정은 합격이 아니라 **${VERDICT_KO[s.rig.verdict]}**이에요 (${s.rig.score?.toFixed(1) ?? '?'}점). ${s.rig.verdict === 'review' ? '리깅 보고서에서 보고 답할 것에 먼저 답해 주세요.' : '리깅 보고서를 먼저 봐 주세요.'}`);
   for (const [title, list] of [['고쳐야 할 것', [...bad.flatMap(m => openLines(m.checks).filter(c => c.grade === 'error').map(c => `**${m.title ?? m.name}:** ${lineText(c)}`)), ...wrong.map(c => `**내보낸 파일:** ${lineText(c)}`)]], ['그림을 보고 답할 것', s.looks.map(l => `**${l.title}** (\`${l.id}\`): ${l.lines.join(' / ')}`)]] as Array<[string, string[]]>) if (list.length) L.push('', `## ${title}`, '', ...list.map(t => `- ${t}`));
   if (s.looks.length) L.push('', '`overlaps.webp`(팔과 무기가 몸과 가장 많이 겹치는 순간), `strips.webp`, `motions.webp`를 보고 `answers.template.json`의 값을 `ok`, `problem`, `unsure` 중 하나로 고친 뒤 `--answers`로 넘겨 다시 실행해요. 동작이나 그림이 바뀌면 다시 물어요.');

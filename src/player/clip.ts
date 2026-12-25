@@ -29,6 +29,8 @@ export interface RigClip {
   react?: { at?: number; stop?: number | true };
   /** 움직인다고 적어 둔 팔다리와 일부러 고정한 팔다리. */
   limbs?: Partial<Record<'arm_R' | 'arm_L' | 'leg_R' | 'leg_L', 'move' | 'still'>>;
+  /** 소리 시간표 [프레임, 소리]. 소리에 입이 맞는지 검사만 읽는다. */
+  voice?: Array<[number, string]>;
   /** 뼈마다 기본 자세에 더하는 회전(도). 도는 동작은 frames개, 아니면 frames + 1개. */
   rot: Record<string, number[]>;
   /** 뼈마다 기본 자세에 더하는 이동 [x들, y들] (부모 좌표계). */

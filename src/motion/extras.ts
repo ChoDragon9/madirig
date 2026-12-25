@@ -5,6 +5,7 @@ import { PartPiece } from '../core/split.js';
 import { gridMesh, MeshFrame } from '../core/mesh.js';
 import { Rig, RigBone, RigPart, RigPlayer, RigSpring, RigWeapon, rigHeight, apply, invert, normDeg } from '../player/rig.js';
 import { FlipAnswer, Side } from './format.js';
+import { FACE_ORDER, roleOf } from './face-parts.js';
 
 export type SoftKind = 'hair' | 'cape' | 'skirt' | 'ribbon' | 'hang' | 'none';
 export type Pt = [number, number];
@@ -37,8 +38,10 @@ export interface Setup {
   place?: Record<string, PlaceSetup>;
   /** 게임에서 쓰지 않을 파츠 (다른 모습의 무기처럼 겹쳐 붙은 것). */
   drop?: string[];
-  /** 표정 이름 → 그림 파일 (head.png와 같은 크기로 그린 머리 그림). */
-  faces?: Record<string, string>;
+  /** 표정 이름 → 그림 파일 (head.png와 같은 크기로 그린 머리 그림). 얼굴 파츠만 갈아 끼우려면 {파츠 이름: 그림 파일}, 끌 파츠는 null. */
+  faces?: Record<string, string | Record<string, string | null>>;
+  /** 대사에 쓰는 입 그림이 따르는 입 모양 표. */
+  mouths?: Rig['mouths'];
   /** 동작 묶음 이름. */
   style?: string;
   /** 주로 쓰는 무기를 쥔 손. */
@@ -248,8 +251,22 @@ export interface ExtrasInput {
   setup: Setup;
   /** 답 파일의 attach (파츠 → 붙는 곳). */
   attach?: Record<string, string>;
-  /** 표정 이름 → 그림 (이미 읽은 것). */
-  faces?: Map<string, Raster>;
+  /** 표정 이름 → 그림 (이미 읽은 것). 파츠만 바꾸는 표정은 파츠 이름 → 그림. */
+  faces?: Map<string, Raster | Map<string, Raster>>;
+}
+
+/** 얼굴 파츠(눈, 입, 눈썹)만 갈아 끼우는 표정. 같은 크기로 그린 그림을 대신할 파츠와 같은 자리에 놓고, 벌린 입이 잘리지 않게 메시는 새로 얹는다. */
+function faceSlots(b: Build, face: string, pics: Map<string, Raster>): void {
+  let any = false;
+  for (const [slot, im] of pics) {
+    const old = b.rig.parts.find(p => p.name === slot); if (!old) { b.notes.push({ code: 'FACE_SLOT', part: face, message: `표정 ${face}가 갈아 끼울 파츠 ${slot}가 리그에 없어요. setup.json의 place로 먼저 얼굴에 놓아 주세요.` }); continue; }
+    const k = im.w / old.size[0]; if (Math.abs(im.h / old.size[1] - k) > 0.02 * k) { b.notes.push({ code: 'FACE_SIZE', part: face, message: `표정 ${face}의 그림 비율이 ${slot}.png(${old.size.join('x')})와 달라요 (${im.w}x${im.h}). 같은 비율로 그려 주세요.` }); continue; }
+    const name = `face_${face}_${slot}`, image = `faces/${face}_${slot}`, pc = pieceOf(im), rigid = old.weights.every(w => w.length === 2 && w[0] === old.weights[0][0]);
+    let p: RigPart = { ...old, image, size: [im.w, im.h], uvs: old.uvs.map(v => Math.round(v * k * 100) / 100) };
+    if (pc.area && rigid) { const m = simOfPart(old); p = remesh(b, name, image, pc, { ...m, a: m.a / k, b: m.b / k }, { ox: pc.cx, oy: pc.cy, ux: 0, uy: 1 }, Math.max(24, Math.max(im.w, im.h) / 6), old.bone, () => [old.weights[0][0], 1]); }
+    delete p.place; b.rig.parts.push({ ...p, name, face, slot }); any = true;
+  }
+  if (any) (b.rig.faces ??= []).push(face);
 }
 
 /** 무기, 흔들리는 뼈, 표정을 더한 새 리그를 만든다. 받은 리그는 바꾸지 않는다. */
@@ -343,6 +360,14 @@ export function addExtras(inp: ExtrasInput): ExtrasResult {
     done.place![n] = pl;
   }
 
+  // 2-1) 얼굴 파츠(눈, 입, 눈썹): head.png와 같은 크기의 그림에 제자리에 그린 것이면 머리에 겹쳐 놓는다. 크기가 다르면 place로 놓아야 한다.
+  const face0 = partOf('head'), order = (n: string): number => FACE_ORDER.indexOf(roleOf(n)?.role ?? 'head');
+  if (face0) for (const n of [...inp.images.keys()].filter(q => order(q) > 0 && !partOf(q)).sort((p, q) => order(q) - order(p) || (p < q ? 1 : -1))) {
+    const pc = piece(n)!, k = pc.box.w / face0.size[0], hi = b.player.index.get('head'); if (!pc.area || hi === undefined) continue;
+    if (Math.abs(pc.box.h / face0.size[1] - k) > 0.02 * k) { b.notes.push({ code: 'FACE_PART_SIZE', part: n, message: `얼굴 파츠 ${n}의 그림 비율이 head.png(${face0.size.join('x')})와 달라 자리를 알 수 없어요 (${pc.box.w}x${pc.box.h}). 같은 크기의 투명한 그림에 제자리에 그리거나 setup.json의 place로 놓아 주세요.` }); continue; }
+    const m = simOfPart(face0); setPart(remesh(b, n, `../../parts/${n}.png`, pc, { ...m, a: m.a / k, b: m.b / k }, { ox: pc.cx, oy: pc.cy, ux: 0, uy: 1 }, Math.max(24, Math.max(pc.box.w, pc.box.h) / 6), 'head', () => [hi, 1])); insertSlot(n, { over: 'head' }, 'front');
+  }
+
   // 3) 다른 소품에 붙은 소품은 그 소품의 뼈를 따라간다.
   for (const [p, to] of Object.entries(attach)) {
     const pt = partOf(p), wb = weaponBone(to) ?? (partOf(to) && !/^(head|torso|hand_[RL])$/.test(to) ? partOf(to)!.bone : undefined);
@@ -365,12 +390,14 @@ export function addExtras(inp: ExtrasInput): ExtrasResult {
   // 5) 표정: 머리 그림을 통째로 갈아 끼운다. 메시는 머리 것을 그대로 쓴다.
   const head = partOf('head');
   for (const [face, im] of inp.faces ?? []) {
+    if (im instanceof Map) { faceSlots(b, face, im); continue; }
     if (!head) break;
     const k = im.w / head.size[0];
     if (Math.abs(im.h / head.size[1] - k) > 0.02 * k) { b.notes.push({ code: 'FACE_SIZE', part: face, message: `표정 ${face}의 그림 비율이 head.png(${head.size.join('x')})와 달라요 (${im.w}x${im.h}). 같은 비율로 그려 주세요.` }); continue; }
     rig.parts.push({ ...head, name: `face_${face}`, face, slot: 'head', image: `faces/${face}`, size: [im.w, im.h], uvs: head.uvs.map(v => Math.round(v * k * 100) / 100) });
     (rig.faces ??= []).push(face);
   }
+  if (inp.setup.mouths) rig.mouths = done.mouths = inp.setup.mouths;
   done.style = inp.setup.style; done.main = inp.setup.main; if (inp.setup.heightM !== undefined) done.heightM = inp.setup.heightM;
   // 테두리 상자를 새 파츠까지 넓힌다. 키(바닥에서 정수리)는 run이 잰 값을 그대로 쓴다.
   for (const p of rig.parts) for (let i = 0; i < p.vertices.length; i += 2) { rig.bounds.x0 = Math.min(rig.bounds.x0, Math.floor(p.vertices[i])); rig.bounds.x1 = Math.max(rig.bounds.x1, Math.ceil(p.vertices[i])); rig.bounds.y0 = Math.min(rig.bounds.y0, Math.floor(p.vertices[i + 1])); rig.bounds.y1 = Math.max(rig.bounds.y1, Math.ceil(p.vertices[i + 1])); }

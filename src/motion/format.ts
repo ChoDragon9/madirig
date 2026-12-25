@@ -63,6 +63,8 @@ export interface Motion {
   allow?: Allowance[];
   /** [프레임, 표정 이름] 이 프레임부터 이 표정. */
   face?: Array<[number, string]>;
+  /** 대사의 소리 시간표 [프레임(소수도 됨), 소리]. 소리는 입 모양 표의 글자(A~H, X)이거나 입을 닫는 ㅁ, ㅂ, ㅍ. 검사만 읽는다. */
+  voice?: Array<[number, string]>;
   /** 채널마다 프레임별 값. 도는 동작은 frames개, 아니면 frames + 1개. */
   ch: Partial<Record<Channel, number[]>>;
   /** 가져온 원래 동작의 무릎 각도 (곧게 편 자세 0, 굽히면 +, 거꾸로 꺾이면 -). 다리는 발목 자리로 다시 풀어 그리므로, 원래 꺾임은 여기 적어 두고 검사만 읽는다. */
@@ -129,7 +131,7 @@ export function validateMotion(x: unknown): string[] {
   if (typeof m.loop !== 'boolean') err.push(`loop는 true나 false여야 해요 (${String(m.loop)}).`);
   for (const [k, top] of [['stride', 40], ['travel', 40]] as const) { const v = m[k] as unknown; if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= top)) err.push(`${k}는 다리 길이의 배로 적은 숫자여야 해요 (${JSON.stringify(v)}).`); }
   if (typeof m.stride === 'number' && m.stride < 0) err.push(`stride는 0보다 커야 해요 (${m.stride}).`);
-  for (const k of ['events', 'face'] as const) if (m[k] !== undefined && !Array.isArray(m[k])) { err.push(`${k}는 목록이어야 해요 (${JSON.stringify(m[k])}).`); return err; }
+  for (const k of ['events', 'face', 'voice'] as const) if (m[k] !== undefined && !Array.isArray(m[k])) { err.push(`${k}는 목록이어야 해요 (${JSON.stringify(m[k])}).`); return err; }
   if (m.plant !== undefined && (typeof m.plant !== 'object' || m.plant === null || Array.isArray(m.plant))) { err.push('plant는 { "R": [[처음, 끝]], "L": [[처음, 끝]] } 꼴이어야 해요.'); return err; }
   for (const s of SIDES) { const v = m.knee?.[s]; if (v !== undefined && (!Array.isArray(v) || v.length !== n || !v.every(q => typeof q === 'number' && Number.isFinite(q)))) err.push(`knee의 ${s}는 숫자 ${n}개여야 해요.`); }
   if (m.path && (!Array.isArray(m.path) || m.path.length !== m.frames + 1 || !m.path.every(q => Number.isFinite(q)))) err.push(`path는 숫자 ${m.frames + 1}개여야 해요.`);
@@ -148,6 +150,7 @@ export function validateMotion(x: unknown): string[] {
   if (m.limbs !== undefined) { const l = m.limbs as unknown; if (!l || typeof l !== 'object' || Array.isArray(l)) err.push('limbs는 { "arm_L": "move" } 꼴이어야 해요.'); else for (const [k, v] of Object.entries(l)) if (!(LIMBS as readonly string[]).includes(k) || (v !== 'move' && v !== 'still')) err.push(`limbs가 이상해요: ${k} ${JSON.stringify(v)}. ${LIMBS.join(', ')}에 "move"나 "still"을 적어 주세요.`); }
   err.push(...validateAllow(m.allow));
   for (const f of m.face ?? []) if (!Array.isArray(f) || typeof f[1] !== 'string') err.push(`표정이 이상해요: ${JSON.stringify(f)}`);
+  (m.voice ?? []).forEach((v, i, a) => { if (!Array.isArray(v) || !(v[0] >= 0 && v[0] <= m.frames) || typeof v[1] !== 'string' || !/^([A-HX]|[ㅁㅂㅍ])$/.test(v[1])) err.push(`voice가 이상해요: ${JSON.stringify(v)}. [프레임, 소리]로 적고, 소리는 A~H, X, ㅁ, ㅂ, ㅍ 가운데 하나예요.`); else if (i && Array.isArray(a[i - 1]) && a[i - 1][0] > v[0]) err.push(`voice는 시간 차례로 적어야 해요: ${JSON.stringify(v)}`); });
   return err;
 }
 

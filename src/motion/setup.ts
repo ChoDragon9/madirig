@@ -2,7 +2,8 @@
 import { STYLES } from './library.js';
 import type { Setup } from './extras.js';
 
-const KEYS = ['weapons', 'soft', 'place', 'drop', 'faces', 'style', 'main', 'heightM', 'flip'] as const;
+const KEYS = ['weapons', 'soft', 'place', 'drop', 'faces', 'mouths', 'style', 'main', 'heightM', 'flip'] as const;
+const MOUTHS = ['rhubarb', 'toonboom', 'two'];
 const SOFT = ['hair', 'cape', 'skirt', 'ribbon', 'hang', 'none'];
 /** 가까운 이름을 하나 골라 준다. */
 export function nearName(x: string, names: Iterable<string>): string | null {
@@ -43,7 +44,13 @@ export function validateSetup(x: unknown, sizes: Map<string, [number, number]>, 
     }
   }
   if (s.drop !== undefined) { if (!Array.isArray(s.drop)) err.push('drop은 파츠 이름 목록이어야 해요.'); else for (const n of s.drop) part(n, 'drop'); }
-  if (s.faces !== undefined) { if (!obj(s.faces)) err.push('faces는 {표정 이름: 그림 파일}이어야 해요.'); else for (const [n, f] of Object.entries(s.faces)) if (typeof f !== 'string' || !f) err.push(`faces.${n}은 그림 파일 이름이어야 해요.`); }
+  if (s.faces !== undefined) { if (!obj(s.faces)) err.push('faces는 {표정 이름: 그림 파일}이어야 해요.'); else for (const [n, f] of Object.entries(s.faces)) {
+    if (!obj(f)) { if (typeof f !== 'string' || !f) err.push(`faces.${n}은 그림 파일 이름이어야 해요.`); continue; }
+    // 얼굴 파츠만 갈아 끼우는 표정: {대신할 파츠: 그림 파일, 끌 파츠는 null}
+    if (!Object.keys(f).length) err.push(`faces.${n}에 갈아 끼울 파츠가 없어요.`);
+    for (const [p, v] of Object.entries(f)) { part(p, `faces.${n}`); if (v !== null && (typeof v !== 'string' || !v)) err.push(`faces.${n}.${p}은 그림 파일 이름이거나, 그 표정에서 끌 때는 null이어야 해요.`); }
+  } }
+  if (s.mouths !== undefined && !MOUTHS.includes(s.mouths as string)) err.push(`mouths는 ${MOUTHS.join(', ')} 가운데 하나예요 (${JSON.stringify(s.mouths)}).`);
   if (s.style !== undefined && !(typeof s.style === 'string' && s.style in STYLES)) err.push(`style: ${JSON.stringify(s.style)}라는 동작 묶음이 없어요.${typeof s.style === 'string' ? hint(s.style, Object.keys(STYLES)) : ''} 있는 것: ${Object.keys(STYLES).join(', ')}`);
   if (s.main !== undefined && s.main !== 'R' && s.main !== 'L') err.push(`main은 "R"이나 "L"이어야 해요 (${JSON.stringify(s.main)}).`);
   if (s.heightM !== undefined && !(num(s.heightM) && s.heightM > 0 && s.heightM <= 100)) err.push(`heightM은 캐릭터의 키를 m로 적은 숫자여야 해요 (${JSON.stringify(s.heightM)}). 120cm면 1.2예요.`);
