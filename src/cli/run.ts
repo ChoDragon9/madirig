@@ -5,10 +5,10 @@ import { loadInput } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
 import { findSkinReference, measurePart } from '../core/measure.js';
-import { nameParts, applyNameAnswers, NamingResult } from '../core/naming.js';
+import { nameParts, applyNameAnswers, NamingResult, roster, RosterEntry } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
-import { anatomyGate, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
+import { anatomyGate, rosterItems, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 import { fingerprint } from '../core/verdict.js';
 import { directionGate, referenceFacesOtherWay, needsFacingCheck, DIR_MARGIN } from '../core/direction.js';
@@ -47,17 +47,20 @@ export function lookAbout(inputShas: string[], refSha: string): string {
 }
 
 /** 지금 상황에서 물어볼 것들을 만든다. */
-function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResult | null, askHands: Set<number>, looks: AnatomyItem[] = []): Question[] {
+function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResult | null, askHands: Set<number>, looks: AnatomyItem[] = [], rosterBad: RosterEntry[] = []): Question[] {
   const qs: Question[] = [];
   const has = (n: string): boolean => names.parts.some(p => p.name === n);
   const props = names.parts.filter(p => p.role === 'prop' && /^prop_\d+$/.test(p.name));
-  const unsure = names.missing.length > 0 || names.minConfidence < 0.6 || props.length > 0;
+  const unsure = names.missing.length > 0 || names.minConfidence < 0.6 || props.length > 0 || rosterBad.length > 0;
+  const lost = rosterBad.filter(r => r.state === 'missing').map(r => r.name), twice = rosterBad.filter(r => r.state === 'duplicate').map(r => r.name);
   if (unsure) {
     const guess: Record<string, string> = {};
     for (const p of names.parts) guess[String(p.id)] = p.name;
     qs.push({
       id: 'parts', type: 'name_parts', blocking: true, show: 'debug/numbered.webp',
-      ask: '번호 붙인 그림을 보고 파츠 이름을 확인해 주세요. 틀린 이름은 고치고, prop_번호로 남은 소품에는 이름(영문, 예: hat, staff)을 붙여 주세요. 소품이 어디에 붙는지 알면 attach에 적어 주세요 (head, hand_R, hand_L, torso, 다른 소품 이름). 비워 두면 기준 그림에서 찾아요.',
+      ask: '번호 붙인 그림을 보고 파츠 이름을 확인해 주세요. 틀린 이름은 고치고, prop_번호로 남은 소품에는 이름(영문, 예: hat, staff)을 붙여 주세요. 소품이 어디에 붙는지 알면 attach에 적어 주세요 (head, hand_R, hand_L, torso, 다른 소품 이름). 비워 두면 기준 그림에서 찾아요.'
+        + (lost.length ? ` 있어야 할 부위 가운데 보이지 않는 것이 있어요: ${lost.join(', ')}. 다른 이름이 붙은 조각이 그 부위면 parts에서 이름을 고치고, 가려서 그리지 않은 부위면 absent에 { "${lost[0]}": "까닭" }처럼 적어 주세요 (리그에서 빠져요). 반대쪽 그림을 같이 쓰려면 same_as에 적어요. 빠뜨린 그림이면 그려 넣어야 해요.` : '')
+        + (twice.length ? ` ${twice.join(', ')}라는 이름이 둘 이상의 조각에 붙어 있어요. 하나만 남기고 고쳐 주세요.` : ''),
       guess,
       detail: names.parts.map(p => ({ id: p.id, name: p.name, confidence: Math.round(p.confidence * 100) / 100, why: p.why })),
       allowed: ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back', '그 밖의 이름은 소품'],
@@ -104,7 +107,7 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
 }
 
 function answerTemplate(qs: Question[], answers: Answers): Answers {
-  const t: Answers = { parts: { ...(answers.parts ?? {}) }, attach: { ...(answers.attach ?? {}) }, checks: { ...(answers.checks ?? {}) }, nudge: { ...(answers.nudge ?? {}) } };
+  const t: Answers = { parts: { ...(answers.parts ?? {}) }, attach: { ...(answers.attach ?? {}) }, checks: { ...(answers.checks ?? {}) }, nudge: { ...(answers.nudge ?? {}) }, ...(answers.absent ? { absent: { ...answers.absent } } : {}), ...(answers.same_as ? { same_as: { ...answers.same_as } } : {}) };
   for (const q of qs) {
     if (q.type === 'name_parts' && q.guess) for (const [id, name] of Object.entries(q.guess)) if (t.parts![id] === undefined) t.parts![id] = name;
     if (q.type === 'choice' && t.checks![q.id] === undefined) t.checks![q.id] = 'unsure';
@@ -226,21 +229,45 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     return EXIT.NEEDS_INPUT;
   }
 
+  // 있어야 할 부위가 하나씩 있는지 (검사 기준표 가4). 없는 부위를 반대쪽 그림으로 말없이 채우지 않는다.
+  const bodyRoster = roster(names.parts, answers);
+  const rosterBad = bodyRoster.filter(r => r.state === 'missing' || r.state === 'duplicate');
+
   // 답이 꼭 필요한지.
-  const firstQs = buildQuestions(names, answers, null, askHands);
+  const firstQs = buildQuestions(names, answers, null, askHands, [], rosterBad);
   const blocking = firstQs.filter(q => q.type === 'name_parts' && q.blocking && !q.answered);
   if (blocking.length && !o.noAsk) {
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. --no-ask를 주면 지금 추정대로 끝까지 가요.' }, null, 1));
-    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(firstQs, answers), null, 1));
+    const tpl = answerTemplate(firstQs, answers);
+    // 빠진 부위는 답 틀에 자리를 만들어 둔다. 까닭이 비어 있으면 여전히 빠진 것으로 친다.
+    if (rosterBad.some(r => r.state === 'missing')) tpl.absent = { ...Object.fromEntries(rosterBad.filter(r => r.state === 'missing').map(r => [r.name, ''])), ...(tpl.absent ?? {}) };
+    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(tpl, null, 1));
     log('[run] 파츠 이름에 답이 필요해서 멈춰요');
-    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), show: [join(dir, 'debug', 'numbered.webp')], reason: names.missing.length ? 'ROLE_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
+    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), show: [join(dir, 'debug', 'numbered.webp')], reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
     return EXIT.NEEDS_INPUT;
+  }
+  // 이름을 다 정하고도(또는 --no-ask로 묻지 않고) 부위가 없거나 겹치면 리깅하지 않는다.
+  if (rosterBad.length) {
+    const items = rosterItems(bodyRoster, '');
+    const bad = items.filter(i => i.verdict === 'fail');
+    const verdict = `있어야 할 부위가 맞지 않아 리깅을 하지 않았어요. ${bad.map(i => i.why).join(' ')}`;
+    const next: string[] = [];
+    if (bad.some(i => i.code === 'PART_MISSING')) next.push('빠뜨린 부위면 그려서 시트에 넣고 다시 실행하세요. 이름이 잘못 붙은 것이면 answers.json의 parts에서 고치세요. 가려서 그리지 않은 부위면 answers.json의 absent에 { "부위 이름": "까닭" }을 적으세요 (리그에서 빠져요). 반대쪽과 같은 그림을 쓰려면 same_as에 { "hand_L": "hand_R" }처럼 적으세요.');
+    if (bad.some(i => i.code === 'PART_DUPLICATE')) next.push('같은 이름이 두 조각에 붙어 있어요. answers.json의 parts에서 하나만 남기고 고친 뒤 다시 실행하세요.');
+    const show = ['debug/numbered.webp'];
+    const report = { tool: 'madirig', version: await version(), status: 'blocked', headline: '리깅하지 않음: 있어야 할 부위가 맞지 않음', name, verdict, input: inputOut, parts: partsOut, anatomy: { verdict: 'fail' as const, hands_swapped: handsSwapped, items }, fix_guide: null, show, next };
+    await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...report.anatomy }, null, 1));
+    await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
+    await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
+    log('[run] 있어야 할 부위가 없거나 겹쳐서 리깅하지 않아요');
+    out({ status: 'blocked', reason: 'PARTS_INCOMPLETE', out: dir, message: verdict, anatomy: bad.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), fix_guide: null, show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
+    return EXIT.BLOCKED;
   }
 
   // 분석과 자리 찾기.
   t = Date.now();
   const infos: PartInfo[] = names.parts.map(n => ({ piece: split.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! }));
-  const analysis = analyze(infos);
+  const analysis = analyze(infos, { share: new Set(bodyRoster.filter(r => r.state === 'shared').map(r => r.name)) });
   if (!analysis.torso) { out({ status: 'error', error: '몸통 파츠를 찾지 못했어요. answers.json의 parts에서 몸통 번호에 torso를 지정해 주세요.', show: [join(dir, 'debug', 'numbered.webp')] }); return EXIT.ERROR; }
 
   // 해부학 사전 검수: 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 본다. 통과하지 못하면 리깅하지 않는다.
@@ -279,13 +306,18 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     // 그림이 보는 쪽이 문제면 (시트가 왼쪽을 보거나, 시트와 기준 그림이 서로 반대쪽을 봄) 다시 그릴 일이 아니라 입력을 뒤집을 일이다.
     // 이때 나온 다른 불합격은 뒤집은 뒤에 다시 봐야 하므로, 요청서를 내지 않는다.
     const facing = bad.filter(i => i.code === 'FACING_LEFT' || i.code === 'REF_FACING_MISMATCH');
-    const guide = facing.length ? null : await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
+    // 두 발끝이 왼쪽을 향하는데(보는 쪽을 아직 답하지 않음) 기준 그림과 반대로 맞는 파츠가 있으면, 파츠가 아니라 시트가 통째로 뒤집힌 것일 수 있다.
+    // 보는 쪽부터 답해야 하므로, 그 파츠를 다시 그리라는 요청서는 아직 내지 않는다.
+    const leftOpen = gate.items.find(i => i.check === 'facing' && i.verdict === 'unknown' && i.measured.facing === 'left');
+    const sheetFlipped = !facing.length && !!leftOpen && bad.some(i => i.code === 'PART_MIRRORED');
+    const guide = facing.length || sheetFlipped ? null : await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
     const verdict = `해부학 사전 검수에서 떨어져 리깅을 하지 않았어요. ${(facing.length ? facing : bad).map(i => `${i.part}: ${i.why}`).join(' ')}`;
     const next: string[] = [];
     if (facing.some(i => i.code === 'FACING_LEFT')) next.push('왼쪽을 보는 시트예요. 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집은 뒤(한쪽만 뒤집으면 안 돼요) 다시 실행하세요. 그러면 오른쪽을 보는 캐릭터로 리깅돼요.');
     else if (facing.length) next.push('파츠 시트와 기준 그림이 서로 반대쪽을 보고 있어요. 오른쪽을 보는 그림은 그대로 두고, 왼쪽을 보는 그림만 좌우로 뒤집어 다시 실행하세요. 파츠를 다시 그릴 필요는 없어요.');
     if (facing.length && bad.length > facing.length) next.push('다른 불합격 항목은 그림을 뒤집은 뒤에 다시 검수해요.');
-    if (!facing.length) next.push(guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.');
+    if (sheetFlipped) next.push(`두 발끝이 모두 화면 왼쪽을 향하고, 기준 그림과 좌우가 반대로 맞는 파츠가 있어요 (${bad.filter(i => i.code === 'PART_MIRRORED').map(i => i.part).join(', ')}). 시트가 왼쪽을 보는 그림이면 파츠를 다시 그릴 일이 아니에요: 파츠 그림(시트)을 좌우로 뒤집어 다시 실행하세요. 기준 그림도 왼쪽을 보고 있으면 둘 다 뒤집어요.`, `오른쪽을 보는 시트가 맞다면 answers.json의 checks에 "${leftOpen!.look}": "ok"를 적어 다시 실행하세요. 그러면 뒤집힌 파츠의 수정 요청서를 내요.`);
+    else if (!facing.length) next.push(guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.');
     if (!facing.length && bad.some(i => i.check === 'hand_side')) next.push('눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.');
     const report = { tool: 'madirig', version: await version(), status: 'blocked', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: guide, show: guide ? [...show, guide.file] : show, next };
     await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
@@ -298,7 +330,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 1) 그림만으로 볼 수 있는 것: 손 좌우, 팔꿈치가 꺾인 방향, 발끝 방향, 보는 쪽.
   // 눈으로 본 답은 지금 넣은 그림들에 묶는다.
   const about = lookAbout(input.kind === 'folder' ? split.parts.map(p => rasterHash(p.image)) : [await sha256File(input.hashPath)], await sha256File(refPath));
-  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { about });
+  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { about, roster: bodyRoster });
   let anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
   await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
   // 불합격이면 바로 멈춘다. 답이 필요한 것만 있으면 기준 그림과 견준 뒤에 한꺼번에 묻는다 (두 번 왕복하지 않게).
@@ -336,7 +368,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       }
     }
     lap('direction', tDir);
-    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about });
+    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about, roster: bodyRoster });
     anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
     if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp'], place);

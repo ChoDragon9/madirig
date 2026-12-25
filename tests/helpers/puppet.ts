@@ -42,6 +42,8 @@ export interface PuppetOptions {
   mirror?: PuppetPart[];
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그린다. */
   taperedArm?: boolean;
+  /** 시트에 그리지 않을 파츠 (부위가 빠진 시트). 기준 그림에도 그리지 않는다. */
+  omit?: PuppetPart[];
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그리고, 시트에서 위아래를 뒤바꿔 놓는다 (어깨 쪽 끝이 아래로 간 망가뜨린 입력). */
   upsideDownArm?: boolean;
 }
@@ -165,7 +167,7 @@ function partList(opts: PuppetOptions): PuppetPart[] {
   const list: PuppetPart[] = ['head', 'hair_front', 'hair_back', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'];
   if (opts.prop) list.push('prop');
   if (opts.hat) list.push('hat');
-  return list;
+  return list.filter(n => !opts.omit?.includes(n));
 }
 
 export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
@@ -190,7 +192,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;

@@ -312,6 +312,55 @@ test('나5 좌우 방향 묻기: 기준 그림으로 가리지 못한 파츠는 
   assert.ok((stopped(bad).fix_guide?.items ?? []).some(i => i.part === 'arm_R' && i.code === 'PART_MIRRORED'));
 });
 
+test('가4 있어야 할 부위: 손이 하나 없는 시트는 반대쪽 그림을 베껴 쓰지 않고 리깅을 막는다. 묻게 하면 답 틀에 적을 자리가 나온다', async () => {
+  // 틀린 예: 손을 한 장만 그린 시트. --no-ask로 돌려도 리깅하지 않는다.
+  const bad = await run({ omit: ['hand_L'] });
+  assert.equal(bad.code, EXIT.BLOCKED);
+  assert.equal(bad.out.reason, 'PARTS_INCOMPLETE');
+  assert.ok(!(await exists(join(bad.dir, 'candidates'))));
+  assert.deepEqual(stopped(bad).anatomy.items.filter(i => i.verdict === 'fail').map(i => `${i.part}:${i.code}`), ['hand_L:PART_MISSING']);
+  assert.ok(stopped(bad).next.some(n => /absent/.test(n) && /same_as/.test(n)));
+  assert.match(await readFile(join(bad.dir, 'REPORT.md'), 'utf8'), /있어야 할 부위/);
+  // 묻게 하면 이름 질문에서 멈추고, 답 틀에 없는 까닭을 적을 자리가 있다.
+  const ask = await run({ omit: ['hand_L'] }, { noAsk: false });
+  assert.equal(ask.code, EXIT.NEEDS_INPUT);
+  assert.equal(ask.out.reason, 'PART_MISSING');
+  const tpl = JSON.parse(await readFile(join(ask.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string>; absent?: Record<string, string> };
+  assert.deepEqual(tpl.absent, { hand_L: '' });
+  // 이름만 확인해 주고 없는 까닭을 비워 두면 여전히 리깅하지 않는다.
+  const answers = join(ask.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify(tpl));
+  assert.equal((await run({ omit: ['hand_L'] }, { answers, noAsk: false })).code, EXIT.BLOCKED);
+  // 같은 이름을 두 조각에 붙인 답도 막는다 (왼손만 두 장).
+  const full = await run({}, { noAsk: false }, 'puppet', null);
+  const parts = (JSON.parse(await readFile(join(full.dir, 'parts', 'parts.json'), 'utf8')) as { parts: Array<{ id: number; name: string }> }).parts;
+  const twice = join(full.dir, 'twice.json');
+  await writeFile(twice, JSON.stringify({ parts: Object.fromEntries(parts.map(p => [p.id, p.name === 'hand_R' ? 'hand_L' : p.name])) }));
+  const dup = await run({}, { answers: twice });
+  assert.equal(dup.code, EXIT.BLOCKED);
+  assert.deepEqual(stopped(dup).anatomy.items.filter(i => i.verdict === 'fail').map(i => `${i.part}:${i.code}`).sort(), ['hand_L:PART_DUPLICATE', 'hand_R:PART_MISSING']);
+});
+
+test('가4 있어야 할 부위: 먼 팔과 손이 가려 없다고 까닭을 적어 두면 그 팔 없이 끝까지 가고, 까닭이 보고서에 나온다', async () => {
+  const first = await run({ omit: ['arm_L', 'hand_L'] }, { noAsk: false });
+  assert.equal(first.code, EXIT.NEEDS_INPUT);
+  const tpl = JSON.parse(await readFile(join(first.dir, 'answers.template.json'), 'utf8')) as { parts: Record<string, string>; absent: Record<string, string> };
+  assert.deepEqual(Object.keys(tpl.absent).sort(), ['arm_L', 'hand_L']);
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ parts: tpl.parts, absent: { arm_L: '망토에 가림', hand_L: '망토에 가림' }, checks: { hair: 'ok', view: 'ok' } }));
+  const r = await run({ omit: ['arm_L', 'hand_L'] }, { answers });
+  assert.notEqual(r.code, EXIT.BLOCKED);
+  assert.notEqual(r.code, EXIT.NEEDS_INPUT);
+  assert.notEqual(r.code, EXIT.ERROR);
+  const items = r.report!.anatomy.items.filter(i => i.check === 'roster');
+  assert.ok(items.every(i => i.verdict === 'pass'));
+  assert.match(items.find(i => i.part === 'arm_L')!.why, /망토에 가림/);
+  assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /망토에 가림/);
+  // 리그에 뒤쪽 팔과 손이 없다 (앞쪽 팔의 그림을 베껴 넣지 않았다).
+  const rig = JSON.parse(await readFile(join(r.dir, 'candidates', '1', 'rig.json'), 'utf8')) as { parts: Array<{ name: string }> };
+  assert.ok(rig.parts.some(p => p.name === 'arm_R') && !rig.parts.some(p => p.name === 'arm_L' || p.name === 'hand_L'), rig.parts.map(p => p.name).join());
+});
+
 test('기준 그림: 없으면 리깅하지 않고 멈춘다 (--no-ask로도 못 건너뛴다)', async () => {
   const r = await run({}, {}, 'puppet', null);
   assert.equal(r.code, EXIT.NEEDS_INPUT);
@@ -415,6 +464,13 @@ test('나7 보는 쪽: 두 발끝이 왼쪽이면 멈춰서 묻고, 왼쪽을 �
   assert.ok(!(await exists(join(r.dir, 'candidates'))));
   assert.equal(stopped(r).fix_guide, null, '다시 그릴 파츠가 아니라 입력을 뒤집을 일이라 요청서는 없다');
   assert.ok(stopped(r).next.some(n => /둘 다 좌우로 뒤집/.test(n)));
+  // 기준 그림은 오른쪽을 보는데 시트의 다리만 왼쪽을 보면: 기준 그림과 반대로 맞는 다리가 나온다.
+  // 시트가 통째로 뒤집힌 것일 수 있으니, 보는 쪽을 답하기 전에는 다리를 다시 그리라는 요청서를 내지 않는다.
+  const mixed = await run(left);
+  assert.equal(mixed.code, EXIT.BLOCKED);
+  assert.ok(stopped(mixed).anatomy.items.some(i => /^leg_/.test(i.part) && i.code === 'PART_MIRRORED'));
+  assert.equal(stopped(mixed).fix_guide, null);
+  assert.ok(stopped(mixed).next.some(n => /시트가 왼쪽을 보는 그림이면/.test(n)) && stopped(mixed).next.some(n => /look_나7_sheet_[0-9a-z]{8}/.test(n)));
 });
 test('나6 팔의 위아래: 위아래가 뒤바뀌어 보이는 팔은 멈춰서 묻고, 뒤바뀌었다고 답하면 리깅하지 않는다. 바르게 놓인 가는 팔은 묻지 않는다', async () => {
   const ask = await run({ upsideDownArm: true });

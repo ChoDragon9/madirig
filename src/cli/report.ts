@@ -30,6 +30,10 @@ export interface Answers {
   attach?: Record<string, string>;
   /** 눈 확인 질문 id → 답. */
   checks?: Record<string, string>;
+  /** 시트에 없는 부위 이름 → 없는 까닭 (예: { "arm_L": "망토에 가림" }). 리그에서 뺀다. 적지 않은 채 부위가 없으면 리깅하지 않는다. */
+  absent?: Record<string, string>;
+  /** 시트에 없는 부위 이름 → 그림을 같이 쓸 반대쪽 부위 (예: { "hand_L": "hand_R" }). */
+  same_as?: Record<string, string>;
   /** 파츠 이름 → 자리 미세 이동 (기준 파츠 그림의 px). */
   nudge?: Record<string, { dx?: number; dy?: number; scale?: number }>;
 }
@@ -165,7 +169,7 @@ const cell = (j: JointReport | undefined, key: string): string => {
   return it.pass ? v : `**${v} 미달**`;
 };
 
-const CHECK_KO: Record<string, string> = { hand_side: '손 좌우', arm_ends: '팔의 위아래', arm_bend: '팔꿈치 방향', leg_bend: '무릎 방향', foot_dir: '발끝 방향', direction: '기준 그림과 같은 방향', facing: '보는 쪽' };
+const CHECK_KO: Record<string, string> = { roster: '있어야 할 부위', hand_side: '손 좌우', arm_ends: '팔의 위아래', arm_bend: '팔꿈치 방향', leg_bend: '무릎 방향', foot_dir: '발끝 방향', direction: '기준 그림과 같은 방향', facing: '보는 쪽' };
 
 /** 해부학 사전 검수 표. */
 export function anatomyMarkdown(an: AnatomyReport): string[] {

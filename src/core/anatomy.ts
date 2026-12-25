@@ -13,13 +13,14 @@ import { LimbLandmarks, HandLandmarks } from './landmarks.js';
 import { iGa } from './ko.js';
 import { checkLine, lookId } from './verdict.js';
 import type { CheckLine, Limit, Grade } from './verdict.js';
+import type { RosterEntry } from './naming.js';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
-  /** 검사 이름: hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
-  check: 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
+  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
+  check: 'roster' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
   part: string;
   id: number;
   verdict: Verdict;
@@ -155,6 +156,7 @@ const LIMITS = {
   kneeError: { value: KNEE_ERROR, unit: '도', about: '무릎이 거꾸로 젖혀진 각도 (넘으면 불합격)', source: '[10] 미국 CDC 관절 각도 자료, 674명 가운데 가장 큰 값 19도' },
   footOpposite: { value: 0, unit: '쌍', about: '서로 반대쪽을 향한 발끝', source: '정의: 옆에서 본 그림은 두 발끝이 같은 쪽을 향한다 (검사 기준표 나4)' },
   mirrored: { value: 0, unit: '개', about: '기준 그림과 좌우가 반대인 파츠', source: '정의: 기준 그림과 반대면 틀렸다 (검사 기준표 나5)' },
+  roster: { value: 0, unit: '개', about: '빠졌거나 같은 이름이 겹친 부위', source: '정의: 사람형 리그에는 머리, 몸통, 두 팔, 두 손, 두 다리가 하나씩 있다 (검사 기준표 가4)' },
   handSide: { value: 0, unit: '개', about: '반대쪽 손', source: '정의: 앞쪽 팔에는 오른손, 뒤쪽 팔에는 왼손 (검사 기준표 나1)' },
   armEndRatio: { value: ARM_END_RATIO, unit: '배', about: '팔 아래쪽 끝 폭 ÷ 위쪽 끝 폭', basis: '맞는 팔 0.47~1.25배, 루미노 팔을 뒤집으면 1.81배 (직접 잰 값)' },
   armTopWrist: { value: ARM_TOP_WRIST, unit: '배', about: '팔 위쪽 끝 폭 ÷ 손목 폭', basis: '맞는 팔 1.47배 이상, 뒤집은 팔 0.96배 (직접 잰 값)' },
@@ -172,8 +174,8 @@ const LOOK_TEXT: Record<string, string> = {
   '나6': '팔의 위아래가 뒤바뀌어 보임',
   '나7': '시트가 오른쪽을 보는지 가리지 못함',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
 
 /**
  * 눈으로 보고 답할 질문의 이름. 공통 틀의 lookId로 만든다: look_<표 번호>_<어디>_<지문>.
@@ -189,6 +191,26 @@ export function anatomyLines(r: AnatomyResult): CheckLine[] {
   return r.items.map(i => i.line).filter((l): l is CheckLine => !!l);
 }
 
+const PART_KO: Record<string, string> = { head: '머리', torso: '몸통', arm_R: '앞쪽 팔', arm_L: '뒤쪽 팔', hand_R: '앞쪽 손', hand_L: '뒤쪽 손', leg_R: '앞쪽 다리', leg_L: '뒤쪽 다리', hair_front: '앞머리', hair_back: '뒷머리' };
+
+/**
+ * 있어야 할 부위를 센 결과(naming.ts의 roster)를 검수 항목으로 바꾼다 (가4).
+ * 없는데 적어 둔 것도 없거나 같은 이름이 둘이면 불합격이다. 없다고 까닭을 적어 둔 것과 같이 쓴다고 적어 둔 것은 지나가고, 적어 둔 말이 보고서에 남는다.
+ */
+export function rosterItems(roster: RosterEntry[], about = ''): AnatomyItem[] {
+  return roster.map(r => {
+    const ko = PART_KO[r.name] ?? r.name;
+    const base = { check: 'roster' as const, part: r.name, id: r.ids[0] ?? 0, blocking: true, table: '가4', measured: { count: r.ids.length, state: r.state, ...(r.note ? { note: r.note } : {}) } as Record<string, number | string> };
+    const item: AnatomyItem = r.state === 'present' ? { ...base, verdict: 'pass', why: `${ko} 파츠가 하나 있어요.` }
+      : r.state === 'absent' ? { ...base, verdict: 'pass', why: `${ko} 파츠는 없다고 적어 두셨어요 (까닭: ${r.note}). 리그에서 빼요.` }
+      : r.state === 'shared' ? { ...base, verdict: 'pass', why: `${ko} 파츠는 따로 없고, ${r.note}의 그림을 같이 쓴다고 적어 두셨어요.` }
+      : r.state === 'duplicate' ? { ...base, verdict: 'fail', grade: 'error', code: 'PART_DUPLICATE', why: `${r.name}라는 이름이 ${r.ids.length}개 조각(${r.ids.join(', ')}번)에 붙어 있어요. 어느 것을 쓸지 알 수 없어요.` }
+      : { ...base, verdict: 'fail', grade: 'error', code: 'PART_MISSING', why: `${ko}(${r.name}) 파츠가 시트에 없어요. 없다고 적어 둔 것도 없어요.` };
+    item.line = checkLine({ id: '가4', label: CHECK_LABEL.roster, grade: 'error', pass: item.verdict === 'pass', text: item.why, where: r.name, ...(item.code ? { code: item.code } : {}), about, limits: LIMITS.roster });
+    return item;
+  });
+}
+
 export interface GateOptions {
   /**
    * 기준 그림과 견준 방향 판정. 주면 결과에 direction 항목으로 들어간다.
@@ -199,6 +221,8 @@ export interface GateOptions {
   directionMargin?: number;
   /** 입력 그림들(파츠 그림과 기준 그림)의 지문. 눈으로 본 답을 그 그림에 묶는다. */
   about?: string;
+  /** 있어야 할 부위를 센 결과 (naming.ts의 roster). 주면 결과에 roster 항목으로 들어간다. */
+  roster?: RosterEntry[];
 }
 
 const needOf = (side: 'R' | 'L'): HandSide => (side === 'R' ? 'right' : 'left');
@@ -224,7 +248,7 @@ export function readHandAnswer(id: number, checks: Record<string, string> | unde
  * 손 두 개가 서로 반대로만 붙어 있으면(둘 다 반대쪽) 이름을 바꿔 붙이라고 handsSwapped로 알린다.
  */
 export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInput[], checks: Record<string, string> | undefined, opts: GateOptions = {}): AnatomyResult {
-  const items: AnatomyItem[] = [];
+  const items: AnatomyItem[] = opts.roster ? rosterItems(opts.roster, opts.about ?? '') : [];
   let handsSwapped = false;
 
   // 손.
@@ -304,7 +328,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const code = arm ? 'ARM_BENT_BACKWARD' : 'LEG_BENT_FORWARD';
     if (wrong > error) items.push({ ...base, measured, blocking: true, verdict: 'fail', grade: 'error', code, why: `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 꺾여 그려져 있어요 (${how}). ${rule} 사람의 ${joint}는 ${error}도보다 더 젖혀지지 않아요.` });
     else if (wrong > warn) look({ ...base, measured }, 'warn', l.name, arm ? GATE_LIMITS.elbowWarn : GATE_LIMITS.kneeWarn, {
-      ask: `${l.id}번 파츠(${l.name}): ${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 젖혀져 보여요 (${how}). debug/numbered.webp에서 이 파츠를 보고 답해 주세요. 그림체나 옷 주름 때문에 그렇게 재진 것이고 ${joint}가 바른 방향이면 ok, 정말 거꾸로 꺾여 그려졌으면 problem.`,
+      ask: `${l.id}번 파츠(${l.name}): ${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 젖혀져 보여요 (${how}). debug/numbered.webp에서 이 파츠를 보고 답해 주세요. 그림체나 옷 주름 때문에 그렇게 재진 것이고 ${joint}가 바른 방향이면 ok, 정말 거꾸로 꺾여 그려졌으면 problem. 좌우가 뒤집혔거나 위아래가 뒤바뀐 파츠도 이렇게 재지니, 그런 그림이어도 problem.`,
       openCode: arm ? 'ARM_BEND_REVIEW' : 'LEG_BEND_REVIEW',
       open: `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 젖혀져 보여요 (${how}). ${warn}도를 넘으면 과신전이라, 그림을 보고 바른 방향인지 답해야 합격이에요.`,
       ok: `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 젖혀져 보이지만, 그림을 보고 바른 방향이라고 답했어요.`,
@@ -396,7 +420,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     if (d.symmetry !== undefined) measured.self_symmetry = d.symmetry;
     const base = { check: 'direction' as const, part: d.part, id: d.id, measured, table: '나5' };
     const bent = bendOf.get(d.part);
-    const bentNote = bent !== undefined && Math.abs(bent) > 3 ? ` 이 파츠는 ${Math.abs(bent).toFixed(0)}도 ${bent > 0 ? '거꾸로' : '정상 방향으로'} 굽어 재졌어요. 좌우가 뒤집힌 그림이면 굽은 방향도 반대로 재져요.` : '';
+    const bentNote = bent !== undefined && Math.abs(bent) > 3 ? ` 이 파츠는 ${Math.abs(bent).toFixed(0)}도 ${bent > 0 ? '거꾸로' : '정상 방향으로'} 굽어 재졌어요. 좌우가 뒤집혔거나 위아래가 뒤바뀐 그림이면 굽은 방향이 반대로 재지니, 어깨(골반) 쪽 끝이 위에 있는지도 같이 봐 주세요.` : '';
     if (d.verdict === 'pass') items.push({ ...base, blocking: true, verdict: 'pass', why: d.why });
     else if (d.verdict === 'fail' && d.code) items.push({ ...base, blocking: true, verdict: 'fail', grade: 'error', code: d.code, why: d.why });
     else if (d.symmetry !== undefined && d.symmetry >= SELF_SYMMETRIC) items.push({ ...base, measured: { ...measured, confirmed_by: 'symmetry', symmetry_needed: SELF_SYMMETRIC }, blocking: true, verdict: 'pass', why: `좌우가 같은 그림이에요 (제 거울상과 ${Math.round(d.symmetry * 100)}%가 같음). 뒤집어 그려도 같은 그림이라 방향을 따지지 않아요.` });
