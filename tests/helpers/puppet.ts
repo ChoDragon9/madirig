@@ -43,12 +43,18 @@ export interface PuppetOptions {
   taperedArm?: boolean;
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그리고, 시트에서 위아래를 뒤바꿔 놓는다 (어깨 쪽 끝이 아래로 간 망가뜨린 입력). */
   upsideDownArm?: boolean;
+  /** 두 팔의 끝을 손목보다 1.4배쯤 넓은 천 소매로 그린다 (맞는 그림). */
+  wideSleeves?: boolean;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
 export interface PuppetRefOptions {
   /** 앞쪽 손을 그리지 않는다 (기준 그림에서 손이 가려진 경우). */
   hideNearHand?: boolean;
+  /** 두 손을 다 그리지 않는다. */
+  hideHands?: boolean;
+  /** 두 손을 이 배율로 그린다 (손목 끝은 제자리). */
+  handScale?: number;
   /** 소품을 그리지 않는다 (기준 그림에 없는 소품). */
   noProp?: boolean;
   /** 소품을 몸에서 멀리 떨어뜨려 그린다 (어디에 붙는지 알 수 없는 경우). */
@@ -95,6 +101,9 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       const dx = opts.bentArm === 'forward' ? 46 : -46;
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
+    } else if (opts.wideSleeves) {
+      // 어깨에서 손목까지 한 천이고, 끝이 손목(폭 36)의 1.4배가 넘게 넓다.
+      capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SHIRT);
     } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
@@ -189,7 +198,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, wideSleeves: opts.wideSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;
@@ -202,9 +211,11 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
   const have = partList(clean);
   for (const name of order) {
     if (!have.includes(name)) continue;
-    if (name === 'hand_R' && ref.hideNearHand) continue;
+    if (name === 'hand_R' && ref.hideNearHand || /^hand_/.test(name) && ref.hideHands) continue;
     if (name === 'prop' && ref.noProp) continue;
-    const [dx, dy] = at[name];
+    const [dx, dy] = at[name], k = /^hand_/.test(name) ? ref.handScale ?? 1 : 1;
+    // 손을 줄여 그릴 때는 손목 끝(시트의 740 또는 860, 412)이 제자리에 있게 한다.
+    if (k !== 1) { const hx = name === 'hand_R' ? 740 : 860; stamp(img, drawPart(name, clean, S * k, W, H), Math.round((dx + OX + hx * (1 - k)) * S), Math.round((dy + 412 * (1 - k)) * S)); continue; }
     stamp(img, drawPart(name, clean, S, W, H), Math.round((dx + OX) * S), Math.round(dy * S));
   }
   return ref.mirrored ? mirrorRaster(img) : img;

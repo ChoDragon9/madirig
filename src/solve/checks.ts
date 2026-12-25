@@ -48,6 +48,8 @@ export interface RigidInput {
   parentDir?: [number, number];
   range: [number, number];
   widths?: { parent: number; child: number };
+  /** 폭 차이를 재기만 하고 불합격으로 치지 않는다. 크기를 기준 그림에서 정한 손과 소매 끝의 손은 폭이 다른 것이 맞는 그림이다 (다5는 알림). */
+  widthNote?: boolean;
   /** 윤곽 검사를 건너뛴다. 목은 턱과 어깨 사이가 패인 것이 정상이라 뺀다. */
   skipContour?: boolean;
   skin: Lab | null;
@@ -231,7 +233,7 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
     exposed: item(expMax, LIMITS.exposed, 'END_EXPOSED', '끝단 노출', '폭² 대비 넓이', inp.childInFront && !inp.parentDir),
     cover: item(cover, LIMITS.cover, 'JOINT_OUTSIDE', '관절 자리', '원판을 덮지 못한 몫'),
     contour: item(contourMax, LIMITS.contour, 'CONTOUR_STEP', '윤곽 완만함', '폭 대비 패임 깊이', !inp.widths || !!inp.skipContour),
-    width: item(widthV, LIMITS.width, 'WIDTH_MISMATCH', '폭 맞음', '폭 차이 비율', !inp.widths),
+    width: item(widthV, LIMITS.width, 'WIDTH_MISMATCH', '폭 맞음', '폭 차이 비율', !inp.widths || !!inp.widthNote),
     color: item(colorV, LIMITS.color, 'COLOR_MISMATCH', '색 이어짐', 'ΔE', colorSkipped),
   };
   let score = 100;

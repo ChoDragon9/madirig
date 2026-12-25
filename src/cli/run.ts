@@ -355,7 +355,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
-    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     progress: m => log(`[solve] ${m}`),
   });
   const solved: SolveResult = solver.solve();

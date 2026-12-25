@@ -1,11 +1,25 @@
 // 관절 후보를 검수하고, 떨어지는 관절은 값을 바꿔 다시 시도하고, 서로 다른 좋은 안 3개를 고른다. 파일 입출력 없음.
-import { Lab } from '../core/color.js';
-import { profileCoords, profilePoint, Profile } from '../core/measure.js';
+import { Lab, luma, rgbToLab } from '../core/color.js';
+import { isSkin, profileCoords, profilePoint, Profile } from '../core/measure.js';
+import type { PartPiece } from '../core/split.js';
 import { Analysis, JointPick, BendPick, RigChoice, Placement, Built, Side, SIDES, jointOptions, assemble, xfApply } from '../core/assemble.js';
 import { RigPlayer } from '../player/rig.js';
 import { iGa } from '../core/ko.js';
 import { previewClips } from '../player/clips.js';
 import { checkRigidJoint, checkMeshJoint, JointReport, RigidInput, sampleAngles } from './checks.js';
+
+/** 기준 그림에서 손을 찾았다고 믿는 맞춤 점수 (임시. 가히리 18벌에서 이 위로 맞춘 손은 모두 제자리였다). */
+export const HAND_REF_SCORE = 0.6;
+/** 두 손의 배율이 이보다 더 다르면 기준 그림에서 손이 아닌 것을 찾은 것으로 본다. 기준표 가9의 배율 한계와 같은 값. */
+export const HAND_PAIR_RATIO = 1.11;
+/** 파츠의 한쪽 끝에서 살색인 몫. dir은 그 끝을 향하는 방향, 끝에서 폭의 0.35배까지를 본다. 가장 바깥은 선이라 뺀다. */
+export function endSkin(p: PartPiece, dir: [number, number], width: number, ref: Lab): number {
+  const { w, h, data } = p.image, at = (x: number, y: number): number => x * dir[0] + y * dir[1]; let top = -Infinity;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] >= 128) top = Math.max(top, at(x, y));
+  let n = 0, skin = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = (y * w + x) * 4, d = top - at(x, y); if (data[o + 3] < 255 || d < width * 0.06 || d > width * 0.35) continue; if (luma(data[o], data[o + 1], data[o + 2]) < 70) continue; n++; if (isSkin(rgbToLab(data[o], data[o + 1], data[o + 2]), ref)) skin++; }
+  return n ? skin / n : 0;
+}
 
 export type Preset = 'balanced' | 'tight' | 'cue';
 export interface Variant { scale: string; preset: Preset; feet: 'drawn' | 'level' }
@@ -70,6 +84,8 @@ export interface SolveOptions {
   attachOpen?: string[];
   /** 답 파일이 일부러 리그에서 뺀 소품 (attach가 none). 이 밖의 소품이 리그에 들어가지 못했으면 합격으로 치지 않는다. */
   dropped?: string[];
+  /** 기준 그림에서 찾은 파츠의 배율 (몸통을 1로 보고)과 맞춤 점수. 손 크기를 정할 때 쓴다. */
+  refScales?: Record<string, { score: number; scale: number }>;
   /** 기준 그림에서 잰 파츠 중심 (몸통 시트 좌표). 닮음 검사에 쓴다. */
   refCentres?: Record<string, [number, number]>;
   progress?: (msg: string) => void;
@@ -129,7 +145,7 @@ export class Solver {
       return {
         name: joint, parent: arm.piece, parentScale: sa, child: hand.piece, childScale: sh, childRot: rot, pick,
         width: Math.min(hd.wristWidth * sh, al.distalWidth * sa), childInFront: true, childDir: [al.profile.ux, al.profile.uy], parentDir: [-al.profile.ux, -al.profile.uy],
-        range: [-35, 35], widths: { parent: al.distalWidth * sa, child: hd.wristWidth * sh }, skin: this.opt.skin,
+        range: [-35, 35], widths: { parent: al.distalWidth * sa, child: hd.wristWidth * sh }, widthNote: this.handRef() !== null || this.sleeve(side), skipContour: this.sleeve(side), skin: this.opt.skin,
       };
     }
     if (kind === 'hip') {
@@ -470,29 +486,50 @@ export class Solver {
     return { ...scale, [`leg_${short}`]: Math.round(s1 * 10000) / 10000 };
   }
 
-  /** 손목 폭이 안 맞으면 손 크기를 팔 끝 폭에 맞춘다 (재시도에서 바꾸는 값 가운데 하나). */
-  private fitWidths(scale: Record<string, number>, scaleName: string): { scale: Record<string, number>; fitted: string[] } {
-    const a = this.opt.analysis, out = { ...scale }, fitted: string[] = [];
+  /** 기준 그림에서 잰 손의 배율 (몸통이 1). 한 사람의 두 손은 같은 크기라, 둘 다 찾았으면 가운데 값이고 하나만 찾았으면 그 값이다. 못 찾았거나, 두 값이 11% 넘게 달라 엉뚱한 것을 찾은 듯하면 null. */
+  private handRef(): number | null {
+    const seen = SIDES.map(s => this.opt.refScales?.[`hand_${s}`]).filter((m): m is { score: number; scale: number } => !!m && m.score >= HAND_REF_SCORE);
+    if (seen.length === 2 && Math.max(seen[0].scale, seen[1].scale) / Math.min(seen[0].scale, seen[1].scale) > HAND_PAIR_RATIO) return null;
+    return seen.length ? seen.reduce((s, m) => s + m.scale, 0) / seen.length : null;
+  }
+
+  /**
+   * 손 크기를 정한다. 기준 그림에서 손을 찾았으면 그 크기, 못 찾았고 손목 양쪽이 다 살색이면 폭이 같아지게, 소매 끝이면 그려진 그대로.
+   * 폭만 보고 맞추면 소매가 넓거나 손목이 가늘게 그려진 손이 몸보다 커진다. 기준 그림을 따른 손의 폭 차이는 적어만 둔다 (다5는 알림).
+   */
+  private fitWidths(scale: Record<string, number>, scaleName: string): { scale: Record<string, number>; why: string } {
+    const a = this.opt.analysis, out = { ...scale }, why = new Set<string>(), ref = this.handRef();
     for (const side of SIDES) {
-      const al = a.arm[side], hd = a.hand[side];
-      if (!al || !hd || a.shared.has(`hand_${side}`)) continue;
-      const wp = al.distalWidth * (out[`arm_${side}`] ?? 1), s0 = out[`hand_${side}`] ?? 1, wc = hd.wristWidth * s0;
-      if (Math.abs(wp - wc) / Math.max(wp, wc) <= 0.08) continue;
-      const s1 = Math.max(s0 * 0.75, Math.min(s0 * 1.3, s0 * wp / wc));
-      out[`hand_${side}`] = Math.round(s1 * 1000) / 1000;
-      fitted.push(`hand_${side}`);
-      this.log({ phase: 'refine', scale: scaleName, joint: `wrist_${side}`, cue: '폭 맞춤', score: 0, fails: [], note: `손목 폭 ${wc.toFixed(0)}px와 팔 끝 폭 ${wp.toFixed(0)}px가 달라 손 크기를 ${s0.toFixed(2)}배에서 ${s1.toFixed(2)}배로 바꿈` });
+      const al = a.arm[side], hd = a.hand[side], name = `hand_${side}`;
+      if (!al || !hd || a.shared.has(name)) continue;
+      const wp = al.distalWidth * (out[`arm_${side}`] ?? 1), s0 = out[name] ?? 1, wc = hd.wristWidth * s0, off = Math.abs(wp - wc) / Math.max(wp, wc);
+      const log = (note: string): void => this.log({ phase: 'refine', scale: scaleName, joint: `wrist_${side}`, cue: '손 크기', score: 0, fails: [], note });
+      let s1 = s0, because = '';
+      if (ref !== null) { s1 = ref; because = `기준 그림의 손이 몸에 견줘 ${ref.toFixed(2)}배라`; why.add(`손 크기는 기준 그림을 따라 ${ref.toFixed(2)}배`); }
+      else if (off <= 0.08) continue;
+      else if (this.sleeve(side)) { why.add('소매 끝이라 손 크기는 그려진 그대로'); log(`팔 끝(${wp.toFixed(0)}px)과 손목(${wc.toFixed(0)}px)의 폭이 다르지만 소매라서 손 크기를 바꾸지 않음`); continue; }
+      else { s1 = Math.max(s0 * 0.75, Math.min(s0 * 1.3, s0 * wp / wc)); because = `손목 폭 ${wc.toFixed(0)}px와 팔 끝 폭 ${wp.toFixed(0)}px가 달라`; why.add(`손 크기는 손목 폭에 맞춰 ${s1.toFixed(2)}배`); }
+      if (Math.abs(s1 - s0) >= 0.005) { out[name] = Math.round(s1 * 1000) / 1000; log(`${because} 손 크기를 ${s0.toFixed(2)}배에서 ${s1.toFixed(2)}배로 바꿈`); }
+      const left = Math.abs(wp - hd.wristWidth * s1) / Math.max(wp, hd.wristWidth * s1);
+      if (ref !== null && left > 0.08) log(`손목과 팔 끝의 폭이 ${(left * 100).toFixed(0)}% 다름 (알림. 기준 그림의 크기를 따라 그대로 둠)`);
     }
     // 한 장을 양쪽에 같이 쓰는 손은 원본 쪽 배율을 따른다.
     for (const [alias, src] of a.shared) if (/^hand_/.test(alias) && out[src] !== undefined) out[alias] = out[src];
-    return { scale: out, fitted };
+    return { scale: out, why: [...why].join(', ') };
+  }
+
+  /** 팔 끝이 소매인지: 살색을 알고, 팔 끝이나 손목 끝의 절반 넘게가 살색이 아니다. */
+  private sleeve(side: Side): boolean {
+    const a = this.opt.analysis, arm = a.parts.get(`arm_${side}`), hand = a.parts.get(`hand_${side}`), al = a.arm[side], hd = a.hand[side], ref = this.opt.skin;
+    if (!ref || !arm || !hand || !al || !hd) return false;
+    return endSkin(arm.piece, [al.profile.ux, al.profile.uy], al.distalWidth, ref) < 0.5 || endSkin(hand.piece, [-hd.dir[0], -hd.dir[1]], hd.wristWidth, ref) < 0.5;
   }
 
   solve(): SolveResult {
     const rigs: SolvedRig[] = [];
     for (const [name, raw] of Object.entries(this.opt.scaleSets)) {
-      const { scale, fitted } = this.fitWidths(raw, name);
-      if (fitted.length) this.opt.scaleNotes[name] = `${this.opt.scaleNotes[name] ?? name}, 손 크기는 손목 폭에 맞춤`;
+      const { scale, why } = this.fitWidths(raw, name);
+      if (why) this.opt.scaleNotes[name] = `${this.opt.scaleNotes[name] ?? name}, ${why}`;
       for (const preset of ['balanced', 'tight', 'cue'] as Preset[]) {
         this.opt.progress?.(`조합 검수: 배율 ${name}, 관절 ${preset}`);
         const r = this.compose({ scale: name, preset, feet: 'drawn' }, scale);

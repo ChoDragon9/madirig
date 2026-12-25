@@ -83,12 +83,38 @@ test('미리보기: 움직이는 webp와 자세 표, 이음매 확대가 나온�
   assert.ok(info.pages > 20, `프레임 ${info.pages}장`);
 });
 
-test('망가뜨린 입력: 손목 폭을 줄이면 폭 문제를 잡고 수정 가이드를 낸다', async () => {
+/** 1안에 쓴 손의 배율과, 그 까닭이 적힌 한 줄. */
+async function handScale(r: { dir: string; report: RunReport | null }): Promise<{ R: number; L: number; summary: string; notes: string }> {
+  const c = r.report!.candidates[0], m = JSON.parse(await readFile(join(r.dir, c.files.rig), 'utf8')).meta.scale as Record<string, number>;
+  return { R: m.hand_R ?? 1, L: m.hand_L ?? 1, summary: c.summary, notes: await readFile(join(r.dir, 'attempts.jsonl'), 'utf8') };
+}
+const near = (v: number, want: number, tol = 0.05): boolean => Math.abs(v / want - 1) <= tol;
+
+test('손 크기: 소매가 손목보다 넓어도 손을 키우지 않는다. 기준 그림의 손이 0.8배면 0.8배로 쓴다', async () => {
+  const wide = await handScale(await run({ wideSleeves: true }));
+  assert.ok(near(wide.R, 1) && near(wide.L, 1), `넓은 소매: ${wide.R}, ${wide.L}`);
+  assert.match(wide.summary, /기준 그림을 따라/);
+  // 기준 그림에서 손을 못 찾아도 소매면 그려진 그대로다.
+  const hidden = await handScale(await run({ wideSleeves: true }, {}, 'puppet', { hideHands: true }));
+  assert.deepEqual([hidden.R, hidden.L], [1, 1]); assert.match(hidden.summary, /소매 끝이라/); assert.match(hidden.notes, /소매라서 손 크기를 바꾸지 않음/);
+  const small = await handScale(await run({}, {}, 'puppet', { handScale: 0.8 }));
+  assert.ok(near(small.R, 0.8) && near(small.L, 0.8), `기준 그림의 손 0.8배: ${small.R}, ${small.L}`); assert.equal(small.R, small.L);
+  assert.match(small.notes, /기준 그림의 손이 몸에 견줘 0\.80배라 손 크기를 1\.00배에서 0\.80배로 바꿈/);
+});
+
+test('손 크기: 맨살 손목이고 기준 그림에서 손을 못 찾으면 손목 폭에 맞춘다', async () => {
+  const r = await run({}, {}, 'puppet', { hideHands: true }), s = await handScale(r);
+  assert.ok(s.R > 1.08 && s.R <= 1.3 && s.R === s.L, `${s.R}, ${s.L}`); assert.match(s.summary, /손목 폭에 맞춰/);
+  assert.ok(!r.report!.candidates[0].joints.some(j => j.joint.startsWith('wrist') && j.fails.includes('WIDTH_MISMATCH')));
+});
+
+test('망가뜨린 입력: 손목을 가늘게 그리면 드러난 팔 끝을 잡고 그 손을 다시 받으라고 한다', async () => {
   const r = await run({ thinWrist: true });
   assert.equal(r.code, EXIT.BELOW);
-  assert.ok(r.report!.problems.some(p => p.code === 'WIDTH_MISMATCH' && p.kind === 'parts'));
+  assert.ok(r.report!.problems.some(p => p.code === 'END_EXPOSED' && p.kind === 'parts'));
+  assert.match(await readFile(join(r.dir, 'attempts.jsonl'), 'utf8'), /폭이 \d+% 다름 \(알림/);
   assert.ok(r.report!.fix_guide);
-  assert.ok(r.report!.fix_guide.items.some(i => i.part === 'hand_R' && i.code.includes('WIDTH_MISMATCH')));
+  assert.ok(r.report!.fix_guide.items.some(i => i.part === 'hand_R' && i.code.includes('END_EXPOSED')));
   const md = await readFile(join(r.dir, r.report!.fix_guide.file), 'utf8');
   assert.match(md, /```text/);
   assert.match(md, /저장 이름: `hand_R\.png`/);
