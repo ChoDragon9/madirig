@@ -6,6 +6,8 @@
 //   윤곽이 좌우 대칭이 아닌 손은 눈 확인 답이 있어야만 통과한다.
 // - 팔: 팔꿈치는 아래팔이 앞으로(보는 쪽으로) 접히는 방향으로만 굽는다. 거꾸로 꺾여 그려진 팔은 통과하지 못한다.
 // - 다리: 무릎은 정강이가 뒤로 접히는 방향으로만 굽는다. 발끝은 보는 쪽을 향한다.
+// - 방향: 기준 그림과 견줘 좌우가 뒤집혔거나 위아래가 뒤바뀐 파츠는 통과하지 못한다 (견주는 일은 direction.ts가 한다).
+// - 보는 쪽: 두 발끝이 모두 화면 왼쪽을 향하면 왼쪽을 보는 캐릭터다. 이 도구는 오른쪽을 보는 그림만 리깅한다.
 import { Profile } from './measure.js';
 import { LimbLandmarks, HandLandmarks } from './landmarks.js';
 import { iGa } from './ko.js';
@@ -14,8 +16,8 @@ export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
-  /** 검사 이름: hand_side, arm_bend, leg_bend, foot_dir. */
-  check: 'hand_side' | 'arm_bend' | 'leg_bend' | 'foot_dir';
+  /** 검사 이름: hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
+  check: 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
   part: string;
   id: number;
   verdict: Verdict;
@@ -37,6 +39,22 @@ export interface AnatomyResult {
 
 /** 굽은 정도를 이 각도(도)보다 크게 거꾸로 꺾여 있으면 불합격. 그림의 흔들림은 넘어가게 넉넉히 둔다. */
 export const BEND_LIMIT = 10;
+/**
+ * 팔이 이 각도(도)보다 크게 거꾸로 휘어 있는데 기준 그림으로도 맞는 방향인지 확인되지 않으면 알린다 (막지는 않는다).
+ * 옆모습 시트에서 좌우가 뒤집힌 팔은 팔꿈치가 거꾸로 휘어 보인다. 하지만 정면에 가까운 시트는 두 팔을 양옆으로 벌려 그려서
+ * 바르게 그린 앞쪽 팔도 바깥으로(거꾸로) 7도쯤 휘어 있다. 실제 그림 85장에서 두 경우가 겹쳐서 이 각도만으로는 막을 수 없다.
+ */
+export const ARM_STRAIGHT = 3.5;
+/**
+ * 팔의 아래쪽 끝이 위쪽 끝보다 이 배율 이상 넓고, 위쪽 끝이 손목만큼 가늘면 위아래가 뒤바뀐 팔로 본다.
+ * 실제 그림 100개 남짓한 팔에서 (아래 끝 폭 / 위 끝 폭)은 0.47~1.25였고, 어깨가 넓은 팔을 거꾸로 놓으면 1.4를 넘는다 (루미노 1.81).
+ */
+export const ARM_END_RATIO = 1.4;
+/** 위쪽 끝 폭이 손목 폭의 이 배율 이하면 "손목만큼 가늘다"고 본다. 바르게 놓인 팔은 1.47배 이상이었다. */
+export const ARM_TOP_WRIST = 1.25;
+/** 발끝이 향한 쪽을 또렷하다고 볼 기울기 (정강이 가운데선에서 발끝 쪽과 뒤꿈치 쪽 길이의 차 ÷ 발 길이). 이보다 작으면 좌우가 같은 발로 보고 보는 쪽을 판정하지 않는다 (잠정 값). */
+export const FOOT_CLEAR = 0.15;
+
 /** 손 윤곽의 좌우 비대칭이 이 값보다 작으면 좌우가 없는 손 모양으로 본다. */
 export const HAND_SYMMETRIC = 0.02;
 
@@ -90,6 +108,19 @@ export interface HandModelVerdict { side: HandSide | null; score: number; presen
 export interface HandInput { name: string; id: number; side: 'R' | 'L'; landmarks?: HandLandmarks; model?: HandModelVerdict }
 export interface LimbInput { name: string; id: number; side: 'R' | 'L'; landmarks: LimbLandmarks }
 
+/** 기준 그림과 견준 방향 판정 하나 (direction.ts의 DirectionItem과 같은 꼴). */
+export interface DirectionFinding { part: string; id: number; verdict: Verdict; code?: string; asDrawn: number; mirrored: number; why: string }
+
+export interface GateOptions {
+  /**
+   * 기준 그림과 견준 방향 판정. 주면 결과에 direction 항목으로 들어간다 (뒤집힌 파츠는 불합격).
+   * 기준 그림이 맞는 방향이라고 확인해 주지 않은 팔이 ARM_STRAIGHT도 넘게 거꾸로 휘어 있으면 알림 항목이 붙는다.
+   */
+  direction?: DirectionFinding[];
+  /** direction의 점수 차 기준 (보고서에 같이 적는다). */
+  directionMargin?: number;
+}
+
 const needOf = (side: 'R' | 'L'): HandSide => (side === 'R' ? 'right' : 'left');
 const ko = (s: HandSide): string => (s === 'right' ? '오른손' : '왼손');
 const armKo = (side: 'R' | 'L'): string => (side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)');
@@ -112,7 +143,7 @@ export function readHandAnswer(id: number, checks: Record<string, string> | unde
  *  3. 모델이 판정하지 못했으면 눈 확인 답.
  * 손 두 개가 서로 반대로만 붙어 있으면(둘 다 반대쪽) 이름을 바꿔 붙이라고 handsSwapped로 알린다.
  */
-export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInput[], checks: Record<string, string> | undefined): AnatomyResult {
+export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInput[], checks: Record<string, string> | undefined, opts: GateOptions = {}): AnatomyResult {
   const items: AnatomyItem[] = [];
   let handsSwapped = false;
 
@@ -167,10 +198,37 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     // 팔은 음수(아래팔이 앞으로), 다리는 양수(정강이가 뒤로)가 정상.
     const wrong = kind === 'arm' ? b : -b;
     const measured = { bend_deg: +b.toFixed(1), limit_deg: BEND_LIMIT };
+    // 기준 그림과 견준 판정이 있으면, 기준 그림이 맞는 방향이라고 확인해 준 팔만 넉넉한 한도(BEND_LIMIT)를 쓴다.
+    const dir = kind === 'arm' ? opts.direction?.find(d => d.part === l.name)?.verdict : undefined;
+    const unconfirmed = kind === 'arm' && !!opts.direction && dir !== 'pass';
     if (wrong > BEND_LIMIT) items.push({ ...base, verdict: 'fail', code: kind === 'arm' ? 'ARM_BENT_BACKWARD' : 'LEG_BENT_FORWARD', measured, why: kind === 'arm' ? `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 꺾여 그려져 있어요 (아래팔이 캐릭터의 등 쪽으로 꺾임). 팔꿈치는 아래팔이 앞으로 접히는 쪽으로만 굽어요. 좌우가 뒤집힌 팔일 수 있어요.` : `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 꺾여 그려져 있어요 (정강이가 앞으로 꺾임). 무릎은 정강이가 뒤로 접히는 쪽으로만 굽어요.` });
+    else if (unconfirmed && wrong > ARM_STRAIGHT) items.push({ ...base, blocking: false, verdict: 'unknown', code: 'ARM_DIRECTION_UNVERIFIED', measured: { ...measured, reference: dir ?? 'unknown' }, why: `${iGa(joint)} ${wrong.toFixed(1)}도 거꾸로 휘어 보이는데 (아래팔이 화면 왼쪽으로 휨), 기준 그림으로는 이 팔이 맞는 방향인지 가릴 수 없었어요. 정면에 가깝게 그린 팔이면 정상이고, 옆모습 팔이면 좌우가 뒤집힌 것일 수 있어요. 미리보기에서 이 팔을 확인해 주세요.` });
     else items.push({ ...base, verdict: 'pass', measured, why: Math.abs(b) <= 3 ? '곧게 그려졌어요.' : wrong > 0 ? `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 휘어 보이지만 허용 범위(${BEND_LIMIT}도) 안이에요.` : `${iGa(joint)} 정상 방향으로 ${Math.abs(b).toFixed(0)}도 굽어 있어요.` });
   };
-  for (const a of arms) bend(a, 'arm');
+  // 팔의 위아래: 위쪽 끝이 어깨여야 한다. 아래쪽 끝이 훨씬 넓고 위쪽 끝이 손목만큼 가늘면 뒤바뀐 것.
+  const median = (w: Float32Array, f0: number, f1: number): number => {
+    const v = Array.from(w.slice(Math.round(w.length * f0), Math.max(Math.round(w.length * f0) + 1, Math.round(w.length * f1)))).sort((x, y) => x - y);
+    return v[v.length >> 1] ?? 0;
+  };
+  const upsideDown = new Set<string>();
+  for (const l of arms) {
+    const p = l.landmarks.profile;
+    const top = median(p.wid, 0.08, 0.25), bottom = median(p.wid, 0.75, 0.92);
+    if (top <= 0) continue;
+    const wrist = hands.find(h => h.side === l.side)?.landmarks?.wristWidth;
+    const ratio = bottom / top;
+    const measured: Record<string, number | string> = { top_width: +top.toFixed(1), bottom_width: +bottom.toFixed(1), end_ratio: +ratio.toFixed(2), ratio_limit: ARM_END_RATIO };
+    if (wrist) measured.top_over_wrist = +(top / wrist).toFixed(2);
+    const base = { check: 'arm_ends' as const, part: l.name, id: l.id, blocking: true, measured };
+    if (ratio >= ARM_END_RATIO && wrist && top <= wrist * ARM_TOP_WRIST) {
+      upsideDown.add(l.name);
+      items.push({ ...base, verdict: 'fail', code: 'ARM_UPSIDE_DOWN', why: `위아래가 뒤바뀌어 그려져 있어요. 아래쪽 끝(폭 ${bottom.toFixed(0)}px)이 위쪽 끝(폭 ${top.toFixed(0)}px)보다 ${ratio.toFixed(1)}배 넓고, 위쪽 끝이 손목(폭 ${wrist.toFixed(0)}px)만큼 가늘어요. 팔 파츠는 어깨 쪽 끝이 위에 와야 해요.` });
+    } else if (ratio >= ARM_END_RATIO && !wrist) {
+      // 견줄 손 파츠가 없으면 (손이 팔과 한 장으로 그려졌거나 소매 끝이 넓은 옷일 수 있다) 폭만으로는 막지 않고 알리기만 한다.
+      items.push({ ...base, blocking: false, verdict: 'unknown', code: 'ARM_DIRECTION_UNVERIFIED', why: `아래쪽 끝(폭 ${bottom.toFixed(0)}px)이 위쪽 끝(폭 ${top.toFixed(0)}px)보다 ${ratio.toFixed(1)}배 넓어요. 위아래가 뒤바뀐 팔일 수 있는데, 견줄 손 파츠가 없어 가리지 못했어요.` });
+    } else items.push({ ...base, verdict: 'pass', why: '어깨 쪽 끝이 위에 있어요.' });
+  }
+  for (const a of arms) if (!upsideDown.has(a.name)) bend(a, 'arm');
   for (const l of legs) bend(l, 'leg');
 
   // 발끝 방향: 두 발이 서로 다른 쪽을 보면 한쪽 다리가 뒤집힌 것.
@@ -180,7 +238,27 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     if (fa !== fb) {
       const bad = fa === 1 ? b : a;
       items.push({ check: 'foot_dir', part: bad.name, id: bad.id, blocking: true, verdict: 'fail', code: 'FOOT_BACKWARD', measured: { forward_R: a.side === 'R' ? fa : fb, forward_L: a.side === 'R' ? fb : fa }, why: '두 발끝이 서로 반대쪽을 향해요. 이 다리는 발끝이 캐릭터의 등 쪽을 향해 그려져 있어요 (좌우가 뒤집힌 다리).' });
-    } else for (const f of feet) items.push({ check: 'foot_dir', part: f.name, id: f.id, blocking: true, verdict: 'pass', measured: { forward: f.landmarks.foot!.forward }, why: f.landmarks.foot!.forward === 1 ? '발끝이 캐릭터가 보는 쪽(화면 오른쪽)을 향해요.' : '발끝이 화면 왼쪽을 향해요. 두 발이 같은 쪽이라 좌우 뒤집힘은 아니에요.' });
+    } else for (const f of feet) items.push({ check: 'foot_dir', part: f.name, id: f.id, blocking: true, verdict: 'pass', measured: { forward: f.landmarks.foot!.forward }, why: f.landmarks.foot!.forward === 1 ? '발끝이 캐릭터가 보는 쪽(화면 오른쪽)을 향해요.' : '발끝이 화면 왼쪽을 향해요. 두 발이 같은 쪽이라 한쪽 다리만 뒤집힌 것은 아니에요.' });
+  }
+  // 보는 쪽: 발이 있는 다리가 모두 화면 왼쪽을 향하면 왼쪽을 보는 캐릭터다.
+  // 발끝 쪽이 또렷할 때만(두 발 모두 FOOT_CLEAR 이상) 막는다. 둥근 발처럼 좌우가 같은 발은 어느 쪽인지 알 수 없어 알리기만 한다.
+  if (feet.length === 2) {
+    const f = feet[0];
+    const lean = Math.min(...feet.map(x => x.landmarks.foot!.lean ?? 1));
+    const measured: Record<string, number | string> = { foot_lean: +lean.toFixed(2), lean_needed: FOOT_CLEAR };
+    const allLeft = feet.every(x => x.landmarks.foot!.forward === -1), allRight = feet.every(x => x.landmarks.foot!.forward === 1);
+    const base = { check: 'facing' as const, part: f.name, id: f.id };
+    if (checks?.facing === 'right' && checks?.facing_by === 'human') items.push({ ...base, blocking: true, verdict: 'pass', measured: { ...measured, facing: 'right', source: 'human' }, why: '사람이 직접 보고 오른쪽을 보는 시트라고 확인했어요.' });
+    else if (allLeft && lean >= FOOT_CLEAR) items.push({ ...base, blocking: true, verdict: 'fail', code: 'FACING_LEFT', measured: { ...measured, facing: 'left' }, why: `두 발끝이 모두 화면 왼쪽을 향해요. 왼쪽을 보는 캐릭터로 그려진 시트예요. madirig는 오른쪽을 보는 그림만 리깅해요 (앞쪽 팔다리와 오른손, 왼손을 그 기준으로 정해요).` });
+    else if (allLeft) items.push({ ...base, blocking: false, verdict: 'unknown', code: 'FACING_UNVERIFIED', measured: { ...measured, facing: 'unknown' }, why: '두 발끝이 화면 왼쪽을 향하는 것처럼 보이지만, 발 모양이 좌우로 거의 같아서 또렷하지 않아요. 오른쪽을 보는 시트인지 발로는 확인하지 못했어요.' });
+    else items.push({ ...base, blocking: true, verdict: 'pass', measured: { ...measured, facing: allRight ? 'right' : 'mixed' }, why: allRight ? '발끝이 화면 오른쪽을 향해요. 오른쪽을 보는 캐릭터예요.' : '두 발끝의 방향이 달라 보는 쪽은 발끝 검사에서 따로 가려요.' });
+  }
+
+  // 기준 그림과 견준 방향: 뒤집힌 파츠는 불합격. 가리지 못한 파츠는 알리기만 한다 (가려졌거나 좌우가 같은 모양일 수 있다).
+  for (const d of opts.direction ?? []) {
+    const measured: Record<string, number | string> = { as_drawn: d.asDrawn, mirrored: d.mirrored };
+    if (opts.directionMargin !== undefined) measured.margin_needed = opts.directionMargin;
+    items.push({ check: 'direction', part: d.part, id: d.id, verdict: d.verdict, blocking: d.verdict === 'fail', ...(d.code ? { code: d.code } : d.verdict === 'unknown' ? { code: 'DIRECTION_UNVERIFIED' } : {}), measured, why: d.why });
   }
 
   const blockers = items.filter(i => i.blocking);

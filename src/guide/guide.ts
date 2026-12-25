@@ -109,7 +109,10 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     g.codes.add(lim.code); g.lims.push(lim); groups.set(k, g);
   }
   const asym = !!solved && solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
-  const bends = (a.anatomyFails ?? []).filter(f => f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD');
+  const fails = a.anatomyFails ?? [];
+  // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
+  const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
+  const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD') && !mirroredParts.has(f.part)));
   if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length && !bends.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
@@ -311,11 +314,48 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       ].join('\n'),
     });
   }
-  // 해부학 사전 검수에서 떨어진 팔과 다리: 굽은 방향이나 발끝 방향이 거꾸로 그려진 파츠.
+  // 해부학 사전 검수에서 떨어진 파츠: 좌우가 뒤집혔거나, 위아래가 뒤바뀌었거나, 굽은 방향이나 발끝 방향이 거꾸로 그려진 파츠.
   for (const f of bends) {
     const now = await putPart('지금', f.part);
+    const sideKo = f.part.endsWith('_R') ? '화면 앞쪽(캐릭터의 오른쪽)' : f.part.endsWith('_L') ? '화면 뒤쪽(캐릭터의 왼쪽)' : '';
+    const limbKo = /^arm_/.test(f.part) ? '팔' : /^leg_/.test(f.part) ? '다리' : '';
+    const where = `${partKo(f.part)} 파츠(\`${f.part}\`, 번호 ${f.id}).${sideKo && limbKo ? ` ${sideKo} ${limbKo}이에요.` : ''}`;
+    const same = `${f.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 크기로 이 파츠 하나만 다시 그려 주세요.`;
+    if (f.code === 'PART_MIRRORED') {
+      items.push({
+        n: items.length + 1, part: f.part, other: 'torso', joint: '', code: f.code, title: '좌우가 뒤집혀 그려져 있어요', where,
+        why: `${f.why} 기준 그림과 반대 방향으로 그려진 파츠는 관절 자리를 바꿔서는 고칠 수 없어서 리깅을 시작하지 않았어요. 모양과 무늬가 그대로라면, 이 그림을 좌우로 뒤집어 같은 이름으로 덮어쓰기만 해도 돼요.`,
+        files: [now, refRel].filter((x): x is string => !!x), save: `${f.part}.png`,
+        prompt: [
+          `첨부한 ${f.part}.png는 지금 쓰는 ${partKo(f.part)} 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''} 캐릭터는 화면 오른쪽을 보는 옆모습입니다.`,
+          `지금 파츠는 전신 그림과 견주면 좌우가 뒤집혀 있습니다. ${same}`,
+          '',
+          '고칠 곳은 한 군데입니다: 좌우 방향.',
+          '- 지금 그림을 거울에 비춘 것처럼 좌우만 바꿔 그려 주세요. 전신 그림에서 이 부분이 보이는 방향과 같아야 합니다.',
+          `- 그 밖의 부분(길이, 폭, 색, 옷, 무늬)은 ${f.part}.png 그대로 두세요.`,
+          '', outSpec,
+        ].join('\n'),
+      });
+      continue;
+    }
+    if (f.code === 'ARM_UPSIDE_DOWN') {
+      items.push({
+        n: items.length + 1, part: f.part, other: 'torso', joint: '', code: f.code, title: '위아래가 뒤바뀌어 그려져 있어요 (어깨 쪽 끝이 아래에 있어요)', where,
+        why: `${f.why} 이 도구는 팔 파츠의 위쪽 끝을 어깨로 봐요. 뒤바뀐 채로는 어깨와 손목을 거꾸로 잡게 되어 리깅을 시작하지 않았어요. 그림을 반 바퀴(180도) 돌려 같은 이름으로 덮어쓰기만 해도 돼요.`,
+        files: [now, refRel].filter((x): x is string => !!x), save: `${f.part}.png`,
+        prompt: [
+          `첨부한 ${f.part}.png는 지금 쓰는 팔 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
+          `지금은 어깨 쪽 끝이 아래에, 손목 쪽 끝이 위에 있습니다. ${same}`,
+          '',
+          '고칠 곳은 한 군데입니다: 위아래 방향.',
+          '- 어깨 쪽 끝(둥근 끝, 소매가 시작되는 쪽)이 위에, 손목 쪽 끝이 아래에 오게 팔을 내린 모습으로 그려 주세요.',
+          `- 그 밖의 부분(길이, 폭, 색, 옷, 무늬)은 ${f.part}.png 그대로 두세요.`,
+          '', outSpec,
+        ].join('\n'),
+      });
+      continue;
+    }
     const isArm = f.code === 'ARM_BENT_BACKWARD';
-    const sideKo = f.part.endsWith('_R') ? '화면 앞쪽(캐릭터의 오른쪽)' : '화면 뒤쪽(캐릭터의 왼쪽)';
     items.push({
       n: items.length + 1, part: f.part, other: 'torso', joint: '', code: f.code ?? '', title: isArm ? '팔꿈치가 거꾸로 꺾인 방향으로 그려져 있어요' : '발끝이 캐릭터의 등 쪽을 향해 그려져 있어요',
       where: `${partKo(f.part)} 파츠(\`${f.part}\`, 번호 ${f.id}). ${sideKo} ${isArm ? '팔' : '다리'}이에요.`,
@@ -323,7 +363,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       files: [now, refRel].filter((x): x is string => !!x), save: `${f.part}.png`,
       prompt: [
         `첨부한 ${f.part}.png는 지금 쓰는 ${isArm ? '팔' : '다리'} 파츠입니다. 캐릭터는 화면 오른쪽을 보는 옆모습이고, 이 파츠는 위쪽 끝이 ${isArm ? '어깨, 아래쪽 끝이 손목' : '골반, 아래쪽 끝이 발'}입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
-        `${f.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 크기로 이 파츠 하나만 다시 그려 주세요.`,
+        same,
         '',
         isArm ? '고칠 곳은 한 군데입니다: 팔꿈치가 꺾인 방향.' : '고칠 곳은 한 군데입니다: 발끝이 향하는 방향.',
         ...(isArm
@@ -338,7 +378,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
 
   const L: string[] = [];
   L.push(`# 다시 받을 그림: ${a.name}`, '');
-  L.push(a.solved ? 'madirig가 검수한 뒤 만든 요청서예요. 관절 자리나 배율을 바꿔서는 고칠 수 없고, 파츠 그림을 고쳐야 하는 곳만 모았어요. 리그에서 몰래 때운 것은 없어요.' : 'madirig가 리깅하기 전에 한 해부학 사전 검수에서 떨어진 파츠의 요청서예요. 손이나 팔이 몸에 맞지 않는 방향으로 그려져 있어서 리깅을 시작하지 않았어요. 아래 그림을 다시 받은 뒤에 리깅해요.', '');
+  L.push(a.solved ? 'madirig가 검수한 뒤 만든 요청서예요. 관절 자리나 배율을 바꿔서는 고칠 수 없고, 파츠 그림을 고쳐야 하는 곳만 모았어요. 리그에서 몰래 때운 것은 없어요.' : 'madirig가 리깅하기 전에 한 해부학 사전 검수에서 떨어진 파츠의 요청서예요. 손이나 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향으로 그려져 있어서 리깅을 시작하지 않았어요. 아래 그림을 다시 받은 뒤에 리깅해요.', '');
   L.push('## 쓰는 법', '');
   L.push(`1. 이 폴더의 묶음 \`${a.name}_다시_그림_요청.zip\`을 풀어요. 요청서와 \`지금/\`, \`참조/\` 그림이 들어 있어요.`);
   L.push('2. 항목마다 "첨부 그림"에 적힌 파일을 그림 만드는 AI(예: Gemini)에 올리고, 프롬프트를 그대로 붙여 넣어요.');

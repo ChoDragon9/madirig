@@ -9,7 +9,7 @@ import type { AnatomyItem } from '../core/anatomy.js';
 
 export interface Question {
   id: string;
-  type: 'name_parts' | 'choice';
+  type: 'name_parts' | 'choice' | 'attach';
   /** true면 답이 없을 때 run이 멈춘다 (--no-ask가 아니면). */
   blocking: boolean;
   ask: string;
@@ -111,9 +111,13 @@ export function buildReport(a: BuildArgs): RunReport {
   const problems: ReportProblem[] = [];
   for (const w of a.split.warnings) { const d = doc(w.code); problems.push({ code: w.code, title: d.title, kind: d.kind, where: '시트', candidate: 0, detail: w.message, fix: d.fix }); }
   for (const m of a.names.missing) { const d = doc('ROLE_MISSING'); problems.push({ code: 'ROLE_MISSING', title: d.title, kind: d.kind, where: m, candidate: 0, detail: `${m} 역할의 파츠를 찾지 못했어요.`, fix: d.fix }); }
+  // 사전 검수에서 가리지 못해 알리기만 한 것 (방향을 가리지 못한 파츠).
+  for (const i of a.anatomy.items) if (!i.blocking && i.verdict === 'unknown' && i.code) { const d = doc(i.code); problems.push({ code: i.code, title: d.title, kind: d.kind, where: partKo(i.part), candidate: 0, detail: i.why, fix: d.fix }); }
   for (const n of a.place.notes) { const d = doc(n.code); problems.push({ code: n.code, title: d.title, kind: d.kind, where: n.part ? partKo(n.part) : '자리 찾기', candidate: 0, detail: n.message, fix: d.fix }); }
   for (const n of best.built.notes) { const d = doc(n.code); problems.push({ code: n.code, title: d.title, kind: d.kind, where: '조립', candidate: 0, detail: n.message, fix: d.fix }); }
-  for (const u of best.built.unplaced) { const d = doc('PROP_UNPLACED'); if (!problems.some(p => p.code === 'PROP_UNPLACED' && p.detail.includes(u))) problems.push({ code: 'PROP_UNPLACED', title: d.title, kind: d.kind, where: u, candidate: 0, detail: `${u} 파츠는 붙일 자리를 몰라 리그에서 뺐어요.`, fix: d.fix }); }
+  const droppedProps = new Set(a.place.notes.filter(n => n.code === 'PROP_DROPPED').map(n => n.part));
+  const lost = best.built.unplaced.filter(u => !droppedProps.has(u));
+  for (const u of lost) { const d = doc('PROP_UNPLACED'); if (!problems.some(p => p.code === 'PROP_UNPLACED' && p.detail.includes(u))) problems.push({ code: 'PROP_UNPLACED', title: d.title, kind: d.kind, where: u, candidate: 0, detail: `${u} 파츠는 붙일 자리를 몰라 리그에서 뺐어요.`, fix: d.fix }); }
   a.solved.rigs.forEach((r, i) => problems.push(...jointProblems(r, i + 1, a.solved.partsLimits)));
 
   const files = (id: number) => ({
@@ -132,8 +136,7 @@ export function buildReport(a: BuildArgs): RunReport {
   const next: string[] = [];
   if (a.pending.length) next.push(`questions.json의 눈 확인 ${a.pending.length}건에 답해 answers.json으로 저장하고 --answers로 다시 실행하면 "확인됨"으로 바뀌어요.`);
   if (a.guide) next.push(`${a.guide.file}의 요청서와 ${a.guide.zip}을 그림 만드는 쪽에 넘기고, 새 파츠를 받으면 다시 실행하세요.`);
-  if (!a.refPath) next.push('조립된 전신 그림을 --ref로 주면 머리카락과 소품 자리, 파츠 배율을 그 그림에서 찾아요.');
-  if (best.built.unplaced.length) next.push(`리그에서 빠진 파츠가 있어요 (${best.built.unplaced.join(', ')}). answers.json의 parts와 attach에 이름과 붙는 곳을 적어 주세요.`);
+  if (lost.length) next.push(`리그에서 빠진 파츠가 있어요 (${lost.join(', ')}). answers.json의 parts와 attach에 이름과 붙는 곳을 적어 주세요.`);
   if (anyPass) next.push('compare.webp에서 세 안을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.');
 
   return {
@@ -162,19 +165,20 @@ const cell = (j: JointReport | undefined, key: string): string => {
   return it.pass ? v : `**${v} 미달**`;
 };
 
-const CHECK_KO: Record<string, string> = { hand_side: '손 좌우', arm_bend: '팔꿈치 방향', leg_bend: '무릎 방향', foot_dir: '발끝 방향' };
+const CHECK_KO: Record<string, string> = { hand_side: '손 좌우', arm_ends: '팔의 위아래', arm_bend: '팔꿈치 방향', leg_bend: '무릎 방향', foot_dir: '발끝 방향', direction: '기준 그림과 같은 방향', facing: '보는 쪽' };
 
 /** 해부학 사전 검수 표. */
 export function anatomyMarkdown(an: AnatomyReport): string[] {
   const L: string[] = ['## 해부학 사전 검수 (리깅 전)', ''];
   L.push('리깅하기 전에 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 봐요. 여기서 떨어지면 리깅을 하지 않아요.', '');
   L.push('| 검사 | 파츠 | 결과 | 잰 값이나 답 | 설명 |', '|---|---|---|---|---|');
-  const res = (i: AnatomyItem): string => (i.verdict === 'pass' ? '통과' : i.verdict === 'fail' ? (i.blocking ? '**불합격**' : '알림') : '**답 필요**');
-  const KEY: Record<string, string> = { asymmetry: '윤곽 비대칭', model: '모델', model_score: '모델 점수', model_presence: '손으로 알아본 정도', source: '판정한 것', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝' };
+  const res = (i: AnatomyItem): string => (i.verdict === 'pass' ? '통과' : i.verdict === 'fail' ? (i.blocking ? '**불합격**' : '알림') : i.blocking ? '**답 필요**' : '가리지 못함');
+  const KEY: Record<string, string> = { asymmetry: '윤곽 비대칭', model: '모델', model_score: '모델 점수', model_presence: '손으로 알아본 정도', source: '판정한 것', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝', as_drawn: '그대로 맞춘 점수', mirrored: '뒤집어 맞춘 점수', top_width: '위쪽 끝 폭', bottom_width: '아래쪽 끝 폭', end_ratio: '아래/위 폭 비', ratio_limit: '한도', top_over_wrist: '위쪽 끝/손목 폭', margin_needed: '가리는 데 필요한 차', reference: '기준 그림 판정', facing: '보는 쪽' };
   const VAL: Record<string, Record<string, string>> = {
     surface: { palm: '손바닥', back: '손등', unsure: '모름' }, thumb: { left: '왼쪽', right: '오른쪽', hidden: '안 보임', unsure: '모름' },
     is: { right: '오른손', left: '왼손', unsure: '모름' }, side: { right: '오른손', left: '왼손' }, evidence: { full: '면과 엄지로 확인', weak: '직접 답만 있음' },
     model: { right: '오른손', left: '왼손', undecided: '판정 못함' }, source: { model: '손 인식 모델', 'model+answer': '모델과 눈 확인 답', answer: '눈 확인 답', human: '사람이 직접 확인' },
+    reference: { pass: '같은 방향', fail: '뒤집힘', unknown: '가리지 못함' }, facing: { right: '오른쪽', left: '왼쪽', mixed: '두 발이 다름' },
     forward: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_R: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_L: { 1: '화면 오른쪽', '-1': '화면 왼쪽' },
   };
   const cellOf = (i: AnatomyItem): string => Object.entries(i.measured).map(([k, v]) => `${KEY[k] ?? k} ${VAL[k]?.[String(v)] ?? v}`).join(', ') || '없음';
@@ -186,9 +190,9 @@ export function anatomyMarkdown(an: AnatomyReport): string[] {
 }
 
 /** 사전 검수에서 멈춘 실행의 보고서. 리깅 결과가 없다. */
-export function blockedMarkdown(r: { name: string; status: string; verdict: string; input: { image: string; size: number[]; reference: string | null }; anatomy: AnatomyReport; fix_guide: GuideResult | null; next: string[] }): string {
+export function blockedMarkdown(r: { name: string; status: string; headline?: string; verdict: string; input: { image: string; size: number[]; reference: string | null }; anatomy: AnatomyReport; fix_guide: GuideResult | null; next: string[] }): string {
   const L: string[] = [`# madirig 결과: ${r.name}`, ''];
-  L.push(r.status === 'blocked' ? '**리깅하지 않음: 해부학 사전 검수 불합격**' : '**리깅하지 않음: 해부학 사전 검수에 답이 필요함**', '');
+  L.push(`**${r.headline ?? (r.status === 'blocked' ? '리깅하지 않음: 해부학 사전 검수 불합격' : '리깅하지 않음: 해부학 사전 검수에 답이 필요함')}**`, '');
   L.push(r.verdict, '');
   L.push(`- 입력: \`${r.input.image}\` (${r.input.size[0]}×${r.input.size[1]})`, `- 기준 그림: ${r.input.reference ? `\`${r.input.reference}\`` : '없음'}`, '');
   L.push(...anatomyMarkdown(r.anatomy));

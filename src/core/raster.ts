@@ -214,3 +214,13 @@ export function drawBadge(dst: Raster, text: string, cx: number, cy: number, sca
   fillRect(dst, x0, y0, w, h, bg);
   drawText(dst, text, x0 + pad, y0 + pad, scale, fg);
 }
+
+/** 그림을 좌우로 뒤집은 사본. */
+export function mirrorRaster(r: Raster): Raster {
+  const out = new Uint8ClampedArray(r.data.length);
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+    const a = (y * r.w + x) * 4, b = (y * r.w + (r.w - 1 - x)) * 4;
+    out[b] = r.data[a]; out[b + 1] = r.data[a + 1]; out[b + 2] = r.data[a + 2]; out[b + 3] = r.data[a + 3];
+  }
+  return { w: r.w, h: r.h, data: out };
+}
