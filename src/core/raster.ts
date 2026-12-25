@@ -55,6 +55,35 @@ export function downscale(r: Raster, k: number): Raster {
   return out;
 }
 
+/**
+ * 정수가 아닌 배율로 다시 뽑기 (알파 가중). 나온 그림의 (i, j)칸 가운데는 원본의 (x0 + (i + 0.5) * k, y0 + (j + 0.5) * k)다.
+ * 줄일 때(k > 1)는 그 칸이 덮는 넓이의 평균, 키울 때는 이웃 사이를 고르게 잇는다. 원본 크기가 달라도 k를 같이 바꾸면 거의 같은 그림이 나온다.
+ */
+export function resample(r: Raster, k: number, w: number, h: number, x0 = 0, y0 = 0): Raster {
+  const half = Math.max(1, k) / 2;
+  /** 칸마다 겹치는 원본 칸의 범위와 무게. */
+  const spans = (n: number, o: number, size: number): Array<[number, number[]]> => Array.from({ length: n }, (_, i) => {
+    const c = o + (i + 0.5) * k, a = c - half, b = c + half, s = Math.max(0, Math.floor(a)), e = Math.min(size - 1, Math.ceil(b) - 1), ws: number[] = [];
+    for (let q = s; q <= e; q++) ws.push(Math.max(0, Math.min(b, q + 1) - Math.max(a, q)));
+    return [s, ws];
+  });
+  const sx = spans(w, x0, r.w), sy = spans(h, y0, r.h), row = new Float32Array(w * r.h * 4), out = newRaster(w, h);
+  const y0s = Math.max(0, Math.floor(y0 - half)), y1s = Math.min(r.h, Math.ceil(y0 + h * k + half));
+  for (let y = y0s; y < y1s; y++) for (let x = 0; x < w; x++) {
+    let cr = 0, cg = 0, cb = 0, ca = 0; const [s, ws] = sx[x];
+    for (let q = 0; q < ws.length; q++) { const o = (y * r.w + s + q) * 4, a = r.data[o + 3] * ws[q]; if (!a) continue; cr += r.data[o] * a; cg += r.data[o + 1] * a; cb += r.data[o + 2] * a; ca += a; }
+    const d = (y * w + x) * 4; row[d] = cr; row[d + 1] = cg; row[d + 2] = cb; row[d + 3] = ca;
+  }
+  const area = 4 * half * half;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let cr = 0, cg = 0, cb = 0, ca = 0; const [s, ws] = sy[y];
+    for (let q = 0; q < ws.length; q++) { const o = ((s + q) * w + x) * 4, v = ws[q]; cr += row[o] * v; cg += row[o + 1] * v; cb += row[o + 2] * v; ca += row[o + 3] * v; }
+    if (ca <= 0) continue;
+    const d = (y * w + x) * 4; out.data[d] = cr / ca; out.data[d + 1] = cg / ca; out.data[d + 2] = cb / ca; out.data[d + 3] = ca / area;
+  }
+  return out;
+}
+
 /** src를 dst 위에 알파 합성 (정수 위치). */
 export function blit(dst: Raster, src: Raster, dx: number, dy: number, opacity = 1): void {
   for (let y = 0; y < src.h; y++) {

@@ -47,6 +47,12 @@ const HELD_DROP = 0.1;
 /** 골반에 묶어 찾을 때의 기울기. 방향 검수(direction.ts)와 같다. */
 const LEG_PINNED_ROTS = [-24, -16, -8, 0, 8, 16, 24];
 const GOOD = 0.6;
+/** 두 손이나 두 다리의 자리를 바꿨을 때 점수의 합이 이만큼까지 줄어도 같은 것으로 본다 (잠정 값). */
+const ALIKE = 0.05;
+/** 이 점수 위로 맞은 파츠의 배율만 몸통의 배율을 의심하는 데 쓴다 (잠정 값). */
+const SURE = 0.75;
+/** 머리와 두 다리의 배율을 따라 몸통을 다시 맞췄을 때 받아들이는 점수 차 (잠정 값). 두 팔이 몸통의 양옆을 덮은 그림에서 0.1쯤 떨어진다. */
+const TORSO_SLACK = 0.12;
 /** 소품이 붙을 수 있는 곳의 종류. */
 export type AnchorKind = 'hand' | 'head' | 'torso' | 'prop';
 /** 붙일 곳 후보 하나: 기준 그림에서 소품과 겹친 정도(overlap, 둘 중 작은 쪽 넓이 대비), 소품 넓이 가운데 그 위에 놓인 몫(share), 떨어진 거리(gap, px), 그 후보를 찾은 점수. */
@@ -57,6 +63,10 @@ export const TOUCH = 0.05;
 export const BRUSH = 0.01;
 /** 닿지 않았어도 이 거리(기준 그림 키 대비) 안에 있으면 어림으로 삼아 묻는다 (잠정 값). */
 export const NEAR_GAP = 0.05;
+/** 머리 바로 곁에 있는 소품이 손에는 이만큼도 겹치지 않았으면, 쓴 것인지 쥔 것인지 묻는다 (잠정 값, 묻기만 정한다). */
+export const FIRM_GRIP = 0.5;
+/** 소품 넓이의 이만큼이 몸통 위에 놓여 있으면 몸통에 붙은 장식으로 본다 (잠정 값, 묻기만 정한다). */
+export const MOSTLY_ON = 0.8;
 export interface AnchorChoice {
   /** 고른 곳. 고르지 못했으면 빈 문자열. */
   anchor: string;
@@ -79,7 +89,11 @@ export function chooseAnchor(cands: AnchorCandidate[], refH: number, n = '소품
     const h = inHand.find(c => c.score >= GOOD);
     return { anchor: 'head', how: 'worn', unsure: h ? `${eunNeun(n)} 기준 그림에서 ${pct(onHead.share)}가 머리 위에 놓여 있어 머리에 붙였는데, ${h.name}에도 닿아 있어요.` : '' };
   }
-  if (inHand.length) return { anchor: inHand[0].name, how: 'held', unsure: '' };
+  if (inHand.length) {
+    // 머리를 작게 찾으면 쓴 모자가 머리에서 떨어져 보이고, 옆에 든 손에만 스친다.
+    const beside = !onHead && inHand[0].overlap < FIRM_GRIP && cands.some(c => c.kind === 'head' && c.gap > 0 && c.gap <= refH * NEAR_GAP);
+    return { anchor: inHand[0].name, how: 'held', unsure: beside ? `${eunNeun(n)} 기준 그림에서 ${inHand[0].name}에 닿아 있지만 머리 바로 곁이라, 손에 쥔 것인지 머리에 쓴 것인지 확인이 필요해요.` : '' };
+  }
   if (touching.length) {
     const pri: Record<AnchorKind, number> = { hand: 3, head: 2, prop: 1, torso: 0 };
     return { anchor: [...touching].sort((x, y) => pri[y.kind] - pri[x.kind] || y.overlap - x.overlap)[0].name, how: 'touching', unsure: '' };
@@ -175,7 +189,10 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   // 색만 보면 몸통을 반 크기로 줄여 옷자락에 얹는다. 조립한 키로 배율의 아래 끝을 정한다 (머리를 크게 그린 시트는 아래 끝이 낮아져 안전하다).
   const stack = -assemble(a, defaultChoice(a), [], 'size').rig.bounds.y0;
   const floor = stack > 0 ? refH / stack * SIZE_SLACK : 0;
-  const whole = { scaleMin: guess * 0.5, scaleMax: guess * 2.0, rotations: [-8, 0, 8] };
+  // 넓게 찾을 때도 머리, 몸통, 다리를 이은 길이로 어림한 배율에서 크게 벗어나지 않게 한다. 몸통 하나의 길이로만 어림하면, 뒷머리를 몸통이라고 부른 시트에서
+  // 그 둥근 조각을 절반으로 줄여 머리카락 한 가닥에 얹고 "몸통을 찾았다"고 한다.
+  const tall = ['head', 'torso', a.parts.has('leg_R') ? 'leg_R' : 'leg_L'].map(n => a.parts.get(n)?.feats.length), body = tall.every(v => v) ? refH / tall.reduce((s: number, v) => s + v!, 0) : null;
+  const whole = { scaleMin: body ? body * 0.65 : guess * 0.5, scaleMax: body ? body * 1.6 : guess * 2.0, rotations: [-8, 0, 8] };
   /** 크기의 아래 끝을 걸어 다시 찾은 것은 색이 자유롭게 찾은 것에 가까울 때만 쓴다. 긴 깃발이나 지팡이로 인물 상자가 커지면 아래 끝이 틀린 것일 수 있다. */
   const sturdier = (free: RefMatch, held: RefMatch, n: string): RefMatch => {
     // 몸통을 다시 찾았는데 도로 아래 끝보다 작고 자유롭게 찾은 것과 눈금 한 칸 안이면, 바뀐 것이 없으니 그대로 둔다 (모자나 막대로 인물 상자만 커진 것).
@@ -190,7 +207,10 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   let t0 = matchPart(torso.piece, ref, whole);
   // 아래 끝에서 찾기의 눈금 한 칸 안이면 작은 것인지 가릴 수 없으니 그대로 둔다.
   if (t0.scale < floor / SCALE_STEP) t0 = sturdier(t0, matchPart(torso.piece, ref, { ...whole, scaleMin: floor, scaleMax: Math.max(whole.scaleMax, floor * 1.6) }), 'torso');
-  const K = t0.scale;
+  // 넓은 배율에서 찾으면 10%쯤 작거나 크게 놓고 멈출 때가 있다. 모든 파츠의 배율이 여기서 나오므로 둘레를 한 번 더 찾는다.
+  const again = matchPart(torso.piece, ref, { ...whole, scaleMin: Math.max(whole.scaleMin, t0.scale * 0.82), scaleMax: Math.min(Math.max(whole.scaleMax, t0.scale), t0.scale * 1.22) });
+  if (again.score > t0.score) t0 = again;
+  let K = t0.scale;
   // 2) 앞에 그려지는 것부터 차례로 찾고, 찾은 자리는 "가려진 곳"으로 적어 둔다.
   //    손은 몸 파츠(머리, 몸통, 다리) 다음에 찾는다. 손은 작은 살색 덩어리라 가장 틀리기 쉬운데,
   //    손을 먼저 찾아 자리를 잡게 하면 얼굴 살색 위에 얹힌 손이 머리 찾기까지 망친다 (1024px 시트에서 실제로 그랬다).
@@ -214,7 +234,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const moved = new Set<string>();
   /** 먼저 자유롭게 찾고, 몸의 크기나 달리는 자리가 말이 안 될 때만 그 조건을 걸어 다시 찾는다. */
   const find = (n: string, cl: Uint8Array[]): RefMatch => {
-    const opt: MatchOptions = { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: cl };
+    const opt: MatchOptions = { scaleMin: K * 0.76, scaleMax: K * 1.36, prefer: a.parts.get(n)!.named.role === 'prop' ? K : undefined, rotations: rotsOf(n), claimed: cl };
     let m = matchPart(piece(n), ref, opt);
     if ((n === 'torso' || a.parts.get(n)!.named.role === 'leg') && m.scale < floor / SCALE_STEP) {
       const scaleMin = Math.max(opt.scaleMin, floor);
@@ -245,9 +265,57 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   stage(['hair_front', ...props]);
   /** 손보다 앞에 올 수 있는 것(앞머리, 소품)만 자리 잡은 상태. 손은 이 상태에서 찾는다. */
   const frontClaims = claimed.map(c => c.slice());
-  stage(['head', 'torso', 'leg_R', 'leg_L']);
+  stage(['head', 'torso']);
+  /** 두 다리는 거의 같게 생겨서, 먼저 찾은 앞다리가 뒷다리 자리에 얹힐 때가 있다. 두 자리를 바꿔 제 골반에 가까워지면 바꾼 자리에서 다시 찾는다. */
+  const beforeLegs = claimed.map(c => c.slice());
+  stage(['leg_R', 'leg_L']);
   const good = (n: string, min = GOOD): RefMatch | null => { const m = matches.get(n); return m && m.score >= min ? m : null; };
-  const mt = good('torso') ?? t0;
+  // 몸통이 머리보다 위에서 찾아졌으면 몸통이 아니다 (뒷머리를 몸통이라고 부르면 머리카락 위에서 0.9점으로 찾아진다). 찾지 못한 것으로 쳐서 이름을 묻게 한다.
+  {
+    const m = matches.get('torso'), h = good('head');
+    if (m && h && xfApply(m.xf, torso.piece.cx, torso.piece.cy)[1] < xfApply(h.xf, piece('head').cx, piece('head').cy)[1]) { matches.set('torso', { ...m, score: 0 }); t0 = { ...t0, score: 0 }; progress?.('몸통이 머리보다 위에서 찾아져, 찾지 못한 것으로 쳤어요'); }
+  }
+  // 팔에 가려진 몸통은 10%쯤 작게 놓아도 점수가 같을 때가 있다. 두 다리와 또 하나(머리나 손)의 배율이 서로 같은데 몸통만 다르면, 그 배율에서 몸통을 다시 맞춰 보고 점수가 크게 떨어지지 않으면 그쪽을 믿는다.
+  // 머리만 다른 크기로 그린 시트가 있어서, 머리가 다리와 다르면 손에게 묻는다.
+  const agree = (): void => {
+    const legScales = ['leg_R', 'leg_L'].map(n => good(n, SURE)?.scale ?? 0), old = good('torso') ?? t0, near5 = (x: number, y: number): boolean => x > 0 && y > 0 && Math.abs(x / y - 1) <= 0.05;
+    if (near5(legScales[0], legScales[1])) {
+      const leg = (legScales[0] + legScales[1]) / 2, headVotes = near5(good('head', SURE)?.scale ?? 0, leg);
+      const handVotes = (n: string): boolean => {
+        if (!a.parts.has(n) || a.shared.has(n)) return false;
+        const m = matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.36, rotations: rotsOf(n), claimed: claimed.map(c => c.slice()) });
+        return m.score >= SURE && near5(m.scale, leg);
+      };
+      if (!near5(leg, old.scale) && (headVotes || handVotes('hand_R') || handVotes('hand_L'))) {
+        const m = matchPart(torso.piece, ref, { scaleMin: leg * 0.97, scaleMax: leg * 1.03, rotations: [-4, 0, 4] });
+        if (m.score >= GOOD && m.score >= old.score - TORSO_SLACK) { matches.set('torso', m); K = m.scale; progress?.(`몸통의 배율을 다른 파츠들에 맞춰 다시 찾았어요 (${old.scale.toFixed(3)} → ${m.scale.toFixed(3)})`); }
+      }
+    }
+  };
+  agree();
+  let mt = good('torso') ?? t0;
+  if (good('leg_R') && good('leg_L') && a.torso && a.leg.R && a.leg.L) {
+    const hipX = (sd: 'R' | 'L'): number => { const h = a.torso!.hip(sd, a.leg[sd]!.capRadius)[0]; return xfApply(mt.xf, h.x, h.y)[0]; };
+    const topX = (sd: 'R' | 'L', of: 'R' | 'L' = sd): number => { const p = a.leg[sd]!.prox[0]; return xfApply(matches.get(`leg_${of}`)!.xf, p.x, p.y)[0]; };
+    const [r, l, hr, hl] = [topX('R'), topX('L'), hipX('R'), hipX('L')];
+    if (Math.abs(l - hr) + Math.abs(r - hl) < Math.abs(r - hr) + Math.abs(l - hl)) {
+      const old = { R: matches.get('leg_R')!, L: matches.get('leg_L')! }, cl = beforeLegs.map(c => c.slice()), w = refH * 0.04;
+      const near = (n: string, m: RefMatch, on: string): RefMatch => { const [x, y] = xfApply(m.xf, piece(on).cx, piece(on).cy); return matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: cl, window: { x0: x - w, y0: y - w, x1: x + w, y1: y + w } }); };
+      const r2 = near('leg_R', old.L, 'leg_L'), first = cl.map(c => c.slice());
+      if (r2.score >= GOOD) claim(piece('leg_R'), r2, ref, cl);
+      const l2 = near('leg_L', old.R, 'leg_R');
+      if (r2.score >= GOOD && l2.score >= GOOD && r2.score + l2.score >= old.R.score + old.L.score - ALIKE) {
+        claim(piece('leg_L'), l2, ref, cl);
+        matches.set('leg_R', r2); matches.set('leg_L', l2); moved.delete('leg_R'); moved.delete('leg_L'); before.set('leg_R', first);
+        before.set('leg_L', first.map(c => c.slice())); claim(piece('leg_R'), r2, ref, before.get('leg_L')!);
+        cl.forEach((c, i) => claimed[i].set(c));
+        progress?.('두 다리가 서로의 자리에서 찾아져 바꿨어요 (바꿔도 점수가 거의 같아요)');
+        // 다리가 제자리를 찾으면 배율도 달라진다. 그 배율로 몸통을 한 번 더 견준다.
+        agree();
+        mt = good('torso') ?? t0;
+      }
+    }
+  }
   /**
    * 손을 찾은 자리를 믿어도 되는지. 손은 살색 덩어리라, 또렷이 찾지 못하면 얼굴이나 다리의 살색 위에 얹히기 쉽다.
    * 잘 맞은 머리, 몸통, 다리 위에 절반 넘게 놓인 손은, 그 자리의 기준 그림 색이 뒤 파츠보다 손에 또렷이 더 가까울 때만 믿는다
@@ -278,17 +346,19 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   }
   // 두 손이 같은 자리에서 찾아졌으면 (두 손이 비슷하게 생겼으면 그렇게 된다) 한 손은 남의 자리에 얹힌 것이다.
   // 그 자리에서 제 어깨가 더 가까운 손을 그 자리에 두고, 다른 손은 그 자리를 막고 다시 찾는다.
+  const side = (n: string): 'R' | 'L' => (n.endsWith('_R') ? 'R' : 'L');
+  /** 파츠의 가운데가 기준 그림에서 놓인 자리와, 거기서 몸통의 어깨까지의 거리. */
+  const at = (n: string, m: RefMatch): [number, number] => xfApply(m.xf, piece(n).cx, piece(n).cy);
+  const far = (sd: 'R' | 'L', p: [number, number]): number => {
+    const sh = a.torso?.shoulder(sd, a.arm[sd]?.capRadius ?? 0)[0];
+    if (!sh) return sd === 'R' ? 0 : 1;
+    const [sx, sy] = xfApply(mt.xf, sh.x, sh.y);
+    return Math.hypot(p[0] - sx, p[1] - sy);
+  };
   if (handNames.length === 2 && !badHands.has('hand_R') && !badHands.has('hand_L')) {
     const mr = matches.get('hand_R')!, ml = matches.get('hand_L')!;
     if (footprintOverlap(piece('hand_R'), mr, piece('hand_L'), ml).share >= 0.5 || footprintOverlap(piece('hand_L'), ml, piece('hand_R'), mr).share >= 0.5) {
-      const tl = a.torso;
-      const [hx, hy] = xfApply(mr.xf, piece('hand_R').cx, piece('hand_R').cy);
-      const dist = (side: 'R' | 'L'): number => {
-        const r = a.arm[side]?.capRadius ?? 0, sh = tl ? tl.shoulder(side, r)[0] : null;
-        if (!sh) return side === 'R' ? 0 : 1;
-        const [sx, sy] = xfApply(mt.xf, sh.x, sh.y);
-        return Math.hypot(hx - sx, hy - sy);
-      };
+      const p = at('hand_R', mr), dist = (sd: 'R' | 'L'): number => far(sd, p);
       const keep = dist('R') <= dist('L') ? 'hand_R' : 'hand_L', move = keep === 'hand_R' ? 'hand_L' : 'hand_R';
       const blocked = frontClaims.map(c => c.slice());
       claim(piece(keep), matches.get(keep)!, ref, blocked);
@@ -298,8 +368,19 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
         claim(piece(keep), matches.get(keep)!, ref, body);
         m2 = find(move, body);
       }
-      if (m2.score >= HAND_MIN) { matches.set(move, m2); progress?.(`${move}: ${keep}와 같은 자리에서 찾아져, 그 자리를 막고 다시 찾았어요 (${m2.score.toFixed(2)})`); }
+      // 막아 둔 손 바로 곁에서, 제 어깨보다 다른 쪽 어깨에 더 가깝게 찾아졌으면 남은 살(손목, 팔)에 얹힌 것이다.
+      const other = side(keep), beside = Math.hypot(at(move, m2)[0] - at(keep, matches.get(keep)!)[0], at(move, m2)[1] - at(keep, matches.get(keep)!)[1]) < a.parts.get(move)!.feats.length * m2.scale && far(other, at(move, m2)) < far(side(move), at(move, m2));
+      if (m2.score >= HAND_MIN && !beside) { matches.set(move, m2); progress?.(`${move}: ${keep}와 같은 자리에서 찾아져, 그 자리를 막고 다시 찾았어요 (${m2.score.toFixed(2)})`); }
       else { badHands.add(move); progress?.(`${move}: ${keep}와 같은 자리에서 찾아졌고, 다른 자리는 찾지 못했어요`); }
+    }
+  }
+  // 두 손이 서로의 자리에 있으면 (비슷하게 생긴 손은 어느 쪽에 먼저 얹힐지가 0.01 차이로 갈린다) 자리를 바꿔 본다. 바꿔도 맞는 점수가 거의 같을 때만 바꾼다.
+  if (handNames.length === 2 && !badHands.has('hand_R') && !badHands.has('hand_L')) {
+    const mr = matches.get('hand_R')!, ml = matches.get('hand_L')!, pr = at('hand_R', mr), pl = at('hand_L', ml);
+    if (far('R', pl) + far('L', pr) < far('R', pr) + far('L', pl)) {
+      const near = (n: string, p: [number, number]): RefMatch => matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: frontClaims, window: { x0: p[0] - refH * 0.03, y0: p[1] - refH * 0.03, x1: p[0] + refH * 0.03, y1: p[1] + refH * 0.03 } });
+      const r2 = near('hand_R', pl), l2 = near('hand_L', pr);
+      if (r2.score >= HAND_MIN && l2.score >= HAND_MIN && r2.score + l2.score >= mr.score + ml.score - ALIKE) { matches.set('hand_R', r2); matches.set('hand_L', l2); progress?.('두 손이 서로의 자리에서 찾아져 바꿨어요 (바꿔도 점수가 거의 같아요)'); }
     }
   }
   const handValid = (c: string, min: number): RefMatch | null => { const m = matches.get(c); return m && m.score >= min && !badHands.has(c) ? m : null; };
@@ -327,7 +408,8 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
     const arms = SIDES.map(s => hints[`arm_${s}`]).filter((x): x is number => x !== undefined);
     if (arms.length) { const v2 = arms.reduce((s, x) => s + x, 0) / arms.length; for (const s of SIDES) if (a.parts.has(`arm_${s}`)) hints[`arm_${s}`] = v2; }
   }
-  for (const k of Object.keys(hints)) hints[k] = Math.round(hints[k] * 1000) / 1000;
+  // 배율을 찾는 걸음이 1%라서, 2% 안의 차이는 잰 오차다. 그려진 그대로 둔다.
+  for (const k of Object.keys(hints)) hints[k] = Math.abs(hints[k] - 1) <= 0.02 ? 1 : Math.round(hints[k] * 1000) / 1000;
 
   // 4) 자리.
   const placements: Placement[] = [];
@@ -412,6 +494,9 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
       // 또렷이 닿은 곳이 없으면, 아직 자리를 못 잡은 다른 소품에 붙을 수도 있으니 한 번은 미룬다.
       if (!['worn', 'held', 'touching'].includes(choice.how) && pending.length && guard < 10) { pending.push(n); continue; }
       anchor = choice.anchor; unsure = choice.unsure;
+      // 손을 찾지 못했는데 소품이 몸통이나 다른 소품에 걸쳐 있으면, 안 보이는 그 손에 쥔 것일 수 있다. 몸통 위에 거의 다 놓인 것(장식)은 묻지 않는다.
+      const on = cands.find(c => c.name === anchor), lost = handNames.filter(h => !cands.some(c => c.name === h));
+      if (choice.how === 'touching' && !unsure && on && on.kind !== 'head' && on.share < MOSTLY_ON && lost.length) unsure = `${eunNeun(n)} 기준 그림에서 ${anchor}에 걸쳐 있는데, ${lost.join(', ')}의 자리를 또렷이 찾지 못했어요. 손에 쥔 것인지 확인이 필요해요.`;
       progress?.(`${n}: 닿은 곳 ${cands.filter(c => c.overlap >= TOUCH).map(c => `${c.name}(겹침 ${pct(c.overlap)}, 소품의 ${pct(c.share)})`).join(', ') || '없음'} → ${anchor ? `${anchor}${unsure ? ' (어림)' : ''}` : '정하지 못함'}`);
       if (process.env.MADIRIG_DEBUG) progress?.(`${n}: 후보 ${cands.map(c => `${c.name}(overlap ${c.overlap.toFixed(3)} share ${c.share.toFixed(3)} gap ${c.gap.toFixed(1)} score ${c.score.toFixed(3)})`).join(', ')}`);
     }

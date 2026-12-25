@@ -254,9 +254,20 @@ export function insideDistance(mask: Uint8Array, w: number, h: number, cap = 255
   return d;
 }
 
+/** 색 c가 안쪽 색 f와 배경색 k를 잇는 선에서 벗어난 거리. 두 색이 섞인 것이면 0에 가깝다. */
+function offLine(d: Uint8ClampedArray, c: number, f: number, k: [number, number, number]): number {
+  const v0 = d[f] - k[0], v1 = d[f + 1] - k[1], v2 = d[f + 2] - k[2], q0 = d[c] - k[0], q1 = d[c + 1] - k[1], q2 = d[c + 2] - k[2];
+  const l = v0 * v0 + v1 * v1 + v2 * v2, a = l > 1 ? Math.max(0, Math.min(1, (q0 * v0 + q1 * v1 + q2 * v2) / l)) : 0;
+  return Math.hypot(q0 - a * v0, q1 - a * v1, q2 - a * v2);
+}
+/** 섞인 색으로 치는 거리 (0..441). 출처 없는 임시 값이고, 가장자리 색을 고르는 데만 쓴다. */
+const MIX_FAR = 50;
+
 /**
  * 가장자리 2px 띠의 색 번짐을 없앤다.
- * 띠의 픽셀은 "안쪽 색 F와 배경색 K가 섞인 것"으로 보고, F는 가장 가까운 안쪽 픽셀에서 가져와 알파를 푼다.
+ * 띠의 픽셀은 "안쪽 색 F와 배경색 K가 섞인 것"으로 보고, 그 픽셀을 가장 잘 설명하는 이웃의 색을 F로 삼아 알파를 푼다.
+ * 가장 깊은 이웃을 무조건 F로 쓰면, 작은 시트에서는 외곽선이 2px뿐이라 외곽선이 통째로 안쪽 옷 색으로 바뀐다
+ * (같은 그림을 절반으로 줄이면 기준 그림과 덜 맞아 판정이 달라졌다). 섞인 색이 아닌 픽셀은 제 색을 둔다.
  * 배경과 같은 색이라 둘러싸여 남은 곳(inner)은 그대로 두고, 안쪽 색으로도 쓰지 않는다 (흰 소매의 외곽선이 희게 바뀌지 않게).
  */
 function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backdrop['at']): void {
@@ -268,24 +279,33 @@ function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backd
     const p = y * w + x;
     if (!mask[p] || inner[p] || depth[p] > 2) continue;
     const key = keyAt(x, y);
-    // 가장 깊은 이웃을 찾는다.
-    let best = -1, bestDepth = depth[p], bestDist = 1e9;
-    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const q = ny * w + nx;
-      if (!mask[q] || inner[q]) continue;
-      const dd = dx * dx + dy * dy;
-      if (depth[q] > bestDepth || (depth[q] === bestDepth && depth[q] > depth[p] && dd < bestDist)) { best = q; bestDepth = depth[q]; bestDist = dd; }
-    }
     const i = p * 4;
-    if (best < 0 || bestDepth < 3) {
+    /** 깊이가 min 이상인 이웃 가운데 이 픽셀을 가장 잘 설명하는 것 (비슷하면 가까운 것). */
+    const pick = (min: number): { q: number; off: number } => {
+      let q = -1, off = 1e9, score = 1e9;
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const n = ny * w + nx;
+        if (!mask[n] || inner[n] || depth[n] < min) continue;
+        const o = offLine(src, i, n * 4, key), v = o + Math.hypot(dx, dy) * 2;
+        if (v < score) { score = v; q = n; off = o; }
+      }
+      return { q, off };
+    };
+    let best = pick(3);
+    if (best.q < 0) {
       // 가는 조각: 색은 두고 알파만 살짝 낮춘다.
       const d = Math.abs(src[i] - key[0]) + Math.abs(src[i + 1] - key[1]) + Math.abs(src[i + 2] - key[2]);
       data[i + 3] = Math.max(0, Math.min(255, Math.round((d - 60) / 140 * 255)));
       continue;
     }
-    const j = best * 4;
+    if (best.off > MIX_FAR) {
+      if (depth[p] === 2) continue; // 안쪽 색과 배경색이 섞인 것이 아니다: 2px짜리 외곽선의 제 색.
+      const rim = pick(2);
+      if (rim.off < best.off) best = rim;
+    }
+    const j = best.q * 4;
     const fr = src[j], fg = src[j + 1], fb = src[j + 2];
     const vr = fr - key[0], vg = fg - key[1], vb = fb - key[2];
     const len2 = vr * vr + vg * vg + vb * vb;

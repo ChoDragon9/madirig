@@ -106,7 +106,9 @@ export function checkReference(a: Analysis, ctx: RefContext, refRaster: Raster, 
     const socket = kind === 'arm' ? tl.shoulder(s, l.capRadius)[0] : tl.hip(s, l.capRadius)[0], at = xfApply(ctx.torso.xf, socket.x, socket.y);
     const rots: number[] = [];
     if (kind === 'arm') for (let r = -100; r <= 100; r += 12.5) rots.push(r); else rots.push(-24, -16, -8, 0, 8, 16, 24);
-    const u = matchPart(upper, ref, { scaleMin: K * 0.8, scaleMax: K * 1.22, rotations: rots, claimed, pin: { sx: p.x, sy: p.y, rx: at[0], ry: at[1], radius: refH * 0.07 } });
+    // 파츠 전체를 이미 또렷이 찾았으면 그 배율 둘레에서만 찾는다. 반쪽은 밋밋한 막대라 작게 줄여 아무 데나 얹어도 점수가 높고, 그러면 무릎 자리가 틀려 곧은 다리도 꺾여 보인다.
+    const found = ctx.matches.get(part), sure = found && found.score >= PART_MATCH ? found.scale : null;
+    const u = matchPart(upper, ref, { scaleMin: sure ? sure * 0.95 : K * 0.8, scaleMax: sure ? sure * 1.05 : K * 1.22, rotations: rots, claimed, pin: { sx: p.x, sy: p.y, rx: at[0], ry: at[1], radius: refH * 0.07 } });
     if (u.score < PART_MATCH) return lost('기준 그림에서 가려졌거나 또렷하지 않아 재지 못함');
     const knee = xfApply(u.xf, b.x, b.y);
     const low = (rotations: number[]): RefMatch => matchPart(lower, ref, { scaleMin: u.scale * 0.93, scaleMax: u.scale * 1.07, rotations, claimed, pin: { sx: b.x, sy: b.y, rx: knee[0], ry: knee[1], radius: refH * 0.025 } });

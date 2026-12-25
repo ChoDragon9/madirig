@@ -1,16 +1,25 @@
 // 조립된 기준 그림에서 파츠가 어디에 어떤 크기로 있는지 찾는다 (색 맞추기, 거친 것에서 고운 것으로). 파일 입출력 없음.
-import { Raster, downscale } from './raster.js';
+import { Raster, downscale, resample } from './raster.js';
 import { PartPiece, findBackdrop } from './split.js';
 import { Xf } from './assemble.js';
 
 export interface RefImage {
   /** 원본 크기. */
   w: number; h: number;
-  /** 축소 단계: factor 배로 줄인 그림과 0/1 마스크. */
+  /** 축소 단계: factor 배로 줄인 그림과 0/1 마스크. factor는 정수가 아니다: 원본 크기와 상관없이 인물 키가 늘 WORK_HEIGHT, 그 절반, 1/4이 되게 한다. */
   levels: Array<{ factor: number; img: Raster; mask: Uint8Array }>;
+  /** 정수로만 줄인 그림 (인물 키 400에서 900px). 살색 덩어리의 넓이와 폭을 재는 proportion.ts가 쓴다: 정수가 아닌 배율로 줄이면 외곽선이 더 번져 손이 2% 크게 재진다. */
+  crisp: { factor: number; img: Raster; mask: Uint8Array };
   /** 인물이 차지하는 상자 (원본 좌표). */
   bbox: { x0: number; y0: number; x1: number; y1: number };
 }
+
+/**
+ * 가장 고운 단계에서 인물의 키 (px). 같은 그림을 절반이나 두 배로 넣어도 같은 크기에서 견줘야 같은 결과가 나온다 (검사 기준표 3장 5번).
+ * 전에는 정수로만 줄여서 이 키가 400에서 900 사이로 오갔고, 시트 크기에 따라 소품 붙일 곳과 방향 판정이 달라졌다.
+ * 값은 출처 없는 임시 값이고 (전에 겨누던 크기와 가까운 값), 합격선이 아니라 재는 해상도다.
+ */
+export const WORK_HEIGHT = 480;
 
 export interface RefMatch {
   /** 0..1, 클수록 색이 잘 맞음. */
@@ -30,6 +39,8 @@ export interface RefContext {
   matches: Map<string, RefMatch>;
   /** 파츠 이름 → 그 파츠를 찾기 직전에 앞쪽 파츠들이 차지하고 있던 곳. */
   before: Map<string, Uint8Array[]>;
+  /** 방향을 견주며 찾은 팔의 자리 (그린 그대로 맞춘 것). 팔은 자세가 달라 자리를 찾을 때는 건너뛰고 directionGate가 채운다. */
+  arms?: Map<string, RefMatch>;
   /** 모든 파츠를 찾은 뒤의 가려진 곳. */
   after: Uint8Array[];
 }
@@ -83,16 +94,15 @@ export function prepareRef(ref: Raster, tolerance = 110): RefImage {
     const x = p % w, y = (p / w) | 0;
     if (x < bbox.x0) bbox.x0 = x; if (x > bbox.x1) bbox.x1 = x; if (y < bbox.y0) bbox.y0 = y; if (y > bbox.y1) bbox.y1 = y;
   }
-  const levels: RefImage['levels'] = [];
-  // 인물 키가 600px쯤 되는 단계가 가장 고운 단계가 되게 한다 (그림 크기가 달라도 같은 방식으로 맞추려고).
-  const b0 = Math.max(1, Math.round((bbox.y1 - bbox.y0) / 600));
-  for (const factor of [b0, b0 * 2, b0 * 4]) {
-    const d = downscale(img, factor);
+  const levels: RefImage['levels'] = [], level = (d: Raster, factor: number): RefImage['levels'][number] => {
     const mask = new Uint8Array(d.w * d.h);
     for (let p = 0; p < d.w * d.h; p++) mask[p] = d.data[p * 4 + 3] >= 110 ? 1 : 0;
-    levels.push({ factor, img: d, mask });
-  }
-  return { w, h, levels, bbox };
+    return { factor, img: d, mask };
+  };
+  const b0 = Math.max(1, bbox.y1 - bbox.y0 + 1) / WORK_HEIGHT;
+  for (const factor of [b0, b0 * 2, b0 * 4]) levels.push(level(resample(img, factor, Math.max(1, Math.round(w / factor)), Math.max(1, Math.round(h / factor))), factor));
+  const whole = Math.max(1, Math.round((bbox.y1 - bbox.y0) / 600));
+  return { w, h, levels, crisp: level(downscale(img, whole), whole), bbox };
 }
 
 /** 배율을 거칠게 훑는 간격. 이보다 작은 배율 차이는 이 찾기로 가리지 못한다. */
@@ -103,15 +113,20 @@ const MIN_VISIBLE = 0.3; // 이미 자리 잡은 앞 파츠에 가려지지 않�
 interface Samples { n: number; x: Float32Array; y: Float32Array; r: Uint8Array; g: Uint8Array; b: Uint8Array; ring: Uint8Array; x2: Float32Array; y2: Float32Array; wt: Float32Array; total: number }
 
 /**
- * 파츠를 q배로 줄여서 픽셀 하나를 표본 하나로 쓴다. 좌표는 무게중심 기준의 시트 px.
+ * 파츠를 q배로 줄여서 픽셀 하나를 표본 하나로 쓴다 (q는 정수가 아니어도 된다). 좌표는 무게중심 기준의 시트 px.
+ * 칸은 무게중심에 맞춰 놓는다. 상자의 여백은 시트 크기와 상관없이 6px라서, 상자에 맞추면 시트 크기마다 다른 점을 뽑는다.
  * ring=1은 파츠 바로 바깥 표본이고, (x2, y2)는 그 표본에서 두어 칸 안쪽의 짝이다.
  * 파츠가 제자리에 있으면 바깥 표본과 안쪽 짝 사이에 기준 그림의 색 경계가 있어야 한다.
  */
-function sampleSet(piece: PartPiece, q: number, maxSamples: number): Samples {
-  const d = downscale(piece.image, q);
+function sampleSet(piece: PartPiece, q: number, maxSamples: number, heavy?: MatchOptions['heavy']): Samples {
+  const { image, mask, box } = piece, src: Raster = { w: image.w, h: image.h, data: new Uint8ClampedArray(image.data) };
+  // 가장자리 2px의 투명도는 시트 크기와 상관없이 같은 폭이라, 모양은 마스크로 본다.
+  for (let p = 0; p < mask.length; p++) src.data[p * 4 + 3] = mask[p] ? 255 : 0;
+  const nx = Math.ceil((piece.cx - box.x) / q + 0.5), ny = Math.ceil((piece.cy - box.y) / q + 0.5);
+  const d = resample(src, q, nx + 1 + Math.ceil((box.x + box.w - piece.cx) / q + 0.5), ny + 1 + Math.ceil((box.y + box.h - piece.cy) / q + 0.5), piece.cx - box.x - (nx + 0.5) * q, piece.cy - box.y - (ny + 0.5) * q);
   const pts: Array<[number, number, number, number, number, number, number, number, number]> = [];
   const inside = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < d.w && y < d.h && d.data[(y * d.w + x) * 4 + 3] >= 128;
-  const sx = (x: number): number => (x + 0.5) * q + piece.box.x - piece.cx, sy = (y: number): number => (y + 0.5) * q + piece.box.y - piece.cy;
+  const sx = (x: number): number => (x - nx) * q, sy = (y: number): number => (y - ny) * q;
   for (let y = -1; y <= d.h; y++) for (let x = -1; x <= d.w; x++) {
     if (inside(x, y)) {
       const o = (y * d.w + x) * 4;
@@ -138,9 +153,10 @@ function sampleSet(piece: PartPiece, q: number, maxSamples: number): Samples {
     if (inside(fx, fy)) { ix = fx; iy = fy; }
     pts.push([sx(x), sy(y), 0, 0, 0, 1, sx(ix), sy(iy), RING_W]);
   }
+  if (heavy) for (const p of pts) p[8] *= heavy(p[0] + piece.cx, p[1] + piece.cy);
   // 너무 많으면 고르게 솎는다.
-  const step = Math.max(1, Math.ceil(pts.length / maxSamples));
-  const keep = pts.filter((_, i) => i % step === 0);
+  const share = Math.min(1, maxSamples / Math.max(1, pts.length));
+  const keep = pts.filter((_, i) => Math.floor((i + 1) * share) > Math.floor(i * share));
   const m = keep.length;
   const s: Samples = { n: m, x: new Float32Array(m), y: new Float32Array(m), r: new Uint8Array(m), g: new Uint8Array(m), b: new Uint8Array(m), ring: new Uint8Array(m), x2: new Float32Array(m), y2: new Float32Array(m), wt: new Float32Array(m), total: 0 };
   keep.forEach((p, i) => { s.x[i] = p[0]; s.y[i] = p[1]; s.r[i] = p[2]; s.g[i] = p[3]; s.b[i] = p[4]; s.ring[i] = p[5]; s.x2[i] = p[6]; s.y2[i] = p[7]; s.wt[i] = p[8]; if (!p[5]) s.total += p[8]; });
@@ -200,10 +216,61 @@ function offsets(s: Samples, scale: number, rotDeg: number, factor: number): Off
   return { ox, oy, ox2, oy2 };
 }
 
+/**
+ * cost와 같은 비용을, 표본 자리를 칸에 맞춰 반올림하지 않고 이웃 네 칸 사이를 이어서 잰다. (tx, ty)는 무게중심이 놓일 자리 (단계의 px, 소수).
+ * 반올림하면 가는 파츠(막대, 지팡이)는 칸에 걸린 모양에 따라 점수가 0.05쯤 흔들려서, 같은 그림도 크기가 다르면 합격선을 오간다.
+ */
+function fineCost(s: Samples, scale: number, rotDeg: number, tx: number, ty: number, lv: RefImage['levels'][number], claimed: Uint8Array | null, limit: number): number {
+  const W = lv.img.w, H = lv.img.h, D = lv.img.data, M = lv.mask, r = rotDeg * Math.PI / 180, cs = Math.cos(r) * scale / lv.factor, sn = Math.sin(r) * scale / lv.factor;
+  let c = 0, counted = 0, pr = 0, pg = 0, pb = 0;
+  const stop = limit * s.total;
+  /** 그 자리의 색을 pr, pg, pb에 넣는다. 인물 밖이면 false. 색은 인물 안의 칸만 섞는다. */
+  const read = (x: number, y: number): boolean => {
+    const u = x - 0.5, v = y - 0.5, x0 = Math.floor(u), y0 = Math.floor(v), fx = u - x0, fy = v - y0;
+    let on = 0; pr = 0; pg = 0; pb = 0;
+    for (let k = 0; k < 4; k++) {
+      const xx = x0 + (k & 1), yy = y0 + (k >> 1), w = (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy);
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H || !M[yy * W + xx]) continue;
+      const o = (yy * W + xx) * 4; on += w; pr += D[o] * w; pg += D[o + 1] * w; pb += D[o + 2] * w;
+    }
+    if (on < 0.5) return false;
+    pr /= on; pg /= on; pb /= on;
+    return true;
+  };
+  const taken = (x: number, y: number): boolean => { if (!claimed) return false; const a = Math.floor(x), b = Math.floor(y); return a >= 0 && b >= 0 && a < W && b < H && claimed[b * W + a] === 1; };
+  for (let i = 0; i < s.n; i++) {
+    const x = tx + cs * s.x[i] - sn * s.y[i], y = ty + sn * s.x[i] + cs * s.y[i];
+    if (taken(x, y)) continue;
+    const on = read(x, y);
+    if (s.ring[i]) {
+      if (!on) continue;
+      const x2 = tx + cs * s.x2[i] - sn * s.y2[i], y2 = ty + sn * s.x2[i] + cs * s.y2[i], a = pr, g = pg, b = pb;
+      if (taken(x2, y2) || !read(x2, y2)) continue;
+      const d = (Math.abs(a - pr) + Math.abs(g - pg) + Math.abs(b - pb)) / 3;
+      if (d < EDGE) c += s.wt[i] * (1 - d / EDGE);
+      continue;
+    }
+    counted += s.wt[i];
+    const d = on ? (Math.abs(pr - s.r[i]) + Math.abs(pg - s.g[i]) + Math.abs(pb - s.b[i])) / 3 : TAU;
+    c += s.wt[i] * (d >= TAU ? 1 : d / TAU);
+    if (c > stop) return 2;
+  }
+  if (counted < s.total * MIN_VISIBLE) return 1.5;
+  return c / counted;
+}
+
 export interface MatchOptions {
   /** 시트 px → 기준 그림 px 배율의 범위. */
   scaleMin: number; scaleMax: number;
   rotations: number[];
+  /**
+   * 이 배율에서 멀수록 조금 불리하게 친다 (고르는 데만 쓰고, 돌려주는 점수에는 넣지 않는다). 가려진 파츠는 작게 줄여 보이는 곳에만 얹어도 점수가 거의 같아서,
+   * 이것이 없으면 그림 크기에서 오는 0.01의 흔들림이 0.7배와 1배 가운데 하나를 고른다. 쥔 손에 가려 반쪽만 보이는 일이 흔한 소품에만 쓴다:
+   * 몸 파츠에 쓰면 정말 다른 배율로 그려진 머리나 손의 배율을 틀리게 잰다.
+   */
+  prefer?: number;
+  /** 파츠의 그 자리(시트 좌표)가 몇 배로 중요한지. 방향을 가르는 곳(다리의 발)을 더 보게 할 때 쓴다. */
+  heavy?: (x: number, y: number) => number;
   /** 찾을 범위를 좁힐 때: 기준 그림 좌표의 상자 (무게중심이 놓일 곳). */
   window?: { x0: number; y0: number; x1: number; y1: number };
   /** 이미 자리 잡은 앞쪽 파츠가 차지한 곳 (단계별). */
@@ -215,25 +282,36 @@ export interface MatchOptions {
   pin?: { sx: number; sy: number; rx: number; ry: number; radius: number };
 }
 
+/** 바라는 배율에서 벗어난 만큼의 벌점. 배율 차이 11%까지는 벌점이 없다 (기준표 가9의 배율 한계). 기울기(배율의 로그에 곱함)는 출처 없는 임시 값이고 후보를 고르는 데만 쓴다. */
+const FREE_SCALE = Math.log(1.11), SCALE_PULL = 0.5;
+const pull = (scale: number, prefer?: number): number => (prefer ? SCALE_PULL * Math.max(0, Math.abs(Math.log(scale / prefer)) - FREE_SCALE) : 0);
+
+/** c는 비용에 배율 벌점을 더한 것. */
 interface Cand { c: number; scale: number; rot: number; cx: number; cy: number }
+
+/** 찾기 시작하는 단계에서 파츠의 크기(넓이의 제곱근)가 이만큼은 되어야 한다 (칸, 출처 없는 임시 값). */
+const SMALL_CELLS = 14;
 
 /** 파츠 하나를 기준 그림에서 찾는다. */
 export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): RefMatch {
-  const coarse = ref.levels[ref.levels.length - 1];
-  const sMid = Math.sqrt(opt.scaleMin * opt.scaleMax);
-  const mkSamples = (factor: number, max: number): Samples => sampleSet(piece, Math.max(1, Math.round(factor / sMid / 1.3)), max);
+  const sMid = Math.sqrt(opt.scaleMin * opt.scaleMax), last = ref.levels.length - 1;
+  // 손처럼 가장 거친 단계에서 열 칸 남짓인 파츠는 거기서 맞는 자리가 1위권에도 못 들 때가 있다. 한 단계 고운 그림에서 한 칸 걸러 찾고(stride), 그 단계에서부터 다듬는다.
+  const cl = last > 0 && Math.sqrt(piece.area) * sMid / ref.levels[last].factor < SMALL_CELLS ? last - 1 : last, coarse = ref.levels[cl], stride = cl < last ? 2 : 1, apart = ref.levels[last].factor * 2.5;
+  const mkSamples = (factor: number, max: number): Samples => sampleSet(piece, factor / sMid / 1.3, max, opt.heavy);
   const sc = mkSamples(coarse.factor, 260);
   const claimedOf = (li: number): Uint8Array | null => opt.claimed?.[li] ?? null;
-  const cl = ref.levels.length - 1;
   const scales: number[] = [];
   for (let s = opt.scaleMin; s <= opt.scaleMax * 1.001; s *= SCALE_STEP) scales.push(s);
   const win = opt.window ?? ref.bbox;
   const x0 = Math.floor(win.x0 / coarse.factor), x1 = Math.ceil(win.x1 / coarse.factor), y0 = Math.floor(win.y0 / coarse.factor), y1 = Math.ceil(win.y1 / coarse.factor);
   const keep: Cand[] = [];
-  const K = 10;
+  // 거친 단계에서는 맞는 자리가 1위가 아닐 때가 많다. 넉넉히 남겨 고운 단계에서 가린다.
+  const K = 48;
+  // 이웃한 각도 하나까지는 같은 후보로 본다. 더 묶으면 거친 단계에서 조금 나은 엉뚱한 각도가 맞는 각도를 밀어낸다.
+  const turnNear = Math.min(21, 1.5 * Math.min(...opt.rotations.slice(1).map((r, i) => Math.abs(r - opt.rotations[i])), 21));
   let worstKept = 1e9;
   for (const rot of opt.rotations) for (const scale of scales) {
-    const of = offsets(sc, scale, rot, coarse.factor);
+    const of = offsets(sc, scale, rot, coarse.factor), pen = pull(scale, opt.prefer);
     let ax0 = x0, ax1 = x1, ay0 = y0, ay1 = y1;
     if (opt.pin) {
       // 고정점이 제자리에 오려면 무게중심이 놓여야 하는 곳.
@@ -242,21 +320,24 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
       ax0 = Math.max(x0, Math.floor((gx - opt.pin.radius) / coarse.factor)); ax1 = Math.min(x1, Math.ceil((gx + opt.pin.radius) / coarse.factor));
       ay0 = Math.max(y0, Math.floor((gy - opt.pin.radius) / coarse.factor)); ay1 = Math.min(y1, Math.ceil((gy + opt.pin.radius) / coarse.factor));
     }
-    for (let ty = ay0; ty <= ay1; ty++) for (let tx = ax0; tx <= ax1; tx++) {
+    for (let ty = ay0; ty <= ay1; ty += stride) for (let tx = ax0; tx <= ax1; tx += stride) {
       const limit = keep.length >= K ? worstKept : 1e9;
-      const c = cost(sc, of, tx, ty, coarse.img, coarse.mask, claimedOf(cl), limit);
+      const c = cost(sc, of, tx, ty, coarse.img, coarse.mask, claimedOf(cl), limit - pen) + pen;
       if (keep.length >= K && c >= worstKept) continue;
       // 가까운 후보끼리는 더 좋은 것만 남긴다.
       const cx = (tx + 0.5) * coarse.factor, cy = (ty + 0.5) * coarse.factor;
-      const near = keep.findIndex(k => Math.abs(k.cx - cx) < coarse.factor * 2.5 && Math.abs(k.cy - cy) < coarse.factor * 2.5 && Math.abs(Math.log(k.scale / scale)) < 0.15 && Math.abs(k.rot - rot) < 21);
+      const near = keep.findIndex(k => Math.abs(k.cx - cx) < apart && Math.abs(k.cy - cy) < apart && Math.abs(Math.log(k.scale / scale)) < 0.1 && Math.abs(k.rot - rot) < turnNear);
       if (near >= 0) { if (c < keep[near].c) keep[near] = { c, scale, rot, cx, cy }; }
       else { keep.push({ c, scale, rot, cx, cy }); if (keep.length > K) { keep.sort((a, b) => a.c - b.c); keep.length = K; } }
       worstKept = keep.length >= K ? Math.max(...keep.map(k => k.c)) : 1e9;
     }
   }
-  // 고운 단계에서 둘레를 다시 찾는다.
-  let cands = keep.sort((a, b) => a.c - b.c).slice(0, 6);
-  for (let li = ref.levels.length - 2; li >= 0; li--) {
+  // 고운 단계에서 둘레를 다시 찾는다. 걸음을 거듭해도 처음 받은 배율 범위에서 한 걸음(4.5%) 넘게 벗어나지 않게 한다.
+  // 각도도 주어진 것에서 7.5도까지만 벗어난다: 무릎이 곧은지 꺾였는지를 각도를 나눠 견주는 검사(가13)가 있다.
+  const turnMin = Math.min(...opt.rotations) - 7.5, turnMax = Math.max(...opt.rotations) + 7.5;
+  const within = (s: number, r: number): boolean => s >= opt.scaleMin * 0.95 && s <= opt.scaleMax * 1.05 && r >= turnMin && r <= turnMax;
+  let cands = keep.sort((a, b) => a.c - b.c);
+  for (let li = stride > 1 ? cl : cl - 1; li >= 0; li--) {
     const lv = ref.levels[li];
     const ss = mkSamples(lv.factor, li === 0 ? 1400 : 700);
     const rotStep = opt.rotations.length > 1 ? (li === 0 ? 2.5 : 5) : 0;
@@ -264,21 +345,42 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
       let best = { ...k, c: 1e9 };
       for (const ds of [0.955, 1, 1.045]) for (const dr of rotStep ? [-rotStep, 0, rotStep] : [0]) {
         const scale = k.scale * ds, rot = k.rot + dr;
-        const of = offsets(ss, scale, rot, lv.factor);
+        if (!within(scale, rot)) continue;
+        const of = offsets(ss, scale, rot, lv.factor), pen = pull(scale, opt.prefer);
         const bx = Math.round(k.cx / lv.factor - 0.5), by = Math.round(k.cy / lv.factor - 0.5);
-        for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-          const c = cost(ss, of, bx + dx, by + dy, lv.img, lv.mask, claimedOf(li), best.c);
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const c = cost(ss, of, bx + dx, by + dy, lv.img, lv.mask, claimedOf(li), best.c - pen) + pen;
           if (c < best.c) best = { c, scale, rot, cx: (bx + dx + 0.5) * lv.factor, cy: (by + dy + 0.5) * lv.factor };
         }
       }
       return best;
-    }).sort((a, b) => a.c - b.c).slice(0, li === 1 ? 3 : 6);
+    }).sort((a, b) => a.c - b.c).slice(0, li > 0 ? 16 : 4);
   }
+  // 배율과 각도의 걸음(4.5%, 2.5도) 사이를 좁혀 끝까지 다듬는다. 다듬지 않으면 출발한 배율이 1%만 달라도 (시트 크기가 다르면 그렇게 된다) 다른 자리에서 멈춘다.
+  const finest = ref.levels[0], ff = finest.factor, fs = mkSamples(ff, 1400), turn = opt.rotations.length > 1;
+  const polish = (start: Cand): Cand => {
+    const at = (scale: number, rot: number, cx: number, cy: number, limit: number): number => { const pen = pull(scale, opt.prefer); return fineCost(fs, scale, rot, cx / ff, cy / ff, finest, claimedOf(0), limit - pen) + pen; };
+    let best: Cand = { ...start, c: at(start.scale, start.rot, start.cx, start.cy, 1e9) };
+    const move = (scale: number, rot: number, cx: number, cy: number): void => {
+      if (!within(scale, rot)) return;
+      const c = at(scale, rot, cx, cy, best.c);
+      if (c < best.c - 1e-9) best = { c, scale, rot, cx, cy };
+    };
+    for (const [ds, dr, dp] of [[0.02, 1.25, 0.5], [0.01, 0.6, 0.25]]) for (let k = 0; k < 10; k++) {
+      const from = best;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) move(from.scale, from.rot, from.cx + dx * dp * ff, from.cy + dy * dp * ff);
+      const mid = best;
+      for (const s of [1 - ds, 1, 1 + ds]) for (const r of turn ? [-dr, 0, dr] : [0]) if (s !== 1 || r) move(mid.scale * s, mid.rot + r, mid.cx, mid.cy);
+      if (best === from) break;
+    }
+    return best;
+  };
+  cands = cands.map(polish).sort((a, b) => a.c - b.c);
   const b = cands[0] ?? { c: 1, scale: sMid, rot: opt.rotations[0] ?? 0, cx: (win.x0 + win.x1) / 2, cy: (win.y0 + win.y1) / 2 };
   const r = b.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
   // 무게중심(시트)이 (cx, cy)(기준 그림)에 오는 변환.
   const xf: Xf = { s: b.scale, cos, sin, tx: b.cx - b.scale * (cos * piece.cx - sin * piece.cy), ty: b.cy - b.scale * (sin * piece.cx + cos * piece.cy) };
-  return { score: Math.max(0, Math.min(1, 1 - b.c)), xf, scale: b.scale, rot: b.rot };
+  return { score: Math.max(0, Math.min(1, 1 - (b.c - pull(b.scale, opt.prefer)))), xf, scale: b.scale, rot: b.rot };
 }
 
 /** 자리 잡은 파츠가 덮는 픽셀을 단계별 마스크에 적는다. */

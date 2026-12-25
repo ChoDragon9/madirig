@@ -68,8 +68,8 @@ test('방향 검수: 몸통을 좌우로 뒤집어 그린 시트는 리깅하지
 });
 
 test('나7 보는 쪽: 두 발끝이 왼쪽이면 멈춰서 묻고, 왼쪽을 보는 시트라고 답하면 리깅하지 않고 시트와 기준 그림을 뒤집으라고 한다', async () => {
-  // 왼쪽을 보는 시트와 왼쪽을 보는 기준 그림 (이 인형은 몸통과 머리의 좌우가 같아서, 다리와 기준 그림을 뒤집으면 통째로 뒤집은 것과 같다).
-  const left: PuppetOptions = { mirror: ['leg_R', 'leg_L'] };
+  // 왼쪽을 보는 시트와 왼쪽을 보는 기준 그림 (이 인형은 몸통과 팔의 좌우가 같아서, 다리와 머리와 기준 그림을 뒤집으면 통째로 뒤집은 것과 같다. 머리는 눈이 앞쪽으로 치우쳐 있다).
+  const left: PuppetOptions = { mirror: ['leg_R', 'leg_L', 'head'] };
   const ask = await run(left, {}, 'puppet', { mirrored: true });
   assert.equal(ask.code, EXIT.NEEDS_INPUT);
   assert.ok(stopped(ask).anatomy.items.some(i => i.code === 'FACING_UNSURE' && i.verdict === 'unknown'));

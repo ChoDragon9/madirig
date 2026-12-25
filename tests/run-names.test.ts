@@ -1,7 +1,7 @@
 // run 명령: 파츠 이름과 두 손의 크기를 묻는 것.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SEEN } from './helpers/puppet.js';
@@ -31,6 +31,14 @@ test('가5 몸통 이름: 몸통과 뒷머리의 이름이 서로 바뀌어 기�
   const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
   // 틀린 예: 3번(뒷머리)을 몸통, 4번(몸통)을 뒷머리라고 답했다. 고치기 전에는 합격(종료 0)이 나왔다.
   await writeFile(answers, JSON.stringify({ parts: { '3': 'torso', '4': 'hair_back' }, checks: SEEN }));
+  // 몸통이 머리보다 위에서 찾아지므로, 이제 리깅하기 전에 "기준 그림에서 못 찾았다"고 먼저 멈춘다.
+  const first = await run({}, { answers });
+  assert.equal(first.code, EXIT.NEEDS_INPUT, JSON.stringify(first.out));
+  assert.ok(first.out.anatomy!.some(i => i.code === 'REF_MATCH_UNSURE' && /3번 torso/.test(i.why)), JSON.stringify(first.out.anatomy));
+  // 그 질문에 잘못 ok라고 답해도 합격은 아니다.
+  const asked = (JSON.parse(await readFile(join(first.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; answered?: boolean }> }).questions.filter(q => !q.answered);
+  assert.deepEqual(asked.map(q => q.id.split('_')[1]), ['가6']);
+  await writeFile(answers, JSON.stringify({ parts: { '3': 'torso', '4': 'hair_back' }, checks: { ...SEEN, [asked[0].id]: 'ok' } }));
   const r = await run({}, { answers });
   assert.equal(r.code, EXIT.REVIEW);
   assert.ok(r.report!.candidates.every(c => !c.pass));

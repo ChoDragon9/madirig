@@ -63,10 +63,11 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 얼굴 검사 표1~표14: 표정, 눈 깜빡임, 입 모양, 소리와 입 (`src/motion/check-face.ts`, `face-parts.ts`, `rules-face.ts`), 얼굴 파츠를 머리에 놓고 갈아 끼우기 (`extras.ts`의 `faceSlots()`) | `tests/face.test.ts` (얼굴은 테스트 안에서 도형으로 그림) |
 | 천과 머리카락 검사(천1~천12: `src/motion/check-cloth.ts`, `rules-cloth.ts`), 재생기의 흔들림 계산이 화면 빠르기에 따라 달라지지 않는지 (`src/player/actor.ts`) | `tests/cloth.test.ts` |
 | 네발 동물 동작 검사 (`src/quad/`, `quad` 명령, `docs/QUAD.md`) | `tests/quad.test.ts` (걸음을 계산으로 만듦. 검사마다 틀린 예와 맞는 예) |
+| 그림 크기를 바꿔도 같은 결과가 나오는지 (다시 뽑기 `resample()`, 기준 그림의 단계, 외곽선, 메시 칸, 소품 자리) | `tests/size.test.ts`, 끝까지 돌리는 것은 `tests/run-size.test.ts`. 같은 그림의 크기만 바꾼 입력은 `puppetAt()`이나 `shrinkTo`로 만들어요 (`size`는 처음부터 작게 그려서 번진 가장자리가 달라요) |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |
 
 - 파일 이름은 `tests/*.test.ts`여야 `npm test`가 찾아요. 여러 테스트가 같이 쓰는 코드는 `tests/helpers/`에 둬요.
-- `run`을 끝까지 돌리는 테스트는 하나에 수십 초라 `run*.test.ts` 여섯 파일에 나눠 뒀어요 (파일끼리는 동시에, 한 파일 안에서는 차례로 돌아요). 새 테스트는 주제에 맞는 파일에 두고 한 파일에 몰지 않아요: `run-hands`(손 크기, 망가뜨린 입력), `run-gate`(사전 검수), `run-direction`(방향, 소품, 다시 받은 파츠), `run-scale`(파츠 배율), `run-names`(파츠 이름, 두 손의 크기), `run`(그 밖).
+- `run`을 끝까지 돌리는 테스트는 하나에 수십 초라 `run*.test.ts` 여섯 파일에 나눠 뒀어요 (파일끼리는 동시에, 한 파일 안에서는 차례로 돌아요). 새 테스트는 주제에 맞는 파일에 두고 한 파일에 몰지 않아요: `run-hands`(손 크기, 망가뜨린 입력), `run-gate`(사전 검수), `run-direction`(방향, 소품, 다시 받은 파츠), `run-scale`(파츠 배율), `run-names`(파츠 이름, 두 손의 크기), `run-size`(시트 크기), `run`(그 밖).
 - 테스트 이름은 지켜야 할 동작을 한국어 한 문장으로 적어요. 예: `'해부학 사전 검수: 팔꿈치가 거꾸로 꺾인 팔은 리깅하지 않고, 앞으로 굽은 팔은 통과한다'`
 
 ### 테스트 입력 만드는 법

@@ -7,6 +7,7 @@
 import { Analysis, SIDES, xfApply } from './assemble.js';
 import { PartPiece } from './split.js';
 import { RefContext, RefMatch, MatchOptions, matchPart, mirrorPiece, mirrorX } from './refmatch.js';
+import { profileCoords } from './measure.js';
 import { eunNeun } from './ko.js';
 
 /** 맞춤 점수가 이만큼은 되어야 "기준 그림에서 이 파츠를 찾았다"고 본다. */
@@ -37,6 +38,11 @@ export function selfSymmetry(piece: PartPiece): number {
 }
 
 export type DirectionVerdict = 'pass' | 'fail' | 'unknown';
+
+/** 다리의 방향을 볼 때 발의 무게 (임시). */
+const FOOT_WEIGHT = 8;
+/** 두 방향을 견줄 때 배율이 이 안에서 같으면 같은 배율로 본다 (배율을 찾는 거친 걸음의 절반쯤. 출처 없는 임시 값). */
+const SAME_SCALE = 0.04;
 
 export interface DirectionItem {
   part: string;
@@ -78,10 +84,14 @@ export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: strin
   const SCALE = { scaleMin: K * 0.8, scaleMax: K * 1.22 };
 
   const both = (piece: PartPiece, base: MatchOptions, pin: Pin | null): { A: RefMatch; M: RefMatch } => {
-    const withPin = (sx: number): MatchOptions => pin ? { ...base, pin: { sx, sy: pin.sheet[1], rx: pin.ref[0], ry: pin.ref[1], radius: pin.radius } } : base;
-    const A = matchPart(piece, ref, withPin(pin ? pin.sheet[0] : 0));
-    const M = matchPart(mirrorPiece(piece), ref, withPin(pin ? mirrorX(piece, pin.sheet[0]) : 0));
-    return { A, M };
+    const withPin = (sx: number): MatchOptions => pin ? { ...base, pin: { sx, sy: pin.sheet[1], rx: pin.ref[0], ry: pin.ref[1], radius: pin.radius } } : { ...base };
+    const flip = mirrorPiece(piece), a = withPin(pin ? pin.sheet[0] : 0), m = withPin(pin ? mirrorX(piece, pin.sheet[0]) : 0), h = base.heavy;
+    if (h) m.heavy = (x, y) => h(mirrorX(piece, x), y);
+    const A = matchPart(piece, ref, a), M = matchPart(flip, ref, m);
+    // 진 쪽은 이긴 쪽과 같은 배율에서 다시 견준다. 한 파츠의 배율은 하나인데, 틀린 방향은 크기를 줄여 발끝처럼 어긋나는 곳을 숨겨서 점수를 올린다.
+    if (Math.abs(A.scale / M.scale - 1) <= SAME_SCALE) return { A, M };
+    const s = A.score >= M.score ? A.scale : M.scale, tight = { scaleMin: s * (1 - SAME_SCALE), scaleMax: s * (1 + SAME_SCALE) };
+    return A.score >= M.score ? { A, M: matchPart(flip, ref, { ...m, ...tight }) } : { A: matchPart(piece, ref, { ...a, ...tight }), M };
   };
   const push = (part: string, A: number, M: number, extra: Partial<DirectionItem> = {}): DirectionItem => {
     const verdict = extra.verdict ?? directionVerdict(A, M);
@@ -138,8 +148,10 @@ export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: strin
     if (!ll || !info || a.shared.has(name)) continue;
     if (!frame) { skip(name); continue; }
     progress?.(`${KO[name]}의 방향을 기준 그림과 견주는 중`);
+    // 정강이는 좌우가 거의 같다. 다리의 방향을 가르는 것은 발이므로 발목 아래를 더 무겁게 본다.
+    const ankle = ll.dist[0].t ?? Infinity, heavy = (x: number, y: number): number => (profileCoords(ll.profile, x, y)[0] > ankle ? FOOT_WEIGHT : 1);
     const p = ll.prox[0], h = tl.hip(s, ll.capRadius)[0];
-    const r = both(info.piece, { ...SCALE, rotations: [-24, -16, -8, 0, 8, 16, 24], claimed: ctx.before.get(name) }, { sheet: [p.x, p.y], ref: toRef(h.x, h.y), radius: refH * HIP_NEAR });
+    const r = both(info.piece, { ...SCALE, rotations: [-24, -16, -8, 0, 8, 16, 24], claimed: ctx.before.get(name), heavy }, { sheet: [p.x, p.y], ref: toRef(h.x, h.y), radius: refH * HIP_NEAR });
     push(name, r.A.score, r.M.score);
   }
   // 팔: 어깨 쪽 끝이 몸통의 어깨 가까이에 온다. 기준 그림에서는 자세가 달라 넓게 돌려 가며 찾는다.
@@ -154,6 +166,7 @@ export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: strin
     const p = al.prox[0], sh = tl.shoulder(s, al.capRadius)[0];
     const claimed = s === 'R' ? (ctx.before.get('head') ?? ctx.before.get('torso') ?? ctx.after) : ctx.after;
     const r = both(info.piece, { ...SCALE, rotations: rots, claimed }, { sheet: [p.x, p.y], ref: toRef(sh.x, sh.y), radius: refH * 0.07 });
+    (ctx.arms ??= new Map()).set(name, r.A);
     const v = directionVerdict(r.A.score, r.M.score);
     // 뒤쪽 팔은 기준 그림에서 몸통에 거의 가려진다. 보이는 조각만으로 "뒤집혔다"고 하면 틀릴 때가 많아서
     // (실제 그림 50장에서 3장), 뒤쪽 팔은 같은 방향이라고 확인해 주는 데만 쓰고 불합격은 내지 않는다.

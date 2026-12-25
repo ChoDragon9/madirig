@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { drawPuppetSheet, drawPuppetReference, PuppetOptions, PuppetRefOptions, SEEN } from './puppet.js';
+import { drawPuppetSheet, drawPuppetReference, puppetAt, PuppetOptions, PuppetRefOptions, SEEN } from './puppet.js';
 import { writePng } from '../../src/io/image.js';
 import { cmdRun, RunOptions } from '../../src/cli/run.js';
 import { LOOKS_OK, lookNames, seeScale, Looks } from './looks.js';
@@ -20,9 +20,10 @@ export type Stdout = { status?: string; reason?: string; message?: string; anato
 export async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, name = 'puppet', ref: PuppetRefOptions | null = {}, into?: string, looks: Looks | false = LOOKS_OK): Promise<{ code: number; dir: string; sheet: string; refPath: string | null; answers?: string; report: RunReport | null; out: Stdout }> {
   const base = await mkdtemp(join(tmpdir(), 'madirig-'));
   const sheet = join(base, `${name}_parts.png`);
-  await writePng(sheet, drawPuppetSheet(opts));
+  const sized = opts.shrinkTo ? puppetAt(opts, opts.shrinkTo, ref ?? {}) : null;
+  await writePng(sheet, sized?.sheet ?? drawPuppetSheet(opts));
   const refPath = ref ? join(base, `${name}_ref.png`) : null;
-  if (ref && refPath) await writePng(refPath, drawPuppetReference(opts, ref));
+  if (ref && refPath) await writePng(refPath, sized?.ref ?? drawPuppetReference(opts, ref));
   // 눈으로 본 답(tests/helpers/looks.ts)을 답 파일에 합친다. 테스트가 직접 적은 답이 먼저다. 묻는 길 자체는 looks에 false를 줘서 따로 시험한다.
   if (looks) {
     const given = extra.answers ? JSON.parse(await readFile(extra.answers, 'utf8')) as { checks?: Record<string, string> } : {};
@@ -54,8 +55,8 @@ export async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, 
 /** 눈 확인 질문에 모두 답한 답 파일을 같이 주고 run을 돌린다. more로 답을 더한다. */
 export async function runSeen(opts: PuppetOptions, extra: Partial<RunOptions> = {}, ref: PuppetRefOptions | null = {}, into?: string, more: Record<string, string> = {}, looks: Looks = LOOKS_OK): ReturnType<typeof run> {
   const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
-  // 이름 없는 소품(11번)은 이름까지 답해야 합격이다 (가5).
-  await writeFile(answers, JSON.stringify({ ...(opts.prop ? { parts: { '11': 'stick' } } : {}), checks: { ...SEEN, ...(opts.prop ? { place_stick: 'ok' } : {}), ...more } }));
+  // 이름 없는 소품(막대는 11번, 모자가 있으면 모자가 9번이고 막대가 12번)은 이름까지 답해야 합격이다 (가5).
+  await writeFile(answers, JSON.stringify({ ...(opts.prop ? { parts: opts.hat ? { '9': 'hat', '12': 'stick' } : { '11': 'stick' } } : {}), checks: { ...SEEN, ...(opts.prop ? { place_stick: 'ok' } : {}), ...more } }));
   return run(opts, { answers, ...extra }, 'puppet', ref, into, looks);
 }
 

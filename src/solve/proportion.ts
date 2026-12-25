@@ -25,6 +25,9 @@ export const HEAD_AGREE = 1.2;
 /** 몸의 배율을 얼굴 자리로 잰 값과 키로 잰 값이 이만큼 넘게 다르면 아무것도 고치지 않는다 (잠정). */
 export const BODY_AGREE = 0.15;
 
+/** 틀을 맞춰 찾은 손의 배율이 짧은 축으로 잰 값과 이 안에서 맞으면, 더 정확한 틀 쪽을 쓴다 (잠정). */
+export const HAND_AGREE = 0.15;
+
 export interface Blob { n: number; x0: number; y0: number; x1: number; y1: number; cx: number; cy: number }
 
 /** 살색인 픽셀이 이어진 덩어리들. 넓은 것부터. */
@@ -107,7 +110,7 @@ const none = (why: string): Proportion => ({ body: null, measured: [], fix: {}, 
 export function measureProportions(a: Analysis, placements: Placement[], ref: RefImage, skin: Lab | null, name: string): Proportion {
   const head = a.parts.get('head');
   if (!skin || !head || !a.head || !a.torso) return none('살색이나 머리를 찾지 못했어요');
-  const lv = ref.levels[0], f = lv.factor, figH = ref.bbox.y1 - ref.bbox.y0;
+  const lv = ref.crisp, f = lv.factor, figH = ref.bbox.y1 - ref.bbox.y0;
   const refBlobs = skinBlobs(lv.img, i => lv.mask[i] === 1, skin)
     .map(b => ({ n: b.n * f * f, x0: b.x0 * f, y0: b.y0 * f, x1: (b.x1 + 1) * f, y1: (b.y1 + 1) * f, cx: (b.cx + 0.5) * f, cy: (b.cy + 0.5) * f }))
     .filter(b => b.n > figH * figH * 0.0002);
@@ -116,11 +119,11 @@ export function measureProportions(a: Analysis, placements: Placement[], ref: Re
     return b ? { ...b, x0: b.x0 + p.box.x, x1: b.x1 + p.box.x, y0: b.y0 + p.box.y, y1: b.y1 + p.box.y, cx: b.cx + p.box.x, cy: b.cy + p.box.y } : null;
   };
   /** 살색 덩어리의 가운데를 맞춰 놓고 배율과 기울기만 찾는다. */
-  const pinned = (p: PartPiece, pb: Blob, rb: Blob, rotations: number[]): { scale: number; score: number } => {
+  const pinned = (p: PartPiece, pb: Blob, rb: Blob, rotations: number[]): { scale: number; score: number; inside: boolean } => {
     // 기준 그림에서는 목과 손목 그루터기가 옷 속에 숨어 살색이 더 좁게 보이므로, 위쪽을 더 넓게 찾는다.
     const k = Math.sqrt(rb.n / pb.n);
     const m = matchPart(p, ref, { scaleMin: k * 0.85, scaleMax: k * 1.9, rotations, pin: { sx: pb.cx, sy: pb.cy, rx: rb.cx, ry: rb.cy, radius: figH * 0.025 } });
-    return { scale: m.scale, score: m.score };
+    return { scale: m.scale, score: m.score, inside: m.scale > k * 0.85 * 1.05 && m.scale < k * 1.9 / 1.05 };
   };
 
   // 앞머리나 모자가 따로인 시트는 머리 파츠의 얼굴이 기준 그림에서는 가려져, 살색으로 견주면 머리가 작게 재진다. 재지 않는다.
@@ -147,15 +150,16 @@ export function measureProportions(a: Analysis, placements: Placement[], ref: Re
   const faceToNeck = neck.y - faceTop, neckToFloor = -neck.y;
   if (neckToFloor <= 0) return none('몸의 길이를 재지 못했어요');
   const headScale = agree ? hm.scale : est;
-  const body = (ref.bbox.y1 - face.y0 - headScale * faceToNeck) / neckToFloor;
-  if (!(body > 0)) return none('몸의 배율을 구하지 못했어요');
+  const byFace = (ref.bbox.y1 - face.y0 - headScale * faceToNeck) / neckToFloor;
+  if (!(byFace > 0)) return none('몸의 배율을 구하지 못했어요');
   // 얼굴이 아닌 살색(손, 귀)을 얼굴로 잡았으면 키로 잰 배율과 어긋난다. 소품은 빼려고, 키는 얼굴이 있는 세로줄 안에서만 잰다.
   let top = -1;
   for (let y = 0; y < lv.img.h && top < 0; y++) for (let x = Math.floor(face.x0 / f); x < Math.ceil(face.x1 / f); x++) if (lv.mask[y * lv.img.w + x]) { top = y * f; break; }
   const headTop = topOf(built, 'head');
   if (top < 0 || headTop === null) return none('키를 재지 못했어요');
   const byHeight = (ref.bbox.y1 - top) / (neckToFloor + headScale * (neck.y - headTop));
-  if (Math.abs(body / byHeight - 1) > BODY_AGREE) return none('몸의 배율을 두 가지로 잰 값이 서로 달라요');
+  if (Math.abs(byFace / byHeight - 1) > BODY_AGREE) return none('몸의 배율을 두 가지로 잰 값이 서로 달라요');
+  const body = (byFace + byHeight) / 2; // 어느 쪽이 맞는지 알 수 없으므로 가운데를 쓴다.
 
   const measured: PartScale[] = agree ? [{ part: 'head', scale: hm.scale / body, score: hm.score }] : [];
   const skipped: string[] = agree ? [] : ['머리는 여러 방법으로 잰 값이 서로 달라요'];
@@ -168,7 +172,9 @@ export function measureProportions(a: Analysis, placements: Placement[], ref: Re
   });
   const refHand = refBlobs.find(b => b !== face && b.y0 > face.y1 && b.cy > ref.bbox.y0 + figH * 0.38 && b.cy < ref.bbox.y0 + figH * 0.78 && b.y1 < ref.bbox.y0 + figH * 0.8);
   // 몸의 배율을 곱하기 전, 파츠 픽셀이 기준 그림에서 몇 배인지. 손목 그루터기는 옷에 숨어 길이와 넓이는 작게 보이지만
-  // 폭은 그대로라, 살색 덩어리의 짧은 축으로 잰다. 틀 맞추기는 그 덩어리가 손인지 확인하는 데만 쓴다 (배율은 늘 찾는 범위의 끝에 붙었다).
+  // 폭은 그대로라, 살색 덩어리의 짧은 축으로 잰다. 
+  // 틀 맞추기는 그 덩어리가 손인지 확인하는 데 쓰고, 배율이 찾는 범위의 끝에 붙지 않았고 폭으로 잰 값과도 맞으면 그 배율을 쓴다
+  // (폭은 손목 그루터기가 옷에 숨은 만큼 7%쯤 크게 재진다. 틀은 인형에서 크기와 상관없이 1% 안으로 맞는다).
   let measuredHand: PartPiece | null = null;
   if (hands.length && refHand) {
     // 앞쪽 손(R)이 기준 그림에 온전히 보인다.
@@ -178,7 +184,8 @@ export function measureProportions(a: Analysis, placements: Placement[], ref: Re
     const inPart = blobAxes(pc.image, i => pc.mask[i] === 1, skin, { x0: hand.b.x0 - pb.x, y0: hand.b.y0 - pb.y, x1: hand.b.x1 + 1 - pb.x, y1: hand.b.y1 + 1 - pb.y });
     const merged = mergedWithArm(inRefBox, inPart);
     if (m.score >= MIN_SCORE && !merged && inPart.short > 0 && inRefBox.short > 0) {
-      measured.push({ part: 'hand', scale: inRefBox.short * f / inPart.short / body, score: m.score });
+      const byWidth = inRefBox.short * f / inPart.short;
+      measured.push({ part: 'hand', scale: (m.inside && Math.abs(m.scale / byWidth - 1) <= HAND_AGREE ? m.scale : byWidth) / body, score: m.score });
       measuredHand = pc;
     } else skipped.push(merged ? '손은 기준 그림에서 팔뚝까지 살색이 이어져 있어요' : '손은 기준 그림에서 또렷이 찾지 못했어요');
   } else skipped.push('손은 살색이 보이지 않아요');

@@ -188,6 +188,28 @@ test('소품 붙일 곳 고르기: 여러 곳에 닿아 있으면 손, 머리, �
   assert.equal(chooseAnchor([cand('torso', 0.06), cand('hand_R', 0.04)], 900).anchor, 'torso');
 });
 
+test('소품 붙일 곳 고르기: 머리 바로 곁에서 손에 절반도 겹치지 않은 소품은 쥔 것인지 쓴 것인지 묻는다', () => {
+  assert.match(chooseAnchor([cand('hand_R', 0.49, 0.1), cand('head', 0, 0, 40)], 900).unsure, /머리 바로 곁/);
+  // 절반 넘게 겹쳤거나, 머리가 키의 5%보다 멀면 쥔 것이다.
+  assert.equal(chooseAnchor([cand('hand_R', 0.5, 0.1), cand('head', 0, 0, 40)], 900).unsure, '');
+  assert.equal(chooseAnchor([cand('hand_R', 0.49, 0.1), cand('head', 0, 0, 46)], 900).unsure, '');
+});
+
+test('소품 붙일 곳: 손을 찾지 못한 그림에서 몸통에 걸친 소품은 몸통에 붙인 채 넘어가지 않고 묻는다', () => {
+  // 두 손이 가려졌고, 막대가 몸통 아래쪽에 걸쳐 있다. 맨팔이면 팔 끝의 살색이 손으로 찾아지므로 소매가 있는 옷으로 한다.
+  const { place } = load({ prop: true, sleeves: true, creamClothes: true }, { hideHands: true, at: { prop: [-700, -130] } });
+  const issue = place.attachIssues.find(i => /^prop_/.test(i.part));
+  assert.ok(issue, `묻지 않고 ${propsOn(place).join()}에 붙임`);
+});
+
+test('기준 그림에서 찾기: 거의 같게 생긴 두 다리와 두 손이 서로의 자리에 얹히지 않는다', () => {
+  // 앞쪽(R) 다리와 손은 화면 왼쪽에 있다. 전에는 앞다리가 뒷다리 자리에 얹혀, 발끝을 견줄 때 골반이 엇갈렸다.
+  const { analysis, place } = load({});
+  const x = (n: string): number => { const f = place.found[n], p = analysis.parts.get(n)!.piece; return f.s * (f.cos * p.cx - f.sin * p.cy) + f.tx; };
+  assert.ok(x('leg_R') < x('leg_L') - 60, `다리 ${x('leg_R').toFixed(0)}, ${x('leg_L').toFixed(0)}`);
+  assert.ok(x('hand_R') < x('hand_L') - 100, `손 ${x('hand_R').toFixed(0)}, ${x('hand_L').toFixed(0)}`);
+});
+
 test('소품 붙일 곳: 머리를 작게 찾아 모자가 옆에 든 손에만 닿아 보여도, 묻지 않고 손에 붙이지는 않는다', () => {
   // 기준 그림에서 모자를 높이 쓰고 앞쪽 손을 모자 옆으로 들었다. 따로 맡긴 검수에서 이 그림이 "모자가 손에 붙은 채 합격"으로 나왔다.
   const { place } = load({ hat: true }, { at: { hat: [-20, -680], hand_R: [-640, -350] } });

@@ -328,7 +328,8 @@ export function torsoLandmarks(part: PartPiece): TorsoLandmarks {
   for (let x = 0; x < w; x++) for (let y = h - 1; y >= 0; y--) if (part.mask[y * w + x]) { bottom[x] = y; if (x < x0) x0 = x; if (x > x1) x1 = x; break; }
   const bottomY = Math.max(...Array.from(bottom)) + part.box.y;
   const sm = new Float32Array(w);
-  for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -4; k <= 4; k++) { const q = x + k; if (q >= x0 && q <= x1 && bottom[q] >= 0) { s += bottom[q]; n++; } } sm[x] = n ? s / n : -1; }
+  const br = Math.max(1, Math.round((x1 - x0) * 0.022)); // 아래쪽 윤곽을 고르는 폭. 파츠 폭의 몫이라 시트 크기와 상관없다.
+  for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -br; k <= br; k++) { const q = x + k; if (q >= x0 && q <= x1 && bottom[q] >= 0) { s += bottom[q]; n++; } } sm[x] = n ? s / n : -1; }
   const c0 = Math.round(x0 + (x1 - x0) * 0.25), c1 = Math.round(x0 + (x1 - x0) * 0.75);
   let cx = c0;
   for (let x = c0; x <= c1; x++) if (sm[x] >= 0 && sm[x] < sm[cx]) cx = x;
@@ -336,7 +337,7 @@ export function torsoLandmarks(part: PartPiece): TorsoLandmarks {
   for (let x = x0; x < cx; x++) if (sm[x] > sm[lb]) lb = x;
   for (let x = cx + 1; x <= x1; x++) if (sm[x] > sm[rb]) rb = x;
   const notch = Math.min(sm[lb], sm[rb]) - sm[cx];
-  const found = notch >= Math.max(6, (x1 - x0) * 0.04);
+  const found = notch >= Math.max(2, (x1 - x0) * 0.04);
   const lobes = {
     found,
     crotchX: cx + part.box.x, crotchY: sm[cx] + part.box.y,

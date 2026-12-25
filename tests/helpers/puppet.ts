@@ -1,5 +1,5 @@
 // 테스트용 가짜 파츠 시트와 가짜 기준 그림(조립된 전신 그림)을 그린다. 실제 그림 없이도 테스트가 돌게 하려는 것.
-import { Raster, newRaster, fillCircle, fillRect, strokeLine, RGBA, mirrorRaster } from '../../src/core/raster.js';
+import { Raster, newRaster, fillCircle, fillRect, strokeLine, RGBA, mirrorRaster, resample } from '../../src/core/raster.js';
 
 export const KEY: RGBA = [255, 0, 255, 255];
 const INK: RGBA = [60, 40, 30, 255];
@@ -24,6 +24,8 @@ export type PuppetPart = 'head' | 'hair_front' | 'hair_back' | 'torso' | 'arm_R'
 
 export interface PuppetOptions {
   size?: number;
+  /** 크게(2048) 그린 뒤 이 크기로 줄인다 (run 도우미에서만). 처음부터 작게 그리는 size와 달리 같은 그림의 크기만 다르다. */
+  shrinkTo?: number;
   /** 앞쪽 팔의 둥근 위쪽 끝을 잘라 낸다 (망가뜨린 입력). */
   cutArmTop?: boolean;
   /** 앞쪽 손의 손목을 가늘게 만든다 (폭이 안 맞는 입력). */
@@ -307,7 +309,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, trousers: opts.trousers, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, creamClothes: opts.creamClothes, trousers: opts.trousers, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, taperedArm: opts.taperedArm || opts.upsideDownArm };
   if (ref.bentArm) clean.bentArm = ref.bentArm;
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
@@ -333,4 +335,12 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
   }
   changeBackground(img, opts.background);
   return ref.mirrored ? mirrorRaster(img) : img;
+}
+
+/**
+ * 같은 그림을 크기만 바꾼 시트와 기준 그림. 크게(2048) 한 번 그린 것을 줄인다: 처음부터 작게 그리면(size) 번진 가장자리가 늘 1px이라 같은 그림이 아니다.
+ */
+export function puppetAt(opts: PuppetOptions, size: number, ref: PuppetRefOptions = {}): { sheet: Raster; ref: Raster } {
+  const k = 2048 / size, small = (r: Raster): Raster => (k === 1 ? r : resample(r, k, Math.round(r.w / k), Math.round(r.h / k)));
+  return { sheet: small(drawPuppetSheet({ ...opts, size: 2048 })), ref: small(drawPuppetReference({ ...opts, size: 2048 }, ref)) };
 }

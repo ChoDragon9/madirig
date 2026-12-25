@@ -162,8 +162,10 @@ test('나5 좌우 방향 묻기: 기준 그림으로 가리지 못한 파츠는 
   const askQs = JSON.parse(await readFile(join(ask.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean; show?: string }> };
   const wristQs = askQs.questions.filter(x => /^look_나15_hand_\d+_[0-9a-z]{8}$/.test(x.id));
   assert.ok(wristQs.length === 2 && wristQs.every(x => x.blocking && x.show === 'debug/hands.webp'));
-  // 좌우가 같은 그림(이 인형의 몸통, 머리, 앞머리)은 뒤집어 그려도 같은 그림이라 묻지 않는다.
-  for (const part of ['torso', 'head', 'hair_front']) assert.equal((stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === part) as { measured?: { confirmed_by?: string } } | undefined)?.measured?.confirmed_by, 'symmetry', part);
+  // 좌우가 같은 그림(이 인형의 몸통, 앞머리)은 뒤집어 그려도 같은 그림이라 묻지 않는다.
+  // 머리는 눈과 입이 앞쪽으로 조금 치우쳐 있어서, 기준 그림과 견줘 바른 방향이라고 가려진다 (전에는 그 차이를 못 가려 좌우가 같은 그림으로 쳤다).
+  assert.equal(stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === 'head')?.verdict, 'pass');
+  for (const part of ['torso', 'hair_front']) assert.equal((stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === part) as { measured?: { confirmed_by?: string } } | undefined)?.measured?.confirmed_by, 'symmetry', part);
   assert.ok(!stopped(ask).anatomy.items.some(i => i.check === 'direction' && /^leg_/.test(i.part) && i.verdict !== 'pass'), '발끝이 또렷이 오른쪽인 다리는 묻지 않는다');
   assert.ok(stopped(ask).next.some(n => /ok\(문제없음\), problem\(문제 있음\), unsure\(모름\)/.test(n)));
   assert.match(await readFile(join(ask.dir, 'REPORT.md'), 'utf8'), /look_나5_arm_R_[0-9a-z]{8}/);

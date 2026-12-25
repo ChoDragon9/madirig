@@ -6,6 +6,12 @@ import { Candidate, LimbLandmarks, HeadLandmarks, TorsoLandmarks, HandLandmarks,
 import { gridMesh, GridMesh } from './mesh.js';
 import { Rig, RigPart, RigJoint, RigIK, bonesFromWorld } from '../player/rig.js';
 
+/**
+ * 메시 칸과 웨이트가 섞이는 폭의 아랫값 (시트 px). 그림이 아주 작을 때 0이 되는 것만 막는다.
+ * 전에는 6에서 24px이라 절반 크기 시트에서 메시가 성글어지고 팔꿈치가 다르게 변형돼 같은 그림이 불합격했다. 칸 수는 파츠 폭의 몫으로 정해지므로 그림이 작아도 늘지 않는다.
+ */
+const MIN_CELL = 2;
+
 export type Side = 'R' | 'L';
 export const SIDES: Side[] = ['R', 'L'];
 
@@ -277,8 +283,8 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
   bones.push({ name: 'chest', parent: 'hip', x: waist[0], y: waist[1], angle: angleOf(neckT[0] - waist[0], neckT[1] - waist[1]), len: Math.hypot(neckT[0] - waist[0], neckT[1] - waist[1]) });
   limits.hip = [-10, 10]; limits.chest = [-15, 25];
   {
-    const p = tl.profile, L = p.L, b = Math.max(6, L * choice.blend.waist);
-    meshFrame.set('torso', { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(14, torso.feats.maxWidth / 9) });
+    const p = tl.profile, L = p.L, b = Math.max(MIN_CELL, L * choice.blend.waist);
+    meshFrame.set('torso', { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(MIN_CELL, torso.feats.maxWidth / 9) });
     weightsFor.set('torso', (t) => { const wHip = smoothstep((t - (tl.waistT - b)) / (2 * b)); return [['chest', 1 - wHip], ['hip', wHip]]; });
   }
 
@@ -314,8 +320,8 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     const chain = pushBend(up, 'el', lo, E[0], E[1], angleOf(W[0] - E[0], W[1] - E[1]), Math.hypot(W[0] - E[0], W[1] - E[1]));
     limits[up] = rangeOf('shoulder'); limits[lo] = rangeOf('elbow');
     const p = al.profile;
-    const bw = Math.max(6, al.bendWidth * choice.blend.elbow);
-    meshFrame.set(armName, { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(8, al.topWidth / 6) });
+    const bw = Math.max(MIN_CELL, al.bendWidth * choice.blend.elbow);
+    meshFrame.set(armName, { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(MIN_CELL, al.topWidth / 6) });
     weightsFor.set(armName, bendZone(chain, el.t, bw));
     const front = side === 'R';
     joints.push({
@@ -366,8 +372,8 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     bones.push({ name: ft, parent: lo, x: A[0], y: A[1], angle: angleOf(toe[0] - A[0], toe[1] - A[1]), len: Math.hypot(toe[0] - A[0], toe[1] - A[1]) });
     limits[up] = rangeOf('hip'); limits[lo] = rangeOf('knee'); limits[ft] = rangeOf('ankle');
     const p = ll.profile;
-    const bk = Math.max(6, ll.bendWidth * choice.blend.knee), ba = Math.max(5, ll.distalWidth * choice.blend.ankle);
-    meshFrame.set(legName, { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(8, ll.topWidth / 6) });
+    const bk = Math.max(MIN_CELL, ll.bendWidth * choice.blend.knee), ba = Math.max(MIN_CELL, ll.distalWidth * choice.blend.ankle);
+    meshFrame.set(legName, { ox: p.cx, oy: p.cy, ux: p.ux, uy: p.uy, tmin: p.tmin, cell: Math.max(MIN_CELL, ll.topWidth / 6) });
     const knee = bendZone(chain, kn.t, bk);
     weightsFor.set(legName, (t) => {
       const wa = smoothstep((t - (an.t - ba)) / (2 * ba));
@@ -429,7 +435,7 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
   const triFill = new Map<string, number[]>();
   for (const [n, m] of xf) {
     const piece = pieces.get(n)!;
-    const fr = meshFrame.get(n) ?? { ox: piece.cx, oy: piece.cy, ux: 0, uy: 1, tmin: 0, cell: Math.max(24, Math.max(piece.box.w, piece.box.h) / 5) };
+    const fr = meshFrame.get(n) ?? { ox: piece.cx, oy: piece.cy, ux: 0, uy: 1, tmin: 0, cell: Math.max(MIN_CELL, Math.max(piece.box.w, piece.box.h) / 5) };
     const g: GridMesh = gridMesh(piece, fr, fr.cell);
     triFill.set(n, g.fill);
     const wf = weightsFor.get(n);
