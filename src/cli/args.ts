@@ -56,8 +56,21 @@ export function humanHands(options: Args['options']): Record<string, 'right' | '
   }
   return got;
 }
+/**
+ * 명령을 돌리기 전에 옵션을 모두 살핀다. 모르는 옵션, 값이 빠진 옵션(--ref), 값을 준 켜고 끄기 옵션(--no-ask=1), 줄 하나로 쓴 옵션(-no-ask)을 넘겨짚지 않는다.
+ * optional은 값이 없어도 되는 옵션.
+ */
+export function checkArgs(args: Args, known: string[], optional: string[] = []): void {
+  onlyOptions(args.options, known);
+  const dash = args.positional.find(p => /^-[a-z]/i.test(p));
+  if (dash) { const n = nearName(dash.slice(1), known); throw new Error(`모르는 옵션이에요: ${dash}. 옵션은 줄 두 개로 시작해요${n ? ` (혹시 --${n}?)` : ''}.`); }
+  for (const [k, v] of Object.entries(args.options)) {
+    if (BOOLEAN.has(k)) { if (typeof v === 'string') throw new Error(`--${k}에는 값을 주지 않아요 (받은 값: ${v}).`); }
+    else if ((v === true || v === '') && !optional.includes(k)) throw new Error(`--${k}에 값을 주세요.`);
+  }
+}
 /** 모르는 옵션이 있으면 알려 준다. 오타 난 옵션이 말없이 버려지지 않게. */
 export function onlyOptions(options: Args['options'], known: string[]): void {
   const odd = Object.keys(options).filter(k => !known.includes(k)); if (!odd.length) return;
-  throw new Error(`모르는 옵션이에요: ${odd.map(k => { const n = nearName(k, known); return `--${k}${n ? ` (혹시 --${n}?)` : ''}`; }).join(', ')}. 쓸 수 있는 것: ${known.map(k => `--${k}`).join(', ')}`);
+  throw new Error(`모르는 옵션이에요: ${odd.map(k => { const n = nearName(k, known); return `--${k}${n ? ` (혹시 --${n}?)` : ''}`; }).join(', ')}. ${known.length ? `쓸 수 있는 것: ${known.map(k => `--${k}`).join(', ')}` : '이 명령에는 옵션이 없어요.'}`);
 }

@@ -64,3 +64,17 @@ test('표정: 기본 동작이 부르는 이름을 보여 주고, 부르지 않�
   const at = await ready(); await writePng(join(at, 'happy.png'), await readRaster(join(at, 'parts', 'head.png'))); await writeFile(join(at, 's.json'), '{"faces":{"happy":"happy.png","blink":"happy.png"}}');
   const r = await cli('animate', at, '--setup', join(at, 's.json'), '--only', 'idle', '--no-preview', '--height', '128', '--out', join(at, '..', 'f')); assert.match(r.json.notes.join(' '), /표정 happy은 고른 동작이 부르지 않아/); assert.ok(!/표정 .*blink은/.test(r.json.notes.join(' ')));
 });
+
+test('모든 명령: 틀리게 적은 옵션, 값이 빠진 옵션, 값을 준 켜고 끄기 옵션을 말없이 무시하지 않는다', async () => {
+  const e = async (...a: string[]): Promise<string> => { const q = await cli(...a); assert.equal(q.code, 1, a.join(' ')); return String(q.json.error); };
+  assert.match(await e('run', 'x.png', '--noask'), /--noask \(혹시 --no-ask\?\)/);
+  assert.match(await e('run', '--noask', 'x.png'), /--noask \(혹시 --no-ask\?\)/, '틀린 옵션이 그림 경로를 삼켜도 옵션부터 말한다');
+  assert.match(await e('run', 'x.png', '-no-ask'), /-no-ask.*혹시 --no-ask/);
+  assert.match(await e('run', 'x.png', '--no-ask=true'), /--no-ask에는 값을 주지 않아요/);
+  assert.match(await e('run', 'x.png', '--ref'), /--ref에 값을 주세요/); assert.match(await e('run', 'x.png', '--ref='), /--ref에 값을 주세요/);
+  assert.match(await e('run', 'x.png', '--max-refine', 'many'), /--max-refine에는 숫자/); assert.match(await e('run', 'x.png', '--key-tolerance', 'big'), /--key-tolerance에는 숫자/);
+  for (const c of ['split', 'check', 'preview', 'export', 'handside', 'bundle', 'overview', 'animate']) assert.match(await e(c, 'x', '--ouut', 'y'), /모르는 옵션이에요: --ouut/, c);
+  for (const c of ['doctor', 'schema', 'explain']) assert.match(await e(c, '--out', 'y'), /이 명령에는 옵션이 없어요/, c);
+  // 바르게 적은 옵션은 지나가서, 없는 파일이라는 말까지 간다.
+  assert.match(await e('run', 'x.png', '--no-ask', '--no-preview', '--no-vision', '--ref', 'r.png', '--max-refine', '3'), /찾을 수 없어요: x\.png/);
+});

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseArgs, str, num, need, onlyOptions, humanHands } from './args.js';
+import { parseArgs, str, need, checkArgs, humanHands } from './args.js';
 import { explain, PROBLEMS } from '../core/problems.js';
 import { doctor } from './doctor.js';
 import { cmdSplit } from './split.js';
@@ -69,9 +69,19 @@ const HELP = `madirig <명령> [옵션]
            4 해부학 사전 검수 불합격 (손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향이라 리깅 안 함), 1 오류
 `;
 
+const RUN = ['out', 'name', 'ref', 'answers', 'no-ask', 'no-preview', 'no-vision', 'human-hand', 'max-refine', 'key-tolerance'];
+/** 명령마다 쓸 수 있는 옵션. motion은 하위 명령마다 달라서 따로 본다. */
+const OPTIONS: Record<string, string[]> = {
+  run: RUN, animate: [...RUN, 'style', 'setup', 'motions', 'only', 'candidate', 'height'], split: ['out'], check: ['answers'], preview: ['out', 'poses', 'width', 'height'], export: ['format'],
+  handside: ['axis'], bundle: ['out', 'candidate', 'motion'], overview: ['out'], doctor: [], explain: [], schema: [],
+};
+
 export async function main(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   try {
+    // 도움말을 달라는 것은 어느 명령에서든 들어준다.
+    if (args.options.help === true) { process.stdout.write(HELP); return EXIT.OK; }
+    if (args.command in OPTIONS) checkArgs(args, OPTIONS[args.command], ['human-hand']); // --human-hand의 값은 humanHands()가 살핀다
     switch (args.command) {
       case 'version':
         process.stdout.write((await version()) + '\n');
@@ -100,14 +110,12 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdRun({
           input, ref: str(args.options.ref), out: str(args.options.out), answers: str(args.options.answers), name: str(args.options.name),
           noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true, humanHands: humanHands(args.options),
-          maxRefine: num(args.options['max-refine'], 40), keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
+          maxRefine: need(args.options, 'max-refine') ?? 40, keyTolerance: need(args.options, 'key-tolerance'),
         });
       }
       case 'animate': {
         const input = args.positional[0];
         if (!input) { out({ status: 'error', error: '파츠 이미지, run의 결과 폴더, rig.json 중 하나를 주세요. 예: madirig animate lumino_parts.png --style child_lantern' }); return EXIT.ERROR; }
-        onlyOptions(args.options, ['out', 'name', 'style', 'setup', 'motions', 'only', 'candidate', 'height', 'no-preview', 'ref', 'answers', 'no-ask', 'no-vision', 'human-hand', 'max-refine', 'key-tolerance']);
-        for (const k of ['out', 'name', 'style', 'setup', 'motions', 'only', 'ref', 'answers']) if (args.options[k] === true) throw new Error(`--${k}에 값을 주세요.`);
         const height = need(args.options, 'height') ?? 640, candidate = need(args.options, 'candidate') ?? 1;
         if (!(height >= 64 && height <= 2048)) throw new Error(`--height는 64에서 2048 사이여야 해요 (${height}).`);
         const list = (v: string | boolean | undefined): string[] => (str(v) ?? '').split(',').map(q => q.trim()).filter(Boolean);
@@ -115,14 +123,14 @@ export async function main(argv: string[]): Promise<number> {
           input, out: str(args.options.out), name: str(args.options.name), style: str(args.options.style), setup: str(args.options.setup), motions: list(args.options.motions),
           only: list(args.options.only).length ? list(args.options.only) : undefined, candidate, height: Math.round(height), noPreview: args.options['no-preview'] === true,
           run: {
-            ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, humanHands: humanHands(args.options), maxRefine: num(args.options['max-refine'], 40),
-            keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
+            ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, humanHands: humanHands(args.options), maxRefine: need(args.options, 'max-refine') ?? 40,
+            keyTolerance: need(args.options, 'key-tolerance'),
           },
         });
       }
       case 'motion': {
         const [sub, what] = args.positional, opt = (k: string): number | undefined => need(args.options, k);
-        onlyOptions(args.options, sub === 'import' ? ['out', 'clip', 'map', 'name', 'title', 'from', 'to', 'fps', 'loop', 'no-loop', 'turn', 'hit'] : []);
+        checkArgs(args, sub === 'import' ? ['out', 'clip', 'map', 'name', 'title', 'from', 'to', 'fps', 'loop', 'no-loop', 'turn', 'hit'] : [], ['hit']);
         if (sub === 'list') return await cmdMotionList(what);
         if (sub === 'import' && what) {
           const turn = str(args.options.turn); if (turn && turn !== 'fixed' && turn !== 'follow') { out({ status: 'error', error: '--turn에는 fixed나 follow를 주세요.' }); return EXIT.ERROR; }
@@ -134,21 +142,17 @@ export async function main(argv: string[]): Promise<number> {
         out({ status: 'error', error: 'madirig motion list [묶음] 또는 madirig motion import <파일.bvh|.glb|.gltf>로 써 주세요.' }); return EXIT.ERROR;
       }
       case 'bundle': {
-        onlyOptions(args.options, ['out', 'candidate', 'motion']);
-        if (args.options.out === true) throw new Error('--out에 값을 주세요.');
         if (args.positional.length > 1) throw new Error('bundle은 한 번에 결과 폴더 하나만 묶어요. 여러 명을 한 장에 보려면 overview를 쓰세요.');
         return await cmdBundle(args.positional[0], { out: str(args.options.out), candidate: need(args.options, 'candidate'), motion: args.options.motion === true });
       }
       case 'overview':
-        onlyOptions(args.options, ['out']);
-        if (args.options.out === true) throw new Error('--out에 값을 주세요.');
         return await cmdOverview(args.positional, str(args.options.out));
       case 'handside':
-        return await cmdHandside(args.positional[0], str(args.options.axis) !== undefined ? num(args.options.axis, 270) : undefined);
+        return await cmdHandside(args.positional[0], need(args.options, 'axis'));
       case 'check':
         return await cmdCheck(args.positional[0], str(args.options.answers));
       case 'preview':
-        return await cmdPreview(args.positional[0], str(args.options.out), str(args.options.poses), num(args.options.width, 340), num(args.options.height, 440));
+        return await cmdPreview(args.positional[0], str(args.options.out), str(args.options.poses), need(args.options, 'width') ?? 340, need(args.options, 'height') ?? 440);
       case 'export':
         return await cmdExport(args.positional[0], str(args.options.format));
       case 'schema': {
