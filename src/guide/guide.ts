@@ -4,8 +4,9 @@ import { SYMMETRY_LIMIT } from '../solve/bodycheck.js';
 import { join, basename, extname } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { Raster, newRaster, blit, blendPixel, strokeCircle, strokeLine } from '../core/raster.js';
-import { PartPiece } from '../core/split.js';
+import { PartPiece, isNeutralKey } from '../core/split.js';
 import { Analysis, JointPick, Side } from '../core/assemble.js';
+import type { HandLandmarks } from '../core/landmarks.js';
 import { luma } from '../core/color.js';
 import { iGa, waGwa, eulReul } from '../core/ko.js';
 import { Solver, SolveResult, SolvedRig, jointKo, partKo } from '../solve/solve.js';
@@ -75,6 +76,31 @@ function markEnd(piece: PartPiece, pivot: [number, number], radius: number): { i
   return { image: img, empty: inside ? empty / inside : 0, lacking };
 }
 
+/**
+ * 반대쪽 손으로 그려진 손에 표시한다. 손목에서 손끝으로 가는 축을 가운데 두고 손을 접어 겹쳤을 때,
+ * 지금 한쪽에만 튀어나온 곳(빨강, 대개 엄지)과 같은 면을 그대로 두고 반대쪽 손으로 그리면 튀어나올 곳(파랑)을 칠한다.
+ */
+export function markHand(piece: PartPiece, lm: HandLandmarks): { image: Raster; now: number; want: number } {
+  const p = lm.profile, m = Math.max(16, Math.round(p.L * 0.15)), W = piece.box.w + m * 2, H = piece.box.h + m * 2;
+  const img = newRaster(W, H, [52, 55, 70, 255]);
+  blit(img, piece.image, m, m);
+  // 접는 축은 손목 그루터기의 가운데를 지난다. 무게중심은 엄지 쪽으로 끌려가 있다.
+  const c = lm.wrist[0], off = (c.x - p.cx) * p.vx + (c.y - p.cy) * p.vy;
+  let now = 0, want = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const sx = x + 0.5 - m + piece.box.x, sy = y + 0.5 - m + piece.box.y, d = (sx - p.cx) * p.vx + (sy - p.cy) * p.vy - off;
+    const here = maskAt(piece, sx, sy), there = maskAt(piece, sx - 2 * d * p.vx, sy - 2 * d * p.vy);
+    if (here && !there) { now++; blendPixel(img, x, y, 255, 40, 40, 0.6); } else if (!here && there) { want++; blendPixel(img, x, y, 70, 150, 255, 0.75); }
+  }
+  const x0 = c.x - piece.box.x + m, y0 = c.y - piece.box.y + m, w = Math.max(2, Math.round(p.L / 60)), white: [number, number, number, number] = [255, 255, 255, 240];
+  strokeCircle(img, x0, y0, lm.wristWidth / 2, w, white, w * 4);
+  // 손목에서 손끝으로 가는 화살표.
+  const len = p.L * 0.7, x1 = x0 + lm.dir[0] * len, y1 = y0 + lm.dir[1] * len, head = Math.max(8, p.L * 0.08);
+  strokeLine(img, x0, y0, x1, y1, w, white);
+  for (const s of [1, -1]) strokeLine(img, x1, y1, x1 - (lm.dir[0] + s * lm.dir[1] * 0.7) * head, y1 - (lm.dir[1] - s * lm.dir[0] * 0.7) * head, w, white);
+  return { image: img, now, want };
+}
+
 /** 관절 둘레의 밝은(외곽선이 아닌) 픽셀 평균색. */
 function colourNear(piece: PartPiece, at: [number, number], radius: number): string {
   let r = 0, g = 0, b = 0, n = 0;
@@ -132,7 +158,8 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   if (a.refPath) { refRel = `참조/${basename(a.refPath, extname(a.refPath))}${extname(a.refPath)}`; await put(refRel, await readFile(a.refPath)); }
   // 거의 순색이면 순색으로 적는다 (#FF01FE → #FF00FF).
   const snap = (v: number): number => (v >= 248 ? 255 : v <= 7 ? 0 : v);
-  const keyHex = a.key ? `#${a.key.map(v => snap(v).toString(16).padStart(2, '0')).join('').toUpperCase()}` : null;
+  // 흰색 같은 무채색 배경은 흰 옷과 구별되지 않으니, 다시 받을 때는 자홍으로 받는다.
+  const keyHex = a.key && !isNeutralKey(a.key) ? `#${a.key.map(v => snap(v).toString(16).padStart(2, '0')).join('').toUpperCase()}` : null;
   const outSpec = `출력: 이 파츠 한 개만 그린 그림 한 장. 배경은 ${keyHex ? `순수한 단색 ${keyHex}` : '순수한 단색 #FF00FF'} (그라데이션, 그림자, 바닥 없음). 파츠 둘레에 여백을 20px 이상 두고, 글자나 표시선, 점선 원은 그리지 마세요.`;
 
   const items: Item[] = [];
@@ -297,13 +324,19 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     const armKo = side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)';
     const want = side === 'R' ? '오른손' : '왼손', isKo = h.is === 'left' ? '왼손' : '오른손';
     const now = await putPart('지금', h.part), arm = await putPart('참조', armName), oth = await putPart('참조', otherHand);
+    // 어디가 틀렸는지 그림으로도 보인다. 이름만 바뀐 손도 그 파츠의 그림에서 잰 값을 쓴다.
+    const lm = a.analysis.hand[side], info = a.analysis.parts.get(h.part);
+    let markedRel: string | undefined;
+    if (lm && info && !a.analysis.shared.has(h.part)) { markedRel = `지금/${h.part}_표시.png`; await put(markedRel, await pngBuffer(markHand(info.piece, lm).image)); }
     items.push({
       n: items.length + 1, part: h.part, other: armName, joint: `wrist_${side}`, code: 'HAND_WRONG_SIDE', title: `${isKo}으로 그려져 있는데 ${armKo}에 붙는 손이라 ${want}이어야 해요`,
       where: `${partKo(h.part)} 파츠(\`${h.part}\`, 번호 ${h.id}). ${armKo} 끝에 붙어요.`,
       why: `${h.by === 'model' ? '손 인식 모델이 이 파츠를' : h.by === 'model+answer' ? '손 인식 모델과 눈 확인 답이 모두 이 파츠를' : h.by === 'human' ? '사람이 직접 보고 이 파츠가' : '눈 확인에서 이 파츠가'} ${isKo}이라고 ${h.by === 'model' || h.by === 'model+answer' ? '판정했어요' : '답했어요'}. ${armKo}에는 ${want}이 붙어야 해서, 지금은 손이 뒤집혀 보여요 (손등이 보일 자리에 손바닥이 보이거나 엄지가 반대쪽에 있어요). 두 손을 바꿔 붙여도 안 맞는 경우라 리그에서 그림을 뒤집어 때우지 않았어요.`,
-      files: [now, arm, oth, refRel].filter((x): x is string => !!x), save: `${h.part}.png`,
+      files: [now, markedRel, arm, oth, refRel].filter((x): x is string => !!x), save: `${h.part}.png`,
+      marked: markedRel, markedNote: `흰 점선 원이 손목, 화살표가 손끝 쪽. 빨강은 지금 한쪽에만 튀어나온 곳(대개 엄지), 파랑은 손바닥이나 손등이 지금과 같은 면으로 보이게 ${want}을 그렸을 때 튀어나올 곳. 보이는 면을 바꿔 그리면 엄지는 빨강 쪽에 그대로 있어요`,
       prompt: [
         `첨부한 ${h.part}.png는 지금 쓰는 손 파츠입니다. ${isKo}으로 그려져 있는데, 이 손은 캐릭터의 ${side === 'R' ? '오른팔' : '왼팔'}(${armName}.png) 끝에 붙는 ${want}이어야 합니다.${oth ? ` ${otherHand}.png는 반대쪽 손이라 그대로 둡니다.` : ''}`,
+        ...(markedRel ? [`${h.part}_표시.png는 같은 손에 표시를 한 그림입니다. 흰 점선 원이 손목, 화살표가 손끝 쪽입니다. 빨간 곳은 지금 한쪽에만 튀어나온 곳(대개 엄지)입니다. 손바닥이나 손등이 지금과 같은 면으로 보이게 그린다면 엄지는 파란 곳에 와야 합니다. 보이는 면을 바꿔 그린다면 엄지는 빨간 쪽에 그대로 둡니다. 표시는 그림에 옮겨 그리지 마세요.`] : []),
         `${h.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 크기로 이 손 하나만 ${want}으로 다시 그려 주세요.`,
         '',
         `- 손 모양(편 손인지 주먹인지)과 손목이 놓인 방향은 ${h.part}.png와 같게 둡니다.`,

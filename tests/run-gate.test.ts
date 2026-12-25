@@ -51,6 +51,8 @@ test('해부학 사전 검수: 두 손이 모두 왼손이면 리깅하지 않�
   const md = await readFile(join(r.dir, stopped(r).fix_guide!.file), 'utf8');
   assert.match(md, /오른손으로 다시 그려/);
   assert.ok(await exists(join(r.dir, 'fix-guide', '지금', 'hand_R.png')));
+  assert.ok(await exists(join(r.dir, 'fix-guide', '지금', 'hand_R_표시.png')));
+  assert.match(md, /첨부 그림: [^\n]*hand_R_표시\.png/); assert.match(md, /!\[hand_R 표시\]/); assert.match(md, /빨간 곳은 지금 한쪽에만 튀어나온 곳/);
   assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /리깅하지 않음/);
 });
 
