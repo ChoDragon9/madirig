@@ -93,5 +93,13 @@ test('run: 흰 배경에 흰 소매인 시트와 기준 그림도 끝까지 가�
   assert.ok(r.report, JSON.stringify(r.out));
   assert.ok(!r.report!.problems.some(p => p.code === 'BG_LIKE_PART'), '할 일이 없는 알림은 문제로 세지 않는다');
   assert.equal(r.report!.notices.filter(p => p.code === 'BG_LIKE_PART').length, 2);
-  assert.equal(r.code, (await run({ whiteSleeves: true }, { noAsk: true })).code, '자홍 배경에서와 같은 결과');
+  // 흰 배경에서는 배경색 테(가10)를 살색이나 흰 옷과 가릴 수 없어 판정 못 함(종료 코드 6)이다. 그 밖에 남는 것은 자홍 배경과 같아야 한다.
+  const magenta = await run({ whiteSleeves: true }, { noAsk: true });
+  assert.equal(magenta.code, 5, '자홍 배경은 눈 확인만 남는다');
+  assert.equal(r.code, 6, '흰 배경은 가10을 재지 못한다');
+  type Line = { id: string; grade: string; pass: boolean; unjudged?: string };
+  const open = async (dir: string): Promise<Line[]> => (JSON.parse(await readFile(join(dir, 'candidates', '1', 'score.json'), 'utf8')) as { checks: Line[] }).checks.filter(l => !l.pass && l.grade !== 'info');
+  const white = await open(r.dir);
+  assert.deepEqual([...new Set(white.filter(l => l.unjudged).map(l => l.id))], ['가10'], '재지 못한 것은 가10뿐');
+  assert.deepEqual(white.filter(l => !l.unjudged).map(l => l.id), (await open(magenta.dir)).map(l => l.id), '그 밖에 남는 것은 같다');
 });
