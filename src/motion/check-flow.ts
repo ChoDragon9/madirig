@@ -9,7 +9,7 @@ import { MOTION_LIMITS as L, MOTION_MEASURES as Q } from './rules.js';
 /** 프레임마다 쓰러졌는지 (누웠거나 주저앉았는지). */
 export function fallen(cx: CheckContext, p: Probe): boolean[] {
   const rest = cx.player.bonePoint('hip', cx.player.restWorld)[1], sub = p.fine.sub;
-  return p.frames.low.map((_, f) => Math.abs(p.fine.turns[f * sub].hip ?? 0) >= Q.standLean.value || p.fine.joints[f * sub].hip[1] >= rest * Q.standHip.value);
+  return p.frames.low.map((_, f) => Math.abs(normDeg(p.fine.turns[f * sub].hip ?? 0)) >= Q.standLean.value || p.fine.joints[f * sub].hip[1] >= rest * Q.standHip.value);
 }
 /** 프레임마다 멈춘 자세인지: 관절이 모두 느린 때가 stillTime 넘게 이어진 곳. */
 export function stillFrames(p: Probe): boolean[] {
@@ -29,9 +29,9 @@ export function checkBalance(cx: CheckContext, p: Probe, out: Lines): void {
     out.put('아3', t < L.floatTime.value, 'warn', t, t ? `바닥에 닿은 곳 없이 떠 있은 가장 긴 시간 ${t.toFixed(2)}초, 가장 높을 때 키의 ${pct(high)}` : '바닥에서 떨어지지 않음', ['float', 'floatTime'], t >= L.floatTime.value ? `${Math.round(air[0] / fine.sub)}프레임부터` : '');
   }
   // 아4: 쓰러져 멈춘 몸이 바닥에 닿아 있는지. 팔은 세지 않고, 누운 몸이면 발도 세지 않는다.
-  if (!down.some(Boolean)) return;
+  if (!down.some(Boolean)) { if (clip.hold) out.note('아4', '재지 않음: 끝까지 누운 때가 없음'); return; }
   // 누운 것이 아니라 발로 딛고 쪼그려 앉은 자세는 발이 닿아 있으면 된다.
-  let gap = -1e9, when = 0, seen = 0; down.forEach((q, f) => { if (!q || !(still[f] || (!clip.loop && f === down.length - 1))) return; seen++; const lying = Math.abs(fine.turns[f * fine.sub].hip ?? 0) >= Q.standLean.value, d = -(lying ? frames.low[f].body.d : Math.max(frames.low[f].body.d, frames.low[f].foot.d)); if (d > gap) { gap = d; when = f; } });
+  let gap = -1e9, when = 0, seen = 0; down.forEach((q, f) => { if (!q || !(still[f] || (!clip.loop && f === down.length - 1))) return; seen++; const lying = Math.abs(normDeg(fine.turns[f * fine.sub].hip ?? 0)) >= Q.standLean.value, d = -(lying ? frames.low[f].body.d : Math.max(frames.low[f].body.d, frames.low[f].foot.d)); if (d > gap) { gap = d; when = f; } });
   const again = clip.loop && down.some(q => !q);
   if (!seen && !again) out.note('아4', '재지 않음: 쓰러져 멈춘 때가 없음');
   else out.put('아4', !again && gap <= L.lieGap.value, 'warn', Math.max(0, gap), again ? '쓰러졌다가 되풀이하면서 저절로 다시 일어섬' : `쓰러져 멈춘 몸과 바닥 사이가 키의 ${pct(Math.max(0, gap))}`, again ? [] : ['lieGap'], again ? '' : gap > L.lieGap.value ? `${when}프레임` : '');
@@ -62,13 +62,14 @@ export function checkFlow(cx: CheckContext, p: Probe, out: Lines): void {
   out.put('자2', worst <= 1, 'warn', worst, `튀었다 돌아온 각도 ${deg(jump, jumpAt, L.jumpFast.value, L.jump.value, /^(weapon_|arm_._lo|hand_|leg_._lo|foot_)/)}도, 1/30초 만에 돈 각도 ${deg(snap, snapAt, L.snapArm.value, L.snap.value, /^arm/)}도, 옮겨간 거리 키의 ${pct(slip)}`, ['jump', 'jumpFast', 'snap', 'snapArm', 'snapMove'], worst <= 1 ? '' : worst === jump ? jumpAt : worst === snap ? snapAt : slipAt);
   // 자3: 이음매의 한 걸음을 안쪽의 가장 큰 한 걸음과 견준다. 관절과 무기 끝이 옮겨간 거리로 잰다.
   if (clip.loop) {
-    const names = JOINTS.filter(j => fine.joints[0][j]), tips = frames.world.map(w => (cx.rig.weapons ?? []).map(q => cx.player.bonePoint(q.bone, w, q.reach)));
-    const move = (f: number): { v: number; b: string } => { const g = (f + 1) % n, A = fine.joints[f * sub], B = fine.joints[g * sub]; let v = 0, b = ''; for (const j of names) { const q = Math.hypot(B[j][0] - A[j][0], B[j][1] - A[j][1]); if (q > v) { v = q; b = j; } } tips[f].forEach((t, i) => { const q = Math.hypot(tips[g][i][0] - t[0], tips[g][i][1] - t[1]); if (q > v) { v = q; b = cx.rig.weapons![i].bone; } }); return { v, b }; };
-    let most = 0; for (let f = 0; f < n - 1; f++) most = Math.max(most, move(f).v); const s = move(n - 1), r = s.v / Math.max(most, H * L.soleGap.value);
-    out.put('자3', r <= L.seam.value, 'warn', r, `이음매의 한 걸음이 동작 안에서 가장 큰 한 걸음의 ${r.toFixed(2)}배`, ['seam'], r > L.seam.value ? `${s.b} 이음매` : '');
+    // 관절과 무기 끝마다 따로 견준다. 한꺼번에 가장 큰 걸음과 견주면, 빨리 옮기는 발 하나가 다른 곳의 덜컥임을 가린다. 거의 안 움직이는 곳은 뺀다.
+    const names = JOINTS.filter(j => fine.joints[0][j]), arms = cx.rig.weapons ?? [], spot = frames.world.map((w, f) => [...names.map(j => fine.joints[f * sub][j]), ...arms.map(q => cx.player.bonePoint(q.bone, w, q.reach))]), label = [...names, ...arms.map(q => q.bone)];
+    const step = (i: number, f: number): number => { const A = spot[f][i], B = spot[(f + 1) % n][i]; return Math.hypot(B[0] - A[0], B[1] - A[1]); };
+    let r = 0, who = ''; label.forEach((b, i) => { let most = 0; for (let f = 0; f < n - 1; f++) most = Math.max(most, step(i, f)); const v = step(i, n - 1) / Math.max(most, H * Q.seamMove.value); if (v > r) { r = v; who = b; } });
+    out.put('자3', r <= L.seam.value, 'warn', r, `이음매의 한 걸음이 같은 곳의 가장 큰 한 걸음의 ${r.toFixed(2)}배`, ['seam'], r > L.seam.value ? `${who} 이음매` : '');
   }
-  // 라2: 뒤집힌 삼각형. 여러 각도의 엄한 검사는 리깅 쪽에 있고, 여기서는 이 동작이 실제로 쓴 자세만 본다.
-  const w = frames.fold.map((q, f) => ({ ...q, f })).reduce((a, b) => (b.share > a.share ? b : a)), many = Math.max(...frames.fold.map(q => q.count));
-  out.put('라2', w.share <= L.fold.value, 'warn', w.share, `뒤집힌 삼각형이 파츠 넓이의 ${pct(w.share)}, 가장 많을 때 ${many}개`, ['fold'], w.share > L.fold.value ? `${w.part} ${w.f}프레임` : '');
+  // 라2: 뒤집힌 삼각형. 몸의 관절 밖에는 하나도 없어야 한다 (오류). 관절 안쪽은 바르게 굽혀도 조금 겹치고 천은 접히므로, 넓이로 보고 알리기만 한다.
+  const most = (k: 'body' | 'soft') => frames.fold.map((q, f) => ({ ...q[k], f })).reduce((x, y) => (y.share > x.share ? y : x)), out1 = frames.fold.map((q, f) => ({ ...q.away, f })).reduce((x, y) => (y.count > x.count ? y : x)), fb = most('body'), fs = most('soft'), w = fb.share > fs.share ? fb : fs, hard = out1.count > L.foldBody.value;
+  out.put('라2', !hard && w.share <= L.fold.value, hard ? 'error' : 'warn', hard ? out1.count : w.share, `관절 밖에서 뒤집힌 몸의 삼각형 ${out1.count}개, 관절 안쪽은 넓이의 ${pct(fb.share)}, 천과 무기는 ${pct(fs.share)}`, hard ? ['foldBody'] : ['fold'], hard ? `${out1.part} ${out1.f}프레임` : w.share > L.fold.value ? `${w.part} ${w.f}프레임` : '');
 }
 export { SIDES };

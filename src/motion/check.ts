@@ -2,13 +2,14 @@
 import { Raster } from '../core/raster.js';
 import { CharacterData } from '../player/actor.js';
 import { RigClip } from '../player/clip.js';
+import { normDeg } from '../player/rig.js';
 import { checkAct } from './check-act.js';
 import { checkBalance, checkFlow } from './check-flow.js';
 import { checkGait, checkGround } from './check-gait.js';
 import { checkPose } from './check-pose.js';
 import { atlasMismatch, checkJoining, exportShift, standings } from './check-set.js';
 import type { FitResult } from './fit.js';
-import { Lines } from './lines.js';
+import { Lines, pct } from './lines.js';
 import { CheckContext, probeClip } from './probe.js';
 import { CheckLine, MOTION_LIMITS, MOTION_MEASURES } from './rules.js';
 
@@ -20,13 +21,17 @@ export const openLines = (checks: CheckLine[]): CheckLine[] => checks.filter(c =
 export const resultOf = (checks: CheckLine[]): MotionResult => { const o = openLines(checks); return o.some(c => c.grade === 'error') ? 'fail' : o.some(c => c.grade !== 'info') ? 'look' : 'pass'; };
 
 /** 동작 하나를 끝까지 재생하면서 잰다. fit은 맞추기가 남긴 것(자르기 전의 동작). 없으면 받은 동작에 대한 검사는 재지 못했다고 적는다. */
-export function checkClip(cx: CheckContext, clip: RigClip, fit?: Pick<FitResult, 'asked' | 'stats'>): MotionReport {
+export function checkClip(cx: CheckContext, clip: RigClip, fit?: Pick<FitResult, 'asked' | 'stats' | 'knee'>): MotionReport {
   const p = probeClip(cx, clip), out = new Lines(clip.allow);
   checkPose(cx, p, out, fit); checkGait(cx, p, out); checkGround(cx, p, out); checkBalance(cx, p, out); checkFlow(cx, p, out); checkAct(cx, p, out);
+  // 맞추기가 바로잡은 것 가운데 받은 동작의 잘못일 수 있는 것을 알린다. 각도가 180도를 넘어가며 적힌 것은 흔한 적는 법이라 숫자만 적는다.
+  const got = fit?.stats;
+  if (got?.leaps) out.note('마3', `받은 동작의 ${got.leaps.channel}이 한 프레임에 ${got.leaps.deg.toFixed(0)}도 건너뛰어, 가까운 길 ${Math.abs(normDeg(got.leaps.deg)).toFixed(0)}도로 이음`, got.leaps.deg, false, `${got.leaps.channel} ${got.leaps.f}프레임`);
+  if (clip.loop && !clip.speed && got?.fixed && got.fixed.slide > MOTION_LIMITS.slideTotal.value) out.put('사13', false, 'warn', got.fixed.slide, `제자리 동작인데 받은 동작의 디딘 발이 키의 ${pct(got.fixed.slide)} 밀려서 붙들었음`, ['slideTotal'], got.fixed.at);
   return { name: clip.name, ...(clip.title ? { title: clip.title } : {}), result: resultOf(out.list), checks: out.list };
 }
 
-export interface Fitted extends Pick<FitResult, 'clip' | 'asked' | 'stats'> {}
+export interface Fitted extends Pick<FitResult, 'clip' | 'asked' | 'stats' | 'knee'> {}
 export interface SetReport { motions: MotionReport[]; /** 동작 하나가 아니라 전체에 대한 줄. */ whole: CheckLine[]; result: MotionResult }
 
 /** 동작 묶음 전체를 검사한다: 하나씩 재고, 이어질 때를 재고, 내보낸 파일을 다시 읽어 견준다. */

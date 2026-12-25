@@ -28,6 +28,8 @@ export function guessStyle(rig: Rig): { style: string; why: string } {
 export function motionsOf(x: unknown, where: string): Motion[] {
   const list = (x as MotionSet)?.format === 'madirig-motions-1' ? (x as MotionSet).motions : Array.isArray(x) ? x as Motion[] : [x as Motion];
   for (const m of list) { const e = validateMotion(m); if (e.length) throw new Error(`${where}의 동작 ${(m as Motion)?.name ?? ''}을 쓸 수 없어요: ${e.slice(0, 3).join(' ')}`); }
+  // 한 파일에 같은 이름이 둘이면 하나는 말없이 사라진다. 어느 것인지 사람이 정해야 한다.
+  const twice = list.map(m => m.name).filter((n, i, a) => a.indexOf(n) !== i); if (twice.length) throw new Error(`${where}에 같은 이름의 동작이 둘 있어요: ${[...new Set(twice)].join(', ')}. 이름을 바꾸거나 하나를 빼 주세요.`);
   return list;
 }
 

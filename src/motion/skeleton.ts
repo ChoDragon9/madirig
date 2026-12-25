@@ -134,6 +134,8 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
   const ch: Partial<Record<Channel, number[]>> = {}, put = (k: Channel, v: number): void => { (ch[k] ??= []).push(v); };
   const travel = dot(go, fwd) / legLen, moves = Math.abs(travel) > (loop ? 0.35 : 0.6);
   const x0 = dot(p(W[0], 'hips'), fwd), keep: Record<string, number> = {};
+  // 원래 무릎의 각도: 허벅지와 정강이 사이를 몸의 옆축 둘레로 잰다. 굽히면 +, 앞으로 꺾이면 -.
+  const knee: Record<Side, number[]> = { R: [], L: [] };
   let hidden = 0, seen = 0;
   const along = (f: number): number => { if (!moves) return 0; const t = f / frames; return travel * (loop ? t : t * t * (3 - 2 * t)); };
   // 처음에 선 자리: 골반이 두 발의 가운데에 온다고 보고, 고관절 바로 아래를 0으로 한다.
@@ -148,6 +150,7 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
       put(`arm_${s}_up`, ang(`shoulder_${s}`, `elbow_${s}`)); put(`arm_${s}_lo`, ang(`elbow_${s}`, `wrist_${s}`)); put(`hand_${s}`, 0);
       // 쥔 무기는 새끼손가락 쪽에서 집게손가락 쪽으로 뻗는다.
       if (J[`index_${s}`] !== undefined && J[`pinky_${s}`] !== undefined && J[`index_${s}`] !== J[`pinky_${s}`]) put(`weapon_${s}`, ang(`pinky_${s}`, `index_${s}`));
+      const t = unit(sub(p(w, `knee_${s}`), p(w, `hip_${s}`))), c2 = unit(sub(p(w, `ankle_${s}`), p(w, `knee_${s}`))), ax = cross(t, c2), bend = Math.atan2(len(ax), dot(t, c2)) / D; knee[s].push(bend < 0.5 ? 0 : bend * dot(unit(ax), cross(up, face[f])));
       const a = p(w, `ankle_${s}`); put(`ankle_${s}.x`, dot(sub(a, hips), F) / legLen + hx - wrap * f / frames); put(`ankle_${s}.y`, -(dot(a, up) - ground) / legLen);
       put(`foot_${s}`, J[`toe_${s}`] !== undefined ? norm(ang(`ankle_${s}`, `toe_${s}`) - restDir(`ankle_${s}`, `toe_${s}`)) : 0);
     }
@@ -176,6 +179,6 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
   const name = o.name ?? (c.name.replace(/[^\w가-힣-]+/g, '_').replace(/^_+|_+$/g, '') || 'motion');
   return roundMotion({
     format: MOTION_FORMAT, name, ...(o.title ? { title: o.title } : {}), fps, frames, loop, ...(stride ? { stride: Math.round(stride * 1000) / 1000 } : {}), ...(!loop && moves ? { travel: Math.round(travel * 1000) / 1000, path: Array.from({ length: frames + 1 }, (_, f) => Math.round(along(f) * 1000) / 1000) } : {}),
-    ...(events.length ? { events } : {}), ch, ...(o.source ? { source: o.source } : {}), ...(notes.length ? { notes } : {}),
+    ...(events.length ? { events } : {}), ch, knee, ...(o.source ? { source: o.source } : {}), ...(notes.length ? { notes } : {}),
   });
 }

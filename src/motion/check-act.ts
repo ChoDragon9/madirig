@@ -26,15 +26,19 @@ export function checkAct(cx: CheckContext, p: Probe, out: Lines): void {
   }
   // 차3: 손잡이가 손 그림 안에 있고, 움직이는 동안 손안의 같은 자리에 있는지.
   const px = H / Q.view.value;
+  // 손이 아니라 팔 뼈에 붙은 무기는 손목을 꺾는 순간 손에서 벗어난다. setup.json의 weapons에 적지 않고 place로 붙였을 때 생긴다.
+  for (const q of rig.parts) if (/^arm_[RL]_(up|lo)$/.test(q.bone) && !/^arm_[RL]$/.test(q.name) && WEAPON_NAME.test(q.name)) out.put('차3', false, 'warn', 0, `${q.name}가 손이 아니라 ${q.bone} 뼈를 따라 움직임. 손에 쥔 무기면 setup.json의 weapons에 적어 주세요`, ['grip'], q.name);
   for (const w of rig.weapons ?? []) {
     const hand = rig.parts.find(q => q.name === `hand_${w.hand}`), hi = player.index.get(`hand_${w.hand}`), im = images(cx, `hand_${w.hand}`); if (!hand || hi === undefined || !im) { out.note('차3', `재지 못함: ${w.part}을 쥔 손 그림이 없음`); continue; }
-    const g = player.bonePoint(w.bone, player.restWorld), off = nearInk(hand, im, g, px * 6) / px, first = apply(invert(player.restWorld[hi]), g[0], g[1]);
+    const own = rig.parts.find(q => q.name === w.part), oi = images(cx, w.part), g = player.bonePoint(w.bone, player.restWorld), bare = own && oi ? nearInk(own, oi, g, px * 6) / px : 0, out1 = nearInk(hand, im, g, px * 6) / px, off = Math.max(out1, bare), first = apply(invert(player.restWorld[hi]), g[0], g[1]);
     let slip = 0, at = 0; frames.world.forEach((m, f) => { const q = player.bonePoint(w.bone, m), v = apply(invert(m[hi]), q[0], q[1]), d = Math.hypot(v[0] - first[0], v[1] - first[1]) / px; if (d > slip) { slip = d; at = f; } });
-    const v = Math.max(off, slip); out.put('차3', v <= L.grip.value, 'warn', v, off > L.grip.value ? `${w.part}의 손잡이가 손 그림에서 ${off >= 6 ? '6px 넘게' : `${off.toFixed(1)}px`} 벗어남` : `${w.part}의 손잡이가 손안에서 ${slip.toFixed(1)}px 옮겨감`, ['grip'], v > L.grip.value ? (off > L.grip.value ? w.part : `${w.part} ${at}프레임`) : '');
+    const v = Math.max(off, slip); out.put('차3', v <= L.grip.value, 'warn', v, off > L.grip.value ? `${bare > out1 ? `쥔 자리가 ${w.part}의 그림에서` : `${w.part}의 손잡이가 손 그림에서`} ${off >= 6 ? '6px 넘게' : `${off.toFixed(1)}px`} 벗어남` : `${w.part}의 손잡이가 손안에서 ${slip.toFixed(1)}px 옮겨감`, ['grip'], v > L.grip.value ? (off > L.grip.value ? w.part : `${w.part} ${at}프레임`) : '');
     // 주먹 안에서 돈 각도는 근거를 찾지 못해 숫자만 적는다.
     let spin = 0, sat = 0; (clip.rot[w.bone] ?? []).forEach((q, f) => { if (Math.abs(normDeg(q)) > spin) { spin = Math.abs(normDeg(q)); sat = f; } }); if (spin > 0.5) out.note('차3', `${w.part}가 쥔 손 안에서 기본 자세보다 가장 크게 ${spin.toFixed(0)}도 돎 (기준 없음, 잰 값만)`, spin, false, `${w.bone} ${sat}프레임`);
   }
 }
+/** 이름으로 알 수 있는 무기. */
+const WEAPON_NAME = /sword|blade|spear|lance|staff|rod|wand|hammer|mace|axe|bow|dagger|knife|gun|shield|fan|weapon|whip|scythe|katana|칼|검|창|지팡이|망치|도끼|활|방패|부채|무기/i;
 const images = (cx: CheckContext, n: string) => cx.images.get(n);
 /** 점에서 파츠의 그려진 부분까지의 거리 (리그 px). far보다 멀면 far. */
 function nearInk(part: CheckContext['rig']['parts'][number], im: Parameters<typeof alphaAt>[0], g: [number, number], far: number): number {

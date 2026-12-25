@@ -62,6 +62,7 @@ export const SCHEMAS: Record<string, unknown> = {
     fields: {
       name: '동작 이름', fps: '초당 장수', frames: '마지막 프레임 번호', loop: '반복하는지', hold: '끝난 자세로 멈추는지', stride: '한 바퀴에 나아가는 거리 (걷기, 달리기)', travel: '동작하는 동안 나아가는 거리 (돌진, 내딛는 공격)', path: '프레임마다 거기까지 나아간 거리 (frames+1개). 없으면 두 발을 든 동안 나아간다',
       events: '[{f, name}]. 때리는 순간은 hit, 던질 때 throw, 받을 때 catch', face: '[[프레임, 표정 이름]]', plant: '{R: [[처음, 끝]], L: [[처음, 끝]]}. 발이 바닥을 디딘 프레임. 없으면 발의 높이와 움직임으로 어림한다',
+      knee: '{R: [도], L: [도]}. 가져온 원래 동작의 무릎 (곧으면 0, 굽히면 +). motion import가 적고 검사만 읽는다',
       allow: '[{rule, why}]. 일부러 한 과장. 까닭을 적은 것만 검사가 봐주고 결과에 목록으로 남는다. rule: float(두 발이 뜸), stretch(팔다리를 늘림), limp(다리를 젊), spin(한 바퀴 돌림), kick(무릎을 펴고 높이 참), quick(준비 없이 때림), cover(얼굴을 가림), release(무기를 손에서 놓음)',
       ch: '{채널: [값]}. 반복이면 frames개, 아니면 frames+1개. 채널: hip.x, hip.y, hip, chest, head(선 자세에서 돈 각도), arm_R_up, arm_R_lo, arm_L_up, arm_L_lo(팔이 가리키는 방향), hand_R, hand_L(손목이 꺾인 각도), weapon_R, weapon_L(무기 끝이 가리키는 방향), ankle_R.x, ankle_R.y, ankle_L.x, ankle_L.y(고관절 아래에서 앞으로, 디딘 높이에서), foot_R, foot_L(발바닥이 기운 각도)',
     },

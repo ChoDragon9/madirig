@@ -21,7 +21,8 @@ export interface CheckContext {
   /** 얼굴 살갗 점. */
   face: SolidPoints | null;
   /** 파츠마다 그림이 있는 삼각형 번호와 기본 자세 넓이. */
-  drawn: Map<string, { tris: number[]; area: number; signs: Int8Array }>;
+  /** 그림이 있는 삼각형. away는 관절에서 떨어진 것: 관절 안쪽은 바르게 굽혀도 겹치므로, 몸의 뒤집힘은 관절 밖에서만 하나도 없어야 한다. */
+  drawn: Map<string, { tris: number[]; area: number; signs: Int8Array; away: Uint8Array }>;
   /** 기본 자세에서 팔다리 마디의 방향. */
   dirs: Record<string, number>;
   partAt: Map<string, DrawPart>;
@@ -61,6 +62,17 @@ function innerPoints(img: Raster, want = 70): Array<[number, number]> {
   return out;
 }
 
+/** 파츠 안에서 두 뼈가 섞이는 관절과 그 둘레. 둘레는 섞인 점 열에 아홉이 드는 거리라, 엉뚱한 곳에 섞인 점 몇 개가 넓히지 못한다. */
+export function jointZones(p: RigPart, player: RigPlayer): Array<{ x: number; y: number; r: number }> {
+  const near = new Map<string, number[]>(), at = new Map<string, [number, number]>();
+  p.weights.forEach((w, i) => {
+    if (w.length < 4 || w.filter((_, k) => k % 2 === 1).some(v => v > 0.99)) return;
+    let best = Infinity, name = ''; for (let k = 0; k < w.length; k += 2) { const b = player.rig.bones[w[k]].name; if (!at.has(b)) at.set(b, player.bonePoint(b, player.restWorld)); const q = at.get(b)!, d = Math.hypot(p.vertices[i * 2] - q[0], p.vertices[i * 2 + 1] - q[1]); if (d < best) { best = d; name = b; } }
+    near.set(name, [...(near.get(name) ?? []), best]);
+  });
+  return [...near].filter(([, d]) => d.length >= 4).map(([b, d]) => { d.sort((x, y) => x - y); return { x: at.get(b)![0], y: at.get(b)![1], r: d[Math.floor((d.length - 1) * 0.9)] * 1.15 }; });
+}
+
 export function checkContext(rig: Rig, character: Character, solids: Solids, images: Map<string, Raster>, ground: Record<Side, number>): CheckContext {
   const player = new RigPlayer(rig), head = rig.parts.find(p => p.name === 'head'), him = images.get('head'), at = (b: string): [number, number] => player.bonePoint(b, player.restWorld);
   const drawn: CheckContext['drawn'] = new Map();
@@ -72,7 +84,8 @@ export function checkContext(rig: Rig, character: Character, solids: Solids, ima
       let n = 0; for (const [w1, w2] of [[1 / 3, 1 / 3], [0.6, 0.2], [0.2, 0.6], [0.2, 0.2]]) { const w0 = 1 - w1 - w2; if (alphaAt(im, p.uvs[a * 2] * w0 + p.uvs[b * 2] * w1 + p.uvs[c * 2] * w2, p.uvs[a * 2 + 1] * w0 + p.uvs[b * 2 + 1] * w1 + p.uvs[c * 2 + 1] * w2) >= 128) n++; }
       if (n >= 2) { tris.push(i / 3); area += Math.abs(s) / 2; }
     }
-    drawn.set(p.name, { tris, area, signs });
+    const pts = jointZones(p, player), away = Uint8Array.from(tris, t => { const [a, b, c] = [0, 1, 2].map(k => p.triangles[t * 3 + k]), x = (p.vertices[a * 2] + p.vertices[b * 2] + p.vertices[c * 2]) / 3, y = (p.vertices[a * 2 + 1] + p.vertices[b * 2 + 1] + p.vertices[c * 2 + 1]) / 3; return pts.some(z => Math.hypot(x - z.x, y - z.y) <= z.r) ? 0 : 1; });
+    drawn.set(p.name, { tris, area, signs, away });
   }
   const slot = new Map(rig.slots.map((s, i) => [s, i])), springBones = new Set((rig.springs ?? []).flatMap(s => s.bones));
   const under = (b: string, top: string): boolean => { for (let q: string | null = b; q; q = rig.bones[player.index.get(q)!].parent) if (q === top) return true; return false; };
@@ -109,7 +122,8 @@ export interface Frames {
   low: Array<Record<'foot' | 'body' | 'arm' | 'soft', { d: number; part: string }>>;
   /** 바닥에 닿은 곳의 왼쪽 끝과 오른쪽 끝 (닿은 곳이 없으면 null), 무게중심의 x. */
   touch: Array<P2 | null>; com: number[];
-  fold: Array<{ share: number; count: number; part: string }>;
+  /** 뒤집힌 삼각형: 몸과 천에서 넓이의 몫이 가장 큰 파츠, 관절 밖에서 뒤집힌 몸의 삼각형. */
+  fold: Array<{ body: { share: number; part: string }; soft: { share: number; part: string }; away: { count: number; part: string } }>;
   face: number[];
 }
 export interface Probe { clip: RigClip; /** 서로 다른 프레임 수. */ n: number; H: number; fine: Fine; frames: Frames }
@@ -131,7 +145,7 @@ export function probeClip(cx: CheckContext, clip: RigClip): Probe {
     const soles = Object.fromEntries(SIDES.map(s => { const o = solids.sole[s]; return [s, o ? { heel: moveWith(player, w, `foot_${s}`, o.heel), toe: moveWith(player, w, `foot_${s}`, o.toe) } : null]; })) as Fine['soles'][number]; fine.soles.push(soles);
     if (i % sub) continue;
     fr.world.push(w.map(m => [...m] as Mat));
-    const low: Frames['low'][number] = { foot: { d: -1e9, part: '' }, body: { d: -1e9, part: '' }, arm: { d: -1e9, part: '' }, soft: { d: -1e9, part: '' } }; let x0 = 1e9, x1 = -1e9, fold = { share: 0, count: 0, part: '' };
+    const low: Frames['low'][number] = { foot: { d: -1e9, part: '' }, body: { d: -1e9, part: '' }, arm: { d: -1e9, part: '' }, soft: { d: -1e9, part: '' } }; let x0 = 1e9, x1 = -1e9, fold: Frames['fold'][number] = { body: { share: 0, part: '' }, soft: { share: 0, part: '' }, away: { count: 0, part: '' } };
     for (const [name, o] of solids.outline) {
       const p = partAt.get(name); if (!p) continue;
       const v = a.positions.subarray(p.vertexStart * 2, (p.vertexStart + p.vertexCount) * 2), leg = /^leg_([RL])$/.exec(name)?.[1] as Side | undefined, arm = /^(arm_|hand_)/.test(name) || cx.held.has(name);
@@ -141,8 +155,10 @@ export function probeClip(cx: CheckContext, clip: RigClip): Probe {
         if (kind !== 'soft' && !cx.held.has(name) && y > g - T) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
       }
       const d = cx.drawn.get(name), part = rig.parts.find(q => q.name === name)!; if (!d || !d.area) continue;
-      let bad = 0, cnt = 0; for (const t of d.tris) { const s = triCross(v, part.triangles[t * 3], part.triangles[t * 3 + 1], part.triangles[t * 3 + 2]); if (s * d.signs[t] < 0) { cnt++; bad += Math.abs(triCross(part.vertices, part.triangles[t * 3], part.triangles[t * 3 + 1], part.triangles[t * 3 + 2])) / 2; } }
-      if (bad / d.area > fold.share) fold = { share: bad / d.area, count: cnt, part: name };
+      const kind = /^(head|torso|arm_[RL]|hand_[RL]|leg_[RL])$/.test(name) ? 'body' : 'soft';
+      let bad = 0, out = 0; d.tris.forEach((t, i) => { const s = triCross(v, part.triangles[t * 3], part.triangles[t * 3 + 1], part.triangles[t * 3 + 2]); if (s * d.signs[t] < 0) { if (d.away[i]) out++; bad += Math.abs(triCross(part.vertices, part.triangles[t * 3], part.triangles[t * 3 + 1], part.triangles[t * 3 + 2])) / 2; } });
+      if (bad / d.area > fold[kind].share) fold[kind] = { share: bad / d.area, part: name };
+      if (kind === 'body' && out > fold.away.count) fold.away = { count: out, part: name };
     }
     // 발바닥 점은 윤곽에서 고른 점보다 정확하므로 디딘 곳에 넣는다.
     for (const s of SIDES) for (const k of ['heel', 'toe'] as const) { const q = soles[s]?.[k]; if (q && q[1] > cx.ground[s] - T) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); } }

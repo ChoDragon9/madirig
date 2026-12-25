@@ -3,7 +3,7 @@ import { Rig, RigPlayer, rigHeight, Pose, normDeg } from '../player/rig.js';
 import { RigClip } from '../player/clip.js';
 import { Motion, Channel, Side, SIDES, sampleCount, swapArms, swapLegs } from './format.js';
 import { footFloors, footPoints, Solids, SolidPoints, moveWith, solidAt } from './solid.js';
-import { MOTION_MEASURES } from './rules.js';
+import { MOTION_LIMITS, MOTION_MEASURES } from './rules.js';
 import { Turns } from './human.js';
 
 export interface FitOptions {
@@ -28,6 +28,10 @@ export interface FitStats {
   laid?: number;
   /** 바닥에 닿지 않게 팔이나 무기를 돌린 가장 큰 각도. */
   armFix: number;
+  /** 디딘 발을 받은 자리에서 옮긴 만큼 (키의 배): 디딘 동안 앞뒤로 밀리던 폭, 올린 높이, 내린 높이. ratio는 받은 발의 빠르기에 견준 걷는 빠르기 (1이면 맞음). */
+  fixed?: { slide: number; up: number; down: number; at: string; ratio?: number; /** 골반을 받은 높이에서 옮긴 만큼 (+는 내림). */ body: number };
+  /** 이웃한 키가 반 바퀴 넘게 벌어져 가까운 길로 이은 곳. */
+  leaps?: { channel: string; f: number; deg: number };
   /** 미끄러지지 않게 발을 붙들어 옮긴 가장 큰 거리 (키의 배). */
   pinned: number;
   /** 발을 들어 옮기도록 바꾼 걸음 수. */
@@ -38,9 +42,9 @@ export interface FitStats {
  * asked는 손대기 전에 동작이 시킨 자세다: 프레임마다 뼈가 기본 자세에서 (화면 기준) 더 돌아야 하는 각도. 관절 범위로 자르거나, 튄 것을 펴거나, 바닥에서 떼기 전의 값이다.
  * 검사가 받은 동작의 잘못을 볼 수 있게 따로 남긴다. 입힌 결과만 보면 잘라서 가려진 잘못이 보이지 않는다.
  */
-export interface FitResult { clip: RigClip; stats: FitStats; asked: Turns[] }
+export interface FitResult { clip: RigClip; stats: FitStats; asked: Turns[]; /** 가져온 원래 동작의 무릎 각도 (있으면). */ knee?: Motion['knee'] }
 
-const D = Math.PI / 180;
+const D = Math.PI / 180, CUT = MOTION_LIMITS.cut.value;
 /** 옮기는 발을 바닥에서 떼는 높이 (키의 배). 사람이 걸을 때 발끝은 바닥에서 평균 1.29cm 떠서 지나간다 (Winter 1992, Phys Ther 72(1)). 키 1.7m로 나누면 0.0076. */
 const CLEAR = 0.0085;
 const r2 = (v: number): number => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
@@ -155,7 +159,7 @@ export class Fitter {
         if (lim) {
           const c = cutNear(r, lim, near);
           stats.total++;
-          if (c.over > 0.5) { stats.clamped++; noteCut(bone, c.over, f); }
+          if (c.over > CUT) { stats.clamped++; noteCut(bone, c.over, f); }
           r = c.value;
         } else r = near + normDeg(r - near);
         rot[bone] = r; wd[bone] = base + r;
@@ -237,7 +241,7 @@ export class Fitter {
         const told = m.plant?.[s]; if (told) { planted[s] = ax[s].map((_, f) => told.some(([a, b]) => f >= a && f <= b)); continue; }
         planted[s] = ax[s].map((_, f) => !leap[f] && lowest(s, f).y > this.ground[s] - near);
         // 제자리 동작: 디딘 발이 몸 비율 때문에 살짝 뜬 것은 계속 디딘 것으로 본다. 들었다 내렸다 하지 않게.
-        if (!walking) for (const back of [false, true]) for (let i = 1; i < n; i++) { const f = back ? n - 1 - i : i, q = back ? f + 1 : f - 1; if (!leap[f] && planted[s][q] && Math.abs(ch('hip', f) ?? 0) < 35 && lowest(s, f).y > this.ground[s] - near * 1.75) planted[s][f] = true; }
+        if (!walking) for (const back of [false, true]) for (let i = 1; i < n; i++) { const f = back ? n - 1 - i : i, q = back ? f + 1 : f - 1; if (!leap[f] && planted[s][q] && Math.abs(normDeg(ch('hip', f) ?? 0)) < 35 && lowest(s, f).y > this.ground[s] - near * 1.75) planted[s][f] = true; }
         if (walking) {
           // 걷기와 달리기: 바닥 가까이 있어도 앞으로 옮기는 중이면 디딘 것이 아니다. 닿은 점이 몸이 나아가는 만큼 뒤로 가야 디딘 것이다.
           // 제자리에서 걷게 만든 동작은 디딘 발이 뒤로 가는 빠르기가 고르지 않아, 더 빨리 뒤로 가는 것은 넉넉히 봐준다.
@@ -289,12 +293,12 @@ export class Fitter {
         if (note) { const q = asked[f], h = rot.hip ?? 0; q[up] = h + (rot[up] ?? 0); q[lo] = q[up] + (rot[lo] ?? 0); q[ft] = pitch[s][f]; }
         for (const b of [up, lo]) {
           const l = rig.limits[b]; let v = normDeg(rot[b] ?? 0);
-          if (l) { const c = cutNear(v, l, legPrev[b] ?? 0); if (note && c.over > 0.5) noteCut(b, c.over, f); v = c.value; }
+          if (l) { const c = cutNear(v, l, legPrev[b] ?? 0); if (note && c.over > CUT) noteCut(b, c.over, f); v = c.value; }
           rot[b] = v; legPrev[b] = v;
         }
-        // 까치발은 확인한 범위보다 조금 더 허용한다.
+        // 발목도 리그가 확인한 범위 안에서만 쓴다. 못 굽히는 만큼은 뒤꿈치를 든다.
         let v = pitch[s][f] - (rot.hip ?? 0) - rot[up] - rot[lo];
-        const l = rig.limits[ft]; if (l) { const c = cutNear(v, [l[0] - 25, l[1] + 25], legPrev[ft] ?? 0); if (note && c.over > 0.5) noteCut(ft, c.over, f); v = c.value; } else v = normDeg(v);
+        const l = rig.limits[ft]; if (l) { const c = cutNear(v, l, legPrev[ft] ?? 0); if (note && c.over > CUT) noteCut(ft, c.over, f); v = c.value; } else v = normDeg(v);
         legPrev[ft] = v;
         rot[ft] = v;
       }
@@ -349,7 +353,17 @@ export class Fitter {
       ...(m.events?.length ? { events: m.events.map(e => ({ ...e })) } : {}), ...(m.face?.length ? { face: m.face.map(x => [x[0], x[1]] as [number, string]) } : {}),
       rot, move: { hip: [mx, my] },
     };
-    return { clip, stats, asked };
+    if (!opt.raw) {
+      const got = { slide: 0, up: 0, down: 0, at: '', body: dyAll.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0) / this.H };
+      for (const [c, v] of Object.entries(m.ch)) if (!c.includes('.')) for (let f = 1; f < v.length; f++) { const d = Math.abs(v[f] - v[f - 1]); if (d > MOTION_LIMITS.turn.value && d > (stats.leaps?.deg ?? 0)) stats.leaps = { channel: c, f, deg: d }; } let gone = 0, back = 0;
+      for (const s of SIDES) {
+        if (!sole[s]) continue; const on = planted[s], add = (q: number, f: number, k: 'slide' | 'up' | 'down'): void => { if (q / this.H > got[k]) { got[k] = q / this.H; if (Math.max(got.slide, got.up, got.down) === got[k]) got.at = `foot_${s} ${f}프레임`; } };
+        for (const [a, b] of spansOf(on)) { let lo = 1e9, hi = -1e9; for (let f = a; f <= b; f++) { const d = ax[s][f] - ax0[s][f]; lo = Math.min(lo, d); hi = Math.max(hi, d); add(hi - lo, f, 'slide'); add(ay0[s][f] - ay[s][f], f, 'up'); add(ay[s][f] - ay0[s][f], f, 'down'); } }
+        if (vx) for (let f = 0; f < n; f++) { const g = (f + 1) % n; if (on[f] && on[g]) { gone += adv(f); back += ax0[s][f] + soleOf(s, pitch[s][f])[lowest(s, g).at][0] - ax0[s][g] - soleOf(s, pitch[s][g])[lowest(s, g).at][0]; } }
+      }
+      stats.fixed = { ...got, ...(vx && back > 0 ? { ratio: gone / back } : {}) };
+    }
+    return { clip, stats, asked, ...(m.knee ? { knee: m.knee } : {}) };
   }
 
   /** 제자리 동작에서 바닥에 붙은 채 끌리는 발을 걸음으로 바꾼다. 두 발이 같이 끌리면 한 발씩 차례로 옮긴다: 떠 있는 채로 두 발이 미끄러지지 않게. */
@@ -451,9 +465,11 @@ export class Fitter {
     if (m.loop) return;
     /** 몸과 발의 가장 낮은 곳. */
     const low = (f: number): { body: number; foot: number } => { const w = P.world(poseAt(f)), q = { body: -1e9, foot: -1e9 }; for (const [name, o] of this.solids.outline) { const leg = /^leg_([RL])$/.exec(name)?.[1] as Side | undefined; if (!leg && name !== 'torso' && name !== 'head') continue; const v = P.skin(this.rig.parts.find(p => p.name === name)!, w); for (let i = 0; i < o.n; i++) { const k = leg && this.foot[leg][i] ? 'foot' : 'body'; q[k] = Math.max(q[k], solidAt(o, i, v)[1]); } } return q; };
-    const down = Array.from({ length: n }, (_, f) => { const p = poseAt(f), h = P.bonePoint('hip', P.world(p))[1]; return Math.abs(p.rot?.hip ?? 0) >= Q.standLean.value || h >= rest * Q.standHip.value; });
+    const down = Array.from({ length: n }, (_, f) => { const p = poseAt(f), h = P.bonePoint('hip', P.world(p))[1]; return Math.abs(normDeg(p.rot?.hip ?? 0)) >= Q.standLean.value || h >= rest * Q.standHip.value; });
     // 멈춘 프레임: 쓰러졌고 골반이 거의 움직이지 않는 때. 끝난 자세는 늘 멈춘 것이다.
     const still = down.map((d, f) => d && (f === n - 1 || Math.max(...[f - 1, f + 1].map(g => Math.hypot(hip(g)[0] - hip(f)[0], hip(g)[1] - hip(f)[1]))) < this.H * 0.004));
+    // 공중제비의 꼭대기처럼 잠깐 멈춘 것은 뺀다. 끝까지 이어진 때는 짧아도 센다.
+    for (const [a, b] of spansOf(still)) if (b < n - 1 && b - a + 1 < Q.stillTime.value * m.fps) for (let f = a; f <= b; f++) still[f] = false;
     if (!still.some(Boolean)) return;
     for (let pass = 0; pass < 3; pass++) {
       // 다리를 더 접을 수 없는 캐릭터는 몸을 내리면 발이 바닥을 뚫는다. 그 앞까지만 내린다.

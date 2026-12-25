@@ -1,4 +1,5 @@
 // 사. 걷기와 달리기. 디딘 발은 맞추기가 정한 것이 아니라 그려진 발바닥의 높이로 가린다. 파일 입출력 없음.
+import { normDeg } from '../player/rig.js';
 import { RigClip } from '../player/clip.js';
 import { SIDES, Side } from './format.js';
 import { Lines, pct } from './lines.js';
@@ -28,7 +29,7 @@ export function contacts(cx: CheckContext, p: Probe): Contact {
     if (top < Q.gravity.value * ((k + 1) / fine.rate) ** 2 / 8 * Q.glide.value) for (let i = 0; i < k; i++) glide[(i0 + i) % m] = true;
   }
   // 누웠거나 주저앉은 자세에서는 발이 끌리는 것이 자연스러우니 재지 않는다.
-  const restHip = cx.player.bonePoint('hip', cx.player.restWorld)[1], stands = fine.joints.map((j, i) => Math.abs(fine.turns[i].hip ?? 0) < Q.standLean.value && j.hip[1] < restHip * Q.standHip.value), pairs = clip.loop ? m : m - 1;
+  const restHip = cx.player.bonePoint('hip', cx.player.restWorld)[1], stands = fine.joints.map((j, i) => Math.abs(normDeg(fine.turns[i].hip ?? 0)) < Q.standLean.value && j.hip[1] < restHip * Q.standHip.value), pairs = clip.loop ? m : m - 1;
   const on = { R: [], L: [] } as Contact['on'], slip = { R: [], L: [] } as Contact['slip'];
   for (const s of SIDES) {
     const o: Side = s === 'R' ? 'L' : 'R', touch = (i: number, k: 'heel' | 'toe'): boolean => at(i, s, k) < Q.plant.value || (glide[i] && high[s][i] <= high[o][i]);
@@ -105,7 +106,7 @@ export function checkGait(cx: CheckContext, p: Probe, out: Lines): void {
 /** 사13: 걷지 않는 동작에서 디딘 발이 미끄러지는지. */
 function standSlide(p: Probe, c: Contact, out: Lines, H: number, measured: boolean, cx: CheckContext): void {
   const { fine, clip } = p, m = fine.soles.length;
-  if (!measured) { out.note('사13', p.fine.joints.some((j, i) => Math.abs(fine.turns[i].hip ?? 0) < Q.standLean.value && j.hip[1] < cx.player.bonePoint('hip', cx.player.restWorld)[1] * Q.standHip.value) ? '재지 못함: 발이 바닥에 닿지 않는 동작' : '재지 못함: 몸이 눕거나 크게 기운 동작'); return; }
+  if (!measured) { out.note('사13', p.fine.joints.some((j, i) => Math.abs(normDeg(fine.turns[i].hip ?? 0)) < Q.standLean.value && j.hip[1] < cx.player.bonePoint('hip', cx.player.restWorld)[1] * Q.standHip.value) ? '재지 못함: 발이 바닥에 닿지 않는 동작' : '재지 못함: 몸이 눕거나 크게 기운 동작'); return; }
   let speed = 0, speedAt = '', total = 0, totalAt = '';
   for (const s of SIDES) for (const [i0, k] of runs(c.slip[s].map(v => v !== null), clip.loop)) {
     let lo = 0, hi = 0, sum = 0; const w = c.slip[s], win: number[] = [];

@@ -58,6 +58,8 @@ export interface Motion {
   face?: Array<[number, string]>;
   /** 채널마다 프레임별 값. 도는 동작은 frames개, 아니면 frames + 1개. */
   ch: Partial<Record<Channel, number[]>>;
+  /** 가져온 원래 동작의 무릎 각도 (곧게 편 자세 0, 굽히면 +, 거꾸로 꺾이면 -). 다리는 발목 자리로 다시 풀어 그리므로, 원래 꺾임은 여기 적어 두고 검사만 읽는다. */
+  knee?: Partial<Record<Side, number[]>>;
   /** 어디서 온 동작인지. */
   source?: string;
   /** 가져올 때 잰 값과 알림. */
@@ -108,10 +110,17 @@ export function validateMotion(x: unknown): string[] {
   for (const [k, v] of Object.entries(m.ch)) {
     if (!(CHANNELS as readonly string[]).includes(k)) { err.push(`모르는 채널이에요: ${k}`); continue; }
     if (!Array.isArray(v) || v.length !== n) err.push(`${k}의 값이 ${n}개여야 하는데 ${Array.isArray(v) ? v.length : 0}개예요.`);
-    else if (!v.every(q => Number.isFinite(q))) err.push(`${k}에 숫자가 아닌 값이 있어요.`);
+    else if (!v.every(q => typeof q === 'number' && Number.isFinite(q))) err.push(`${k}에 숫자가 아닌 값이 있어요.`);
+    else { const top = k.includes('.') ? 20 : 36000, f = v.findIndex(q => Math.abs(q) > top); if (f >= 0) err.push(`${k}의 ${f}프레임 값이 너무 커요 (${v[f]}). ${k.includes('.') ? '길이는 다리 길이의 배로 적어요' : '각도는 도로 적어요'}.`); }
   }
+  if (typeof m.loop !== 'boolean') err.push(`loop는 true나 false여야 해요 (${String(m.loop)}).`);
+  for (const [k, top] of [['stride', 40], ['travel', 40]] as const) { const v = m[k] as unknown; if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= top)) err.push(`${k}는 다리 길이의 배로 적은 숫자여야 해요 (${JSON.stringify(v)}).`); }
+  if (typeof m.stride === 'number' && m.stride < 0) err.push(`stride는 0보다 커야 해요 (${m.stride}).`);
+  for (const k of ['events', 'face'] as const) if (m[k] !== undefined && !Array.isArray(m[k])) { err.push(`${k}는 목록이어야 해요 (${JSON.stringify(m[k])}).`); return err; }
+  if (m.plant !== undefined && (typeof m.plant !== 'object' || m.plant === null || Array.isArray(m.plant))) { err.push('plant는 { "R": [[처음, 끝]], "L": [[처음, 끝]] } 꼴이어야 해요.'); return err; }
+  for (const s of SIDES) { const v = m.knee?.[s]; if (v !== undefined && (!Array.isArray(v) || v.length !== n || !v.every(q => typeof q === 'number' && Number.isFinite(q)))) err.push(`knee의 ${s}는 숫자 ${n}개여야 해요.`); }
   if (m.path && (!Array.isArray(m.path) || m.path.length !== m.frames + 1 || !m.path.every(q => Number.isFinite(q)))) err.push(`path는 숫자 ${m.frames + 1}개여야 해요.`);
-  for (const e of m.events ?? []) if (!(e.f >= 0 && e.f <= m.frames) || !e.name) err.push(`이벤트가 이상해요: ${JSON.stringify(e)}`);
+  for (const e of m.events ?? []) if (!e || !(e.f >= 0 && e.f <= m.frames) || !e.name) err.push(`이벤트가 이상해요: ${JSON.stringify(e)}`);
   for (const s of Object.keys(m.plant ?? {})) if (!SIDES.includes(s as Side)) err.push(`plant에는 R과 L만 쓸 수 있어요: ${s}`);
   for (const s of SIDES) for (const q of m.plant?.[s] ?? []) if (!Array.isArray(q) || q.length !== 2 || !q.every(Number.isInteger) || q[0] < 0 || q[1] < q[0] || q[1] > m.frames) err.push(`plant의 ${s}가 이상해요: ${JSON.stringify(q)}. [처음 프레임, 끝 프레임]으로 적어 주세요.`);
   err.push(...validateAllow(m.allow));
@@ -140,7 +149,7 @@ export function swapLegs(m: Motion): Motion {
     if (b) ch[r] = b; else delete ch[r];
     if (a) ch[l] = a; else delete ch[l];
   }
-  return { ...m, ch, ...(m.plant ? { plant: { ...(m.plant.L ? { R: m.plant.L } : {}), ...(m.plant.R ? { L: m.plant.R } : {}) } } : {}) };
+  return { ...m, ch, ...(m.knee ? { knee: { ...(m.knee.L ? { R: m.knee.L } : {}), ...(m.knee.R ? { L: m.knee.R } : {}) } } : {}), ...(m.plant ? { plant: { ...(m.plant.L ? { R: m.plant.L } : {}), ...(m.plant.R ? { L: m.plant.R } : {}) } } : {}) };
 }
 
 /**
@@ -169,5 +178,5 @@ const rd = (v: number, k: number): number => { const r = Math.round(v * k) / k; 
 export function roundMotion(m: Motion): Motion {
   const ch: Motion['ch'] = {};
   for (const c of CHANNELS) { const v = m.ch[c]; if (v) ch[c] = v.map(q => rd(q, isAngle(c) ? 10 : 2000)); }
-  return { ...m, ch };
+  return { ...m, ch, ...(m.knee ? { knee: Object.fromEntries(Object.entries(m.knee).map(([s, v]) => [s, v!.map(q => rd(q, 10))])) } : {}) };
 }
