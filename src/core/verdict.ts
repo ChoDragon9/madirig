@@ -97,8 +97,11 @@ export interface Judged {
   allowed: CheckLine[];
 }
 
-/** 까닭을 적으면 봐줄 수 있는 검사 (기준표에 일부러 한 것을 봐준다고 적힌 번호). 다른 번호에 달린 allowed는 받지 않는다. */
-export const EXCUSABLE: readonly string[] = ['마3', '바4', '사1', '사9', '사10', '아3', '자1', '차1', '차2', '차3'];
+/**
+ * 까닭을 적으면 봐줄 수 있는 검사 (기준표에 일부러 한 것을 봐준다고 적힌 번호). 다른 번호에 달린 allowed는 받지 않는다.
+ * 동작 규칙표(motion/rules*.ts)에서 allow가 있는 번호와 같아야 한다. 규칙에 allow를 더하거나 빼면 여기도 같이 고친다 (tests/verdict.test.ts가 견준다).
+ */
+export const EXCUSABLE: readonly string[] = ['마3', '바4', '사1', '사8', '사9', '사10', '사12', '아3', '아5', '자1', '자6', '자7', '차1', '차2', '차3', '표13', '천7'];
 
 /**
  * 검사 결과를 모아 합격, 확인 필요, 불합격, 판정 못 함 가운데 하나로 정한다. answers는 질문 이름(lookId) → 답.

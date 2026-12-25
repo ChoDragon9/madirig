@@ -77,6 +77,12 @@ test('적어 둔 까닭으로 봐준 것은 막지 않지만 목록에 남는다
 
 test('봐줄 수 있는 번호가 아니면 까닭을 달아도 봐주지 않는다', () => {
   for (const id of ['사4', '다1', '라2']) { const j = judge([line({ id, allowed: '일부러 그랬음' })]); assert.equal(j.verdict, 'fail', id); assert.equal(j.allowed.length, 0); }
+  // 규칙표에 봐주는 이름이 없는 번호는 하나도 빠짐없이 막고, 있는 번호는 까닭이 있을 때만 봐준다.
+  for (const id of RULE_IDS) {
+    const may = 'allow' in MOTION_RULES[id], why = judge([line({ id, allowed: '일부러 그랬음' })]);
+    assert.equal(why.verdict, may ? 'pass' : 'fail', id); assert.equal(why.allowed.length, may ? 1 : 0, id);
+    assert.equal(judge([line({ id })]).verdict, 'fail', `${id}: 까닭이 없으면 봐주지 않는다`);
+  }
   // 동작 쪽 규칙표에서 봐주는 이름이 있는 번호와 같은 목록이어야 한다.
   assert.deepEqual(RULE_IDS.filter(id => 'allow' in MOTION_RULES[id]).sort(), [...EXCUSABLE].sort());
 });
