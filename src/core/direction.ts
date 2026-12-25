@@ -14,6 +14,28 @@ export const DIR_MIN_SCORE = 0.6;
 /** 그대로 맞춘 점수와 뒤집어 맞춘 점수의 차가 이만큼은 나야 방향을 가렸다고 본다. 이보다 작으면 "가릴 수 없음". */
 export const DIR_MARGIN = 0.08;
 
+/** 파츠를 제 폭의 가운데에서 좌우로 뒤집었을 때 원래 그림과 같은 픽셀의 몫 (0..1). 한 칸 어긋남은 봐준다. */
+export function selfSymmetry(piece: PartPiece): number {
+  const { w, h } = piece.box, m = piece.mask, d = piece.image.data;
+  let x0 = w, x1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+  if (x1 < 0) return 0;
+  let best = 0;
+  for (const shift of [-1, 0, 1]) {
+    let n = 0, same = 0;
+    for (let y = 0; y < h; y++) for (let x = x0; x <= x1; x++) {
+      if (!m[y * w + x]) continue;
+      n++;
+      const mx = x0 + x1 - x + shift;
+      if (mx < 0 || mx >= w || !m[y * w + mx]) continue;
+      const a = (y * w + x) * 4, b = (y * w + mx) * 4;
+      if (Math.abs(d[a] - d[b]) + Math.abs(d[a + 1] - d[b + 1]) + Math.abs(d[a + 2] - d[b + 2]) <= 48) same++;
+    }
+    if (n && same / n > best) best = same / n;
+  }
+  return best;
+}
+
 export type DirectionVerdict = 'pass' | 'fail' | 'unknown';
 
 export interface DirectionItem {
@@ -25,6 +47,8 @@ export interface DirectionItem {
   asDrawn: number;
   mirrored: number;
   why: string;
+  /** 좌우로 뒤집었을 때 원래 그림과 같은 픽셀의 몫 (selfSymmetry). 가리지 못한 파츠를 물을 때 질문 글에 쓴다. 판정에는 쓰지 않는다. */
+  symmetry?: number;
 }
 
 const KO: Record<string, string> = { head: '머리', torso: '몸통', hair_front: '앞머리', arm_R: '앞쪽 팔', arm_L: '뒤쪽 팔', leg_R: '앞쪽 다리', leg_L: '뒤쪽 다리' };
@@ -63,7 +87,8 @@ export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: strin
       verdict === 'pass' ? `${eunNeun(ko)} 기준 그림과 같은 방향이에요 (그대로 맞춘 점수 ${A.toFixed(2)}, 좌우로 뒤집어 맞춘 점수 ${M.toFixed(2)}).`
         : verdict === 'fail' ? `${eunNeun(ko)} 좌우가 뒤집혀 그려져 있어요. 기준 그림에 그대로 맞추면 ${A.toFixed(2)}점인데, 좌우로 뒤집어 맞추면 ${M.toFixed(2)}점으로 또렷이 더 잘 맞아요.`
           : `${eunNeun(ko)} 기준 그림으로는 방향을 가릴 수 없었어요 (그대로 ${A.toFixed(2)}, 뒤집어서 ${M.toFixed(2)}). 기준 그림에서 많이 가려졌거나, 좌우가 거의 같은 모양이에요.`);
-    const it: DirectionItem = { part, id: idOf(part), verdict, asDrawn: r3(A), mirrored: r3(M), ...extra, why };
+    const sym = selfSymmetry(a.parts.get(part)!.piece);
+    const it: DirectionItem = { part, id: idOf(part), verdict, asDrawn: r3(A), mirrored: r3(M), symmetry: r3(sym), ...extra, why };
     if (verdict === 'fail' && !it.code) it.code = 'PART_MIRRORED';
     items.push(it);
     return it;

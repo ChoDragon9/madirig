@@ -9,6 +9,8 @@ import { nameParts, applyNameAnswers, NamingResult } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
 import { anatomyGate, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
+import type { AnatomyItem } from '../core/anatomy.js';
+import { fingerprint } from '../core/verdict.js';
 import { directionGate, referenceFacesOtherWay, needsFacingCheck, DIR_MARGIN } from '../core/direction.js';
 import { mirrorRaster } from '../core/raster.js';
 import { classifyHandSide } from '../vision/handside.js';
@@ -35,8 +37,17 @@ export interface RunOptions {
   keyTolerance?: number;
 }
 
+/**
+ * 눈으로 보고 한 답을 그 그림에 묶는 지문. 입력 그림의 해시들과 기준 그림의 sha256으로 만든다.
+ * 입력이 시트 한 장이면 그 파일의 sha256, 파츠 폴더면 파츠 그림마다의 해시다 (폴더는 다시 받은 파츠를 다듬어 고쳐 쓰므로 파일이 아니라 읽어 들인 그림으로 잰다).
+ * 파츠 그림이나 기준 그림을 하나라도 바꾸면 달라져서 질문 이름이 바뀌고, 옛 그림을 보고 한 답은 쓰이지 않는다.
+ */
+export function lookAbout(inputShas: string[], refSha: string): string {
+  return fingerprint([...inputShas].sort().join(',') + '|' + refSha);
+}
+
 /** 지금 상황에서 물어볼 것들을 만든다. */
-function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResult | null, askHands: Set<number>): Question[] {
+function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResult | null, askHands: Set<number>, looks: AnatomyItem[] = []): Question[] {
   const qs: Question[] = [];
   const has = (n: string): boolean => names.parts.some(p => p.name === n);
   const props = names.parts.filter(p => p.role === 'prop' && /^prop_\d+$/.test(p.name));
@@ -70,6 +81,11 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
     blk(`hand_${h.id}_surface`, `${h.id}번 파츠(${h.name}): 손바닥이 보이는 그림인가요, 손등이 보이는 그림인가요? debug/hands.webp에서 이 파츠를 크게 보고 답해 주세요. 손금이나 안으로 말린 손가락 끝, 엄지 두덩이 보이면 palm, 손톱이나 손마디(주먹 쥔 손등의 마디)가 보이면 back이에요. 가릴 수 없으면 unsure.`, ['palm', 'back', 'unsure']);
     blk(`hand_${h.id}_thumb`, `${h.id}번 파츠(${h.name}): debug/hands.webp의 가운데 그림(손목이 아래, 손가락이 위로 가게 돌린 그림)에서 엄지는 왼쪽에 있나요, 오른쪽에 있나요? 엄지가 그려지지 않았거나 가려졌으면 hidden. 가운데 그림에서 손목이 아래에 있지 않으면 unsure.`, ['left', 'right', 'hidden', 'unsure']);
     blk(`hand_${h.id}_is`, `${h.id}번 파츠(${h.name})는 오른손인가요, 왼손인가요? 가리는 법: 손가락을 위로 세웠을 때, 손바닥이 보이는 그림이면 엄지가 오른쪽에 있는 것이 오른손이고, 손등이 보이는 그림이면 엄지가 왼쪽에 있는 것이 오른손이에요. 지금은 이 파츠를 ${arm}에 붙이려고 하고, 그 자리에는 ${want}이 와야 해요. 위 두 답과 맞지 않으면 다시 묻게 돼요. 어림으로 답하지 말고, 가릴 수 없으면 unsure라고 답해 사람에게 물어 주세요.${weak}`, ['right', 'left', 'unsure']);
+  }
+  // 사전 검수가 계산으로 가리지 못해 눈으로 보고 답해야 하는 것. ask 등급은 답이 있어야 리깅하고, warn 등급은 답이 있어야 합격한다.
+  for (const i of looks) if (i.look && i.ask) {
+    const v = answers.checks?.[i.look];
+    qs.push({ id: i.look, type: 'choice', blocking: i.line?.grade === 'ask', ask: i.ask, options: ['ok', 'problem', 'unsure'], show: i.check === 'direction' ? 'debug/reference.webp' : 'debug/numbered.webp', answered: v === 'ok' || v === 'problem', answer: v });
   }
   if (has('hair_front') && has('hair_back')) check('hair', '앞머리(hair_front)와 뒷머리(hair_back)가 바뀌지 않았나요?', ['ok', 'swapped', 'unsure'], 'debug/numbered.webp');
   check('view', '모든 파츠가 같은 시점(오른쪽을 보는 3/4 옆모습)으로 그려졌나요? 정면에서 본 파츠가 섞여 있으면 mixed라고 답해 주세요.', ['ok', 'mixed', 'unsure'], 'debug/numbered.webp');
@@ -233,20 +249,28 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     return lm && info && !analysis.shared.has(`${kind}_${sd}`) ? [{ name: `${kind}_${sd}`, id: info.named.id, side: sd, landmarks: lm }] : [];
   });
   /** 사전 검수를 통과하지 못했을 때: 답이 필요하면 needs_input으로, 정상이 아니면 blocked로 멈춘다. */
-  const stopAtGate = async (gate: AnatomyResult, anatomy: { verdict: AnatomyResult['verdict']; hands_swapped: boolean; items: AnatomyResult['items'] }, extraShow: string[]): Promise<number> => {
+  const stopAtGate = async (gate: AnatomyResult, anatomy: { verdict: AnatomyResult['verdict']; hands_swapped: boolean; items: AnatomyResult['items'] }, extraShow: string[], placed: PlaceResult | null = null): Promise<number> => {
     // 모델과 답이 다르거나 다른 손을 기다리는 손도 물어본다.
     for (const i of gate.items) if (i.check === 'hand_side' && i.verdict === 'unknown') askHands.add(i.id);
-    const firstQs = buildQuestions(names, answers, null, askHands);
+    const firstQs = buildQuestions(names, answers, placed, askHands, gate.items.filter(i => i.look));
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 손 질문은 --no-ask로 건너뛸 수 없어요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(firstQs, answers), null, 1));
     const show = [...(hasHands ? ['debug/hands.webp'] : []), 'debug/numbered.webp', ...extraShow];
     if (gate.verdict === 'unknown') {
       const need = gate.items.filter(i => i.blocking && i.verdict === 'unknown');
-      const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${need.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 ${o.noVision ? '' : '손 인식 모델이 가리지 못했거나 답과 달라서 '}눈 확인 답이 필요해요.`;
-      const report = { tool: 'madirig', version: await version(), status: 'needs_input', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: null, show, next: ['debug/hands.webp를 크게 보고 questions.json의 손 질문(보이는 면, 엄지 쪽, 오른손인지 왼손인지)에 답해 answers.json으로 저장한 뒤 --answers로 다시 실행하세요.', '가릴 수 없으면 어림으로 답하지 말고 사람에게 물어보세요.'] };
+      const handNeed = need.filter(i => i.check === 'hand_side'), lookNeed = need.filter(i => i.check !== 'hand_side');
+      const said: string[] = [];
+      if (handNeed.length) said.push(`${handNeed.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 ${o.noVision ? '' : '손 인식 모델이 가리지 못했거나 답과 달라서 '}눈 확인 답이 필요해요.`);
+      if (lookNeed.length) said.push(`계산으로 가리지 못해 그림을 보고 답해야 하는 것이 ${lookNeed.length}건 있어요: ${lookNeed.map(i => `${i.id}번 ${i.part}(${i.table ?? i.check})`).join(', ')}.`);
+      const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${said.join(' ')}`;
+      const next: string[] = [];
+      if (handNeed.length) next.push('debug/hands.webp를 크게 보고 questions.json의 손 질문(보이는 면, 엄지 쪽, 오른손인지 왼손인지)에 답해 answers.json으로 저장한 뒤 --answers로 다시 실행하세요.');
+      if (lookNeed.length) next.push('questions.json의 질문마다 적힌 그림을 보고, answers.json의 checks에 ok(문제없음), problem(문제 있음), unsure(모름)로 답한 뒤 --answers로 다시 실행하세요. problem이라고 답하면 리깅하지 않고 그 파츠의 수정 요청서를 내요.');
+      next.push('가릴 수 없으면 어림으로 답하지 말고 사람에게 물어보세요.');
+      const report = { tool: 'madirig', version: await version(), status: 'needs_input', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: null, show, next };
       await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
       await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
-      log('[run] 손 방향 확인에 답이 필요해서 리깅하지 않고 멈춰요');
+      log('[run] 사전 검수에 눈으로 보고 한 답이 필요해서 리깅하지 않고 멈춰요');
       out({ status: 'needs_input', reason: 'ANATOMY_CHECK_NEEDED', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), anatomy: need.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
       return EXIT.NEEDS_INPUT;
     }
@@ -272,10 +296,13 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   };
 
   // 1) 그림만으로 볼 수 있는 것: 손 좌우, 팔꿈치가 꺾인 방향, 발끝 방향, 보는 쪽.
-  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks);
+  // 눈으로 본 답은 지금 넣은 그림들에 묶는다.
+  const about = lookAbout(input.kind === 'folder' ? split.parts.map(p => rasterHash(p.image)) : [await sha256File(input.hashPath)], await sha256File(refPath));
+  let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { about });
   let anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
   await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
-  if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, []);
+  // 불합격이면 바로 멈춘다. 답이 필요한 것만 있으면 기준 그림과 견준 뒤에 한꺼번에 묻는다 (두 번 왕복하지 않게).
+  if (gate.verdict === 'fail') return stopAtGate(gate, anatomy, []);
 
   // 2) 기준 그림에서 파츠 자리를 찾고, 파츠마다 기준 그림과 같은 방향인지 견준다.
   log(`[run] 기준 그림 ${refPath}에서 파츠 자리 찾는 중`);
@@ -309,11 +336,11 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       }
     }
     lap('direction', tDir);
-    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN });
+    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about });
     anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
-    if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp']);
-  }
+    if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp'], place);
+  } else if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, [], place);
   // 답 파일의 미세 이동.
   for (const [part, n] of Object.entries(answers.nudge ?? {})) {
     const pl = place.placements.find(p => p.part === part);
@@ -323,7 +350,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   lap('reference', t);
 
   // 눈 확인 상태.
-  const qs = buildQuestions(names, answers, place, askHands);
+  // 경고로 남은 것(리깅은 하되 답이 있어야 합격)은 질문으로 같이 낸다.
+  const reviewOpen = gate.items.filter(i => i.grade === 'warn' && i.verdict === 'unknown');
+  const qs = buildQuestions(names, answers, place, askHands, gate.items.filter(i => i.look));
   // 3) 소품을 붙일 곳을 믿을 만큼 가리지 못했으면 묻는다. 엉뚱한 데 붙은 채로 합격이 나가면 안 된다.
   //    --no-ask면 어림대로 끝까지 가되, 합격으로 치지 않는다.
   const attachOpen = place.attachIssues;
@@ -355,7 +384,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   const solver = new Solver({
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
-    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
+    eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why}`), reviewOpen: reviewOpen.map(i => `${i.part}: ${i.why}`), dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     progress: m => log(`[solve] ${m}`),
   });
   const solved: SolveResult = solver.solve();
@@ -376,7 +405,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const r: SolvedRig = solved.rigs[i], id = i + 1, cdir = join(dir, 'candidates', String(id));
     await mkdir(cdir, { recursive: true });
     r.built.rig.source = { image: o.input, sha256: sha, size: [split.sheet.w, split.sheet.h], ...(refPath ? { reference: refPath } : {}) };
-    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: gate.verdict, parts: partHashes, attach };
+    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: reviewOpen.length ? 'unknown' : gate.verdict, parts: partHashes, attach };
     await writeFile(join(cdir, 'rig.json'), JSON.stringify(r.built.rig));
     await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, pass: r.pass, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
     if (!o.noPreview) {

@@ -3,6 +3,7 @@ import { mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drawPuppetReference, drawPuppetSheet } from './puppet.js';
+import { writeLookAnswers } from './looks.js';
 import { writePng, readRaster } from '../../src/io/image.js';
 import { cmdRun } from '../../src/cli/run.js';
 import { loadRig } from '../../src/cli/rigfile.js';
@@ -26,7 +27,9 @@ let base: Promise<Rigged> | null = null;
 export const puppetRig = (): Promise<Rigged> => (base ??= (async () => {
   const at = await mkdtemp(join(tmpdir(), 'madirig-motion-')), sheet = join(at, 'puppet_parts.png'), dir = join(at, 'out');
   await writePng(sheet, drawPuppetSheet({})); await writePng(join(at, 'puppet_ref.png'), drawPuppetReference());
-  const code = await quiet(() => cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, noVision: true, maxRefine: 40 }));
+  // 인형의 무늬 없는 팔은 기준 그림으로 좌우를 가릴 수 없어 묻는다 (검사 기준표 나5). 그림을 보고 답한 것으로 넣어 준다.
+  const answers = await writeLookAnswers(at, sheet, join(at, 'puppet_ref.png'));
+  const code = await quiet(() => cmdRun({ input: sheet, out: dir, answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 40 }));
   if (code !== 0) throw new Error(`가짜 리그를 만들지 못했어요 (${code})`);
   const images = new Map<string, Raster>();
   for (const f of await readdir(join(dir, 'parts'))) if (f.endsWith('.png')) images.set(f.slice(0, -4), await readRaster(join(dir, 'parts', f)));
