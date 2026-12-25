@@ -2,7 +2,7 @@
 import { Analysis, Placement, Xf, xfApply, xfInvert, SIDES } from '../core/assemble.js';
 import { PartPiece } from '../core/split.js';
 import { iGa, eulReul, eunNeun } from '../core/ko.js';
-import { RefImage, RefMatch, matchPart, claim, newClaim, frontOf, layerVotes } from '../core/refmatch.js';
+import { RefImage, RefMatch, RefContext, matchPart, claim, newClaim, frontOf, layerVotes } from '../core/refmatch.js';
 
 export interface PlaceResult {
   placements: Placement[];
@@ -17,9 +17,69 @@ export interface PlaceResult {
   /** 한 장으로는 그리는 순서를 맞출 수 없는 파츠: 일부는 기준 파츠 앞, 일부는 뒤. */
   layerConflicts: Array<{ part: string; anchor: string; front: number; behind: number; chosen: 'front' | 'behind'; behindMask: Uint8Array }>;
   notes: Array<{ code: string; message: string; part?: string }>;
+  /** 붙일 곳을 믿을 만큼 가리지 못한 소품. 답(answers.json의 attach)이 있어야 합격할 수 있다. */
+  attachIssues: AttachIssue[];
+  /** 방향 검수에 쓰는 것: 기준 그림에서 찾은 자리와, 파츠마다 그 파츠를 찾기 직전의 "가려진 곳". 기준 그림이 없으면 없다. */
+  ctx?: RefContext;
+}
+
+export interface AttachIssue {
+  part: string;
+  /** ATTACH_UNSURE: 붙일 곳을 어림으로 골랐다. ATTACH_NOT_FOUND: 기준 그림에서 찾지 못했거나 붙일 곳이 없다. */
+  code: 'ATTACH_UNSURE' | 'ATTACH_NOT_FOUND';
+  /** 어림으로 고른 곳. 고르지 못했으면 null. */
+  guess: string | null;
+  /** 답으로 고를 수 있는 곳. */
+  options: string[];
+  why: string;
 }
 
 const GOOD = 0.6;
+/** 소품이 붙을 수 있는 곳의 종류. */
+export type AnchorKind = 'hand' | 'head' | 'torso' | 'prop';
+/** 붙일 곳 후보 하나: 기준 그림에서 소품과 겹친 정도(overlap, 둘 중 작은 쪽 넓이 대비), 소품 넓이 가운데 그 위에 놓인 몫(share), 떨어진 거리(gap, px), 그 후보를 찾은 점수. */
+export interface AnchorCandidate { name: string; kind: AnchorKind; overlap: number; share: number; gap: number; score: number }
+/** 겹침이 이만큼이면 닿아 있다고 본다 (잠정 값). */
+export const TOUCH = 0.05;
+/** 겹침이 이만큼이면 살짝 닿은 것이다. 닿았다고 치지는 않고, 어림으로 삼아 묻는다 (잠정 값). */
+export const BRUSH = 0.01;
+/** 닿지 않았어도 이 거리(기준 그림 키 대비) 안에 있으면 어림으로 삼아 묻는다 (잠정 값). */
+export const NEAR_GAP = 0.05;
+export interface AnchorChoice {
+  /** 고른 곳. 고르지 못했으면 빈 문자열. */
+  anchor: string;
+  /** worn 머리에 씀, held 손에 닿음, touching 다른 파츠에 닿음, brushing 살짝 닿음, near 가까이만 있음, none 후보 없음. */
+  how: 'worn' | 'held' | 'touching' | 'brushing' | 'near' | 'none';
+  /** 비어 있지 않으면 어림이라 답이 필요하다. */
+  unsure: string;
+}
+/**
+ * 소품을 붙일 곳을 고른다. 또렷이 닿아 있을 때만 묻지 않고 정하고, 살짝 닿았거나 가까이만 있으면 어림(unsure)으로 돌려준다.
+ * 살짝 닿은 것을 묻지 않고 붙이면, 머리를 작게 찾은 그림에서 모자가 옆에 든 손에 붙은 채 합격이 나간다.
+ */
+export function chooseAnchor(cands: AnchorCandidate[], refH: number, n = '소품'): AnchorChoice {
+  const pct = (v: number): string => `${Math.round(v * 100)}%`;
+  const touching = cands.filter(c => c.overlap >= TOUCH);
+  const onHead = touching.find(c => c.kind === 'head');
+  const inHand = touching.filter(c => c.kind === 'hand').sort((x, y) => y.overlap - x.overlap || y.score - x.score);
+  if (onHead && onHead.share >= WORN_SHARE) {
+    // 소품의 큰 몫이 머리 위에 놓여 있으면 머리에 쓴 것이다. 손이 그 둘레에 있어도 손에 쥔 것으로 보지 않는다.
+    const h = inHand.find(c => c.score >= GOOD);
+    return { anchor: 'head', how: 'worn', unsure: h ? `${eunNeun(n)} 기준 그림에서 ${pct(onHead.share)}가 머리 위에 놓여 있어 머리에 붙였는데, ${h.name}에도 닿아 있어요.` : '' };
+  }
+  if (inHand.length) return { anchor: inHand[0].name, how: 'held', unsure: '' };
+  if (touching.length) {
+    const pri: Record<AnchorKind, number> = { hand: 3, head: 2, prop: 1, torso: 0 };
+    return { anchor: [...touching].sort((x, y) => pri[y.kind] - pri[x.kind] || y.overlap - x.overlap)[0].name, how: 'touching', unsure: '' };
+  }
+  const brushing = cands.filter(c => c.overlap >= BRUSH).sort((x, y) => y.overlap - x.overlap);
+  if (brushing.length) return { anchor: brushing[0].name, how: 'brushing', unsure: `${eunNeun(n)} 기준 그림에서 ${brushing[0].name}에 살짝만 닿아 있어요 (겹친 넓이 ${(brushing[0].overlap * 100).toFixed(1)}%). 거기에 붙는 것이 맞는지 확인이 필요해요.` };
+  const near = cands.filter(c => c.gap <= refH * NEAR_GAP).sort((x, y) => x.gap - y.gap);
+  if (near.length) return { anchor: near[0].name, how: 'near', unsure: `${eunNeun(n)} 기준 그림에서 어느 파츠와도 닿아 있지 않아요. 가장 가까운 곳은 ${near[0].name}예요.` };
+  return { anchor: '', how: 'none', unsure: '' };
+}
+/** 소품이 이만큼(소품 넓이 대비) 머리 위에 놓여 있으면 손에 쥔 것이 아니라 머리에 쓴 것으로 본다. */
+export const WORN_SHARE = 0.2;
 
 /** 기준 그림 좌표에서의 두 변환으로, b 파츠 좌표 → a 파츠 좌표의 변환을 만든다 (a⁻¹ ∘ b). */
 function relative(a: Xf, b: Xf): { scale: number; rot: number; tx: number; ty: number } {
@@ -30,7 +90,7 @@ function relative(a: Xf, b: Xf): { scale: number; rot: number; tx: number; ty: n
 }
 
 /** 기준 그림에서 두 파츠가 차지하는 자리가 겹치는 정도 (작은 쪽 넓이 대비)와 가장 가까운 거리. */
-function footprintOverlap(a: PartPiece, ma: RefMatch, b: PartPiece, mb: RefMatch): { overlap: number; gap: number } {
+function footprintOverlap(a: PartPiece, ma: RefMatch, b: PartPiece, mb: RefMatch): { overlap: number; share: number; gap: number } {
   // b의 마스크 픽셀을 띄엄띄엄 기준 그림으로 보내고, 그 자리가 a 안인지 본다.
   const step = Math.max(2, Math.round(Math.sqrt(b.area) / 40));
   let n = 0, hit = 0, gap = 1e9;
@@ -51,7 +111,8 @@ function footprintOverlap(a: PartPiece, ma: RefMatch, b: PartPiece, mb: RefMatch
     gap = Math.min(gap, Math.hypot(dx, dy));
   }
   const areaA = a.area * ma.xf.s * ma.xf.s, areaB = b.area * mb.xf.s * mb.xf.s;
-  return { overlap: n ? (hit / n) * areaB / Math.min(areaA, areaB) : 0, gap };
+  // share: b의 넓이 가운데 a 위에 놓인 몫.
+  return { overlap: n ? (hit / n) * areaB / Math.min(areaA, areaB) : 0, share: n ? hit / n : 0, gap };
 }
 
 /** 머리카락을 기준 그림 없이 놓는다: 머리 꼭대기와 가운데에 맞춘다. */
@@ -77,7 +138,7 @@ export function placeWithoutReference(a: Analysis): PlaceResult {
     if (pl) { placements.push(pl); notes.push({ code: 'REF_MATCH_WEAK', part, message: `${eunNeun(part)} 기준 그림 없이 머리 꼭대기에 맞춰 놓았어요. 자리가 어긋날 수 있어요.` }); }
   }
   for (const [name, info] of a.parts) if (info.named.role === 'prop' && info.named.name === name) notes.push({ code: 'PROP_UNPLACED', part: name, message: `${eunNeun(name)} 기준 그림이 없어 자리를 찾지 못해 리그에서 뺐어요.` });
-  return { placements, scaleHints: null, refCentres: {}, matches: {}, found: {}, layerConflicts: [], notes };
+  return { placements, scaleHints: null, refCentres: {}, matches: {}, found: {}, layerConflicts: [], notes, attachIssues: [] };
 }
 
 /** 소품을 놓는 순서: 답 파일이 다른 소품에 붙이라고 한 소품은 그 소품 뒤로 보낸다. 먼저 놓으면 붙을 뼈를 몰라 가슴에 붙는다. */
@@ -101,19 +162,88 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const t0 = matchPart(torso.piece, ref, { scaleMin: guess * 0.5, scaleMax: guess * 2.0, rotations: [-8, 0, 8] });
   const K = t0.scale;
   // 2) 앞에 그려지는 것부터 차례로 찾고, 찾은 자리는 "가려진 곳"으로 적어 둔다.
+  //    손은 몸 파츠(머리, 몸통, 다리) 다음에 찾는다. 손은 작은 살색 덩어리라 가장 틀리기 쉬운데,
+  //    손을 먼저 찾아 자리를 잡게 하면 얼굴 살색 위에 얹힌 손이 머리 찾기까지 망친다 (1024px 시트에서 실제로 그랬다).
   const claimed = newClaim(ref);
+  const before = new Map<string, Uint8Array[]>();
   const props = names.filter(n => a.parts.get(n)!.named.role === 'prop');
-  const order = ['hair_front', ...props, 'hand_R', 'hand_L', 'head', 'torso', 'leg_R', 'leg_L', 'hair_back'].filter(n => names.includes(n));
-  for (const n of order) {
+  const rotsOf = (n: string): number[] => {
     const role = a.parts.get(n)!.named.role;
-    const rots = role === 'leg' ? [-12, -6, 0, 6, 12] : role === 'prop' ? [-30, -20, -10, 0, 10, 20, 30] : role === 'hand' ? [-90, -60, -30, 0, 30, 60, 90] : [-8, 0, 8];
-    progress?.(`기준 그림에서 ${n} 찾는 중`);
-    const m = matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rots, claimed });
-    matches.set(n, m);
-    if (m.score >= (role === 'hand' ? 0.66 : GOOD)) claim(piece(n), m, ref, claimed);
-  }
+    return role === 'leg' ? [-12, -6, 0, 6, 12] : role === 'prop' ? [-30, -20, -10, 0, 10, 20, 30] : role === 'hand' ? [-90, -60, -30, 0, 30, 60, 90] : [-8, 0, 8];
+  };
+  const find = (n: string, cl: Uint8Array[]): RefMatch => matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: cl });
+  const stage = (list: string[]): void => {
+    for (const n of list.filter(x => names.includes(x))) {
+      progress?.(`기준 그림에서 ${n} 찾는 중`);
+      before.set(n, claimed.map(c => c.slice()));
+      const m = find(n, claimed);
+      matches.set(n, m);
+      if (m.score >= GOOD) claim(piece(n), m, ref, claimed);
+    }
+  };
+  stage(['hair_front', ...props]);
+  /** 손보다 앞에 올 수 있는 것(앞머리, 소품)만 자리 잡은 상태. 손은 이 상태에서 찾는다. */
+  const frontClaims = claimed.map(c => c.slice());
+  stage(['head', 'torso', 'leg_R', 'leg_L']);
   const good = (n: string, min = GOOD): RefMatch | null => { const m = matches.get(n); return m && m.score >= min ? m : null; };
   const mt = good('torso') ?? t0;
+  /**
+   * 손을 찾은 자리를 믿어도 되는지. 손은 살색 덩어리라, 또렷이 찾지 못하면 얼굴이나 다리의 살색 위에 얹히기 쉽다.
+   * 잘 맞은 머리, 몸통, 다리 위에 절반 넘게 놓인 손은, 그 자리의 기준 그림 색이 뒤 파츠보다 손에 또렷이 더 가까울 때만 믿는다
+   * (검은 바지 앞의 손은 가려지지만, 맨다리나 얼굴 위의 살색 덩어리는 그 파츠의 살색과 구별되지 않는다).
+   */
+  const handOk = (c: string, m: RefMatch): boolean => {
+    for (const o of ['head', 'torso', 'leg_R', 'leg_L']) {
+      const mo = o === 'torso' ? mt : good(o);
+      if (!mo || !a.parts.has(o) || a.shared.has(o)) continue;
+      if (footprintOverlap(piece(o), mo, piece(c), m).share >= 0.5 && frontOf(piece(c), m, piece(o), mo, ref) <= 0) return false;
+    }
+    return true;
+  };
+  const HAND_MIN = 0.55;
+  const badHands = new Set<string>();
+  const handNames = ['hand_R', 'hand_L'].filter(n => names.includes(n));
+  for (const n of handNames) {
+    progress?.(`기준 그림에서 ${n} 찾는 중`);
+    before.set(n, frontClaims.map(c => c.slice()));
+    let m = find(n, frontClaims);
+    if (!(m.score >= HAND_MIN && handOk(n, m))) {
+      // 몸의 살색 위에 얹혔다. 몸 파츠가 차지한 곳을 막고 한 번 더 찾는다 (지팡이를 쥔 손처럼 몸 밖에 있는 손을 찾으려고).
+      const m2 = find(n, claimed);
+      if (m2.score >= HAND_MIN) { progress?.(`${n}: 처음 찾은 자리(${m.score.toFixed(2)})는 몸의 살색 위라 버리고, 몸 밖에서 다시 찾았어요 (${m2.score.toFixed(2)})`); m = m2; }
+      else { badHands.add(n); progress?.(`${n}: 기준 그림에서 믿을 만한 자리를 찾지 못했어요 (${m.score.toFixed(2)})`); }
+    }
+    matches.set(n, m);
+  }
+  // 두 손이 같은 자리에서 찾아졌으면 (두 손이 비슷하게 생겼으면 그렇게 된다) 한 손은 남의 자리에 얹힌 것이다.
+  // 그 자리에서 제 어깨가 더 가까운 손을 그 자리에 두고, 다른 손은 그 자리를 막고 다시 찾는다.
+  if (handNames.length === 2 && !badHands.has('hand_R') && !badHands.has('hand_L')) {
+    const mr = matches.get('hand_R')!, ml = matches.get('hand_L')!;
+    if (footprintOverlap(piece('hand_R'), mr, piece('hand_L'), ml).share >= 0.5 || footprintOverlap(piece('hand_L'), ml, piece('hand_R'), mr).share >= 0.5) {
+      const tl = a.torso;
+      const [hx, hy] = xfApply(mr.xf, piece('hand_R').cx, piece('hand_R').cy);
+      const dist = (side: 'R' | 'L'): number => {
+        const r = a.arm[side]?.capRadius ?? 0, sh = tl ? tl.shoulder(side, r)[0] : null;
+        if (!sh) return side === 'R' ? 0 : 1;
+        const [sx, sy] = xfApply(mt.xf, sh.x, sh.y);
+        return Math.hypot(hx - sx, hy - sy);
+      };
+      const keep = dist('R') <= dist('L') ? 'hand_R' : 'hand_L', move = keep === 'hand_R' ? 'hand_L' : 'hand_R';
+      const blocked = frontClaims.map(c => c.slice());
+      claim(piece(keep), matches.get(keep)!, ref, blocked);
+      let m2 = find(move, blocked);
+      if (!(m2.score >= HAND_MIN && handOk(move, m2))) {
+        const body = claimed.map(c => c.slice());
+        claim(piece(keep), matches.get(keep)!, ref, body);
+        m2 = find(move, body);
+      }
+      if (m2.score >= HAND_MIN) { matches.set(move, m2); progress?.(`${move}: ${keep}와 같은 자리에서 찾아져, 그 자리를 막고 다시 찾았어요 (${m2.score.toFixed(2)})`); }
+      else { badHands.add(move); progress?.(`${move}: ${keep}와 같은 자리에서 찾아졌고, 다른 자리는 찾지 못했어요`); }
+    }
+  }
+  const handValid = (c: string, min: number): RefMatch | null => { const m = matches.get(c); return m && m.score >= min && !badHands.has(c) ? m : null; };
+  for (const n of handNames) { const m = handValid(n, GOOD); if (m) claim(piece(n), m, ref, claimed); }
+  stage(['hair_back']);
 
   // 3) 배율: 몸통을 1로 두고 파츠별 비율.
   const hints: Record<string, number> = {};
@@ -122,7 +252,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   if (mh && ok(mh.scale / mt.scale)) hints.head = mh.scale / mt.scale;
   const legs = SIDES.map(s => good(`leg_${s}`, 0.65)).filter((m): m is RefMatch => !!m).map(m => m.scale / mt.scale).filter(ok);
   if (legs.length) { const v = legs.reduce((s, x) => s + x, 0) / legs.length; for (const s of SIDES) if (a.parts.has(`leg_${s}`)) hints[`leg_${s}`] = v; }
-  const hands = SIDES.map(s => good(`hand_${s}`, 0.6)).filter((m): m is RefMatch => !!m).map(m => m.scale / mt.scale).filter(ok);
+  const hands = SIDES.map(s => handValid(`hand_${s}`, 0.6)).filter((m): m is RefMatch => !!m).map(m => m.scale / mt.scale).filter(ok);
   if (hands.length) {
     const v = hands.reduce((s, x) => s + x, 0) / hands.length;
     for (const s of SIDES) {
@@ -175,30 +305,63 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const layerConflicts: PlaceResult['layerConflicts'] = [];
   const boneOf = (anchor: string): string => anchor === 'head' ? 'head' : /^hand_/.test(anchor) ? anchor : anchor === 'torso' ? 'chest' : (placedProps.get(anchor)?.bone ?? 'chest');
   // 손이나 머리에 붙는 것부터, 다른 소품에 붙는 것은 나중에.
+  const attachIssues: AttachIssue[] = [];
+  const optionsFor = (n: string): string[] => [...['head', 'hand_R', 'hand_L', 'torso', ...props.filter(q => q !== n)].filter(c => a.parts.has(c) && !a.shared.has(c)), 'none'];
+  const pct = (v: number): string => `${Math.round(v * 100)}%`;
   const pending = propOrder(props, attach);
   let guard = 0;
   while (pending.length && guard++ < 20) {
     const n = pending.shift()!;
+    if (attach[n] === 'none') { notes.push({ code: 'PROP_DROPPED', part: n, message: `답 파일에 따라 ${eulReul(n)} 리그에서 뺐어요.` }); continue; }
     const m = good(n, 0.55);
-    if (!m) { notes.push({ code: 'PROP_UNPLACED', part: n, message: `${eulReul(n)} 기준 그림에서 찾지 못해 리그에서 뺐어요 (맞춤 점수 ${(matches.get(n)?.score ?? 0).toFixed(2)}).` }); continue; }
-    let anchor = attach[n];
-    if (anchor && !a.parts.has(anchor)) { notes.push({ code: 'PROP_UNPLACED', part: n, message: `답 파일이 ${eulReul(n)} 붙이라고 한 ${iGa(anchor)} 없어요.` }); anchor = ''; }
-    if (!anchor) {
-      const cands: Array<{ name: string; overlap: number; gap: number; pri: number }> = [];
-      for (const c of ['hand_R', 'hand_L', 'head', 'torso', ...placedProps.keys()]) {
-        const mc = c === 'torso' ? mt : good(c, /^hand_/.test(c) ? 0.6 : GOOD);
-        if (!mc || !a.parts.has(c) || a.shared.has(c)) continue;
-        const o = footprintOverlap(piece(c), mc, piece(n), m);
-        cands.push({ name: c, ...o, pri: /^hand_/.test(c) ? 3 : c === 'head' ? 2 : c === 'torso' ? 0 : 1 });
-      }
-      const touching = cands.filter(c => c.overlap >= 0.05).sort((x, y) => y.pri - x.pri || y.overlap - x.overlap);
-      const near = cands.filter(c => c.gap <= refH * 0.05).sort((x, y) => x.gap - y.gap || y.pri - x.pri);
-      anchor = (touching[0] ?? near[0])?.name ?? '';
-      // 아직 자리를 못 잡은 다른 소품에 붙을 수도 있으니 한 번은 미룬다.
-      if (!anchor && pending.length && guard < 10) { pending.push(n); continue; }
+    if (!m) {
+      const sc = (matches.get(n)?.score ?? 0).toFixed(2);
+      notes.push({ code: 'PROP_UNPLACED', part: n, message: `${eulReul(n)} 기준 그림에서 찾지 못해 리그에서 뺐어요 (맞춤 점수 ${sc}).` });
+      attachIssues.push({ part: n, code: 'ATTACH_NOT_FOUND', guess: null, options: ['none'], why: `${eulReul(n)} 기준 그림에서 찾지 못했어요 (맞춤 점수 ${sc}). 기준 그림에 이 소품이 보이지 않거나 다르게 그려져 있어요.` });
+      continue;
     }
-    if (!anchor) { notes.push({ code: 'PROP_UNPLACED', part: n, message: `${iGa(n)} 어디에 붙는지 알 수 없어 리그에서 뺐어요. answers.json의 attach에 적어 주세요.` }); continue; }
-    const ma = anchor === 'torso' ? mt : (good(anchor, 0.5) ?? null);
+    let anchor = attach[n];
+    let unsure = '';
+    if (anchor) {
+      // 답 파일이 붙일 곳을 정해 줬다. 없는 이름이거나, 리그에 들어가지 않는 소품이면 어림으로 바꾸지 않고 다시 묻는다.
+      const isProp = props.includes(anchor);
+      if (!a.parts.has(anchor) || a.shared.has(anchor) || anchor === n || !(['head', 'torso', 'hand_R', 'hand_L'].includes(anchor) || isProp)) {
+        notes.push({ code: 'PROP_UNPLACED', part: n, message: `답 파일이 ${eulReul(n)} 붙이라고 한 ${anchor}라는 곳이 없어 리그에서 뺐어요.` });
+        attachIssues.push({ part: n, code: 'ATTACH_NOT_FOUND', guess: null, options: optionsFor(n), why: `답 파일의 attach가 ${eulReul(n)} ${anchor}에 붙이라고 했는데, 그런 이름의 붙일 곳이 없어요. 이름을 확인해 주세요 (대소문자까지 같아야 해요).` });
+        continue;
+      }
+      if (isProp && !placedProps.has(anchor)) {
+        // 붙을 소품이 아직 자리를 잡지 않았으면 그 뒤로 미룬다. 그 소품이 리그에서 빠졌으면 붙일 곳이 없는 것이다.
+        if (pending.includes(anchor) && guard < 15) { pending.push(n); continue; }
+        notes.push({ code: 'PROP_UNPLACED', part: n, message: `${eulReul(n)} 붙일 ${iGa(anchor)} 리그에 없어 ${n}도 뺐어요.` });
+        attachIssues.push({ part: n, code: 'ATTACH_NOT_FOUND', guess: null, options: optionsFor(n).filter(c => c !== anchor), why: `답 파일이 ${eulReul(n)} ${anchor}에 붙이라고 했는데, ${eunNeun(anchor)} 리그에서 빠졌어요. 다른 붙일 곳을 적거나 none이라고 적어 주세요.` });
+        continue;
+      }
+    } else {
+      const cands: AnchorCandidate[] = [];
+      for (const c of ['hand_R', 'hand_L', 'head', 'torso', ...placedProps.keys()]) {
+        if (!a.parts.has(c) || a.shared.has(c)) continue;
+        const kind: AnchorKind = /^hand_/.test(c) ? 'hand' : c === 'head' ? 'head' : c === 'torso' ? 'torso' : 'prop';
+        // 손은 자리를 믿을 수 있는 것만, 이미 붙인 소품은 붙일 때 쓴 자리 그대로 후보가 된다.
+        const mc = c === 'torso' ? mt : kind === 'hand' ? handValid(c, 0.55) : kind === 'prop' ? (matches.get(c) ?? null) : good(c);
+        if (!mc) continue;
+        cands.push({ name: c, kind, ...footprintOverlap(piece(c), mc, piece(n), m), score: mc.score });
+      }
+      const choice = chooseAnchor(cands, refH, n);
+      // 또렷이 닿은 곳이 없으면, 아직 자리를 못 잡은 다른 소품에 붙을 수도 있으니 한 번은 미룬다.
+      if (!['worn', 'held', 'touching'].includes(choice.how) && pending.length && guard < 10) { pending.push(n); continue; }
+      anchor = choice.anchor; unsure = choice.unsure;
+      progress?.(`${n}: 닿은 곳 ${cands.filter(c => c.overlap >= TOUCH).map(c => `${c.name}(겹침 ${pct(c.overlap)}, 소품의 ${pct(c.share)})`).join(', ') || '없음'} → ${anchor ? `${anchor}${unsure ? ' (어림)' : ''}` : '정하지 못함'}`);
+      if (process.env.MADIRIG_DEBUG) progress?.(`${n}: 후보 ${cands.map(c => `${c.name}(overlap ${c.overlap.toFixed(3)} share ${c.share.toFixed(3)} gap ${c.gap.toFixed(1)} score ${c.score.toFixed(3)})`).join(', ')}`);
+    }
+    if (!anchor) {
+      notes.push({ code: 'PROP_UNPLACED', part: n, message: `${iGa(n)} 어디에 붙는지 알 수 없어 리그에서 뺐어요. answers.json의 attach에 적어 주세요.` });
+      attachIssues.push({ part: n, code: 'ATTACH_NOT_FOUND', guess: null, options: optionsFor(n), why: `${iGa(n)} 기준 그림에서 어느 파츠와도 닿아 있지 않아, 어디에 붙는지 알 수 없어요.` });
+      continue;
+    }
+    if (unsure) attachIssues.push({ part: n, code: 'ATTACH_UNSURE', guess: anchor, options: optionsFor(n), why: unsure });
+    // 버린 손 자리(몸의 살색 위에서 찾은 손)는 답으로 손을 골랐어도 쓰지 않는다.
+    const ma = anchor === 'torso' ? mt : /^hand_/.test(anchor) ? handValid(anchor, 0.5) : (good(anchor, 0.5) ?? null);
     const source: Placement['source'] = attach[n] ? 'answer' : 'reference';
     let pl: Placement;
     if (/^hand_/.test(anchor) && ma) {
@@ -225,8 +388,19 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
         else if (hf && frontOf(piece(n), m, piece('hair_front'), hf, ref) > 0) orderAnchor = 'hair_front';
       }
       pl = { part: n, bone: boneOf(anchor), anchor, mode: 'relative', ...r, orderAnchor, layer, source, confidence: m.score };
-    } else { notes.push({ code: 'PROP_UNPLACED', part: n, message: `${eulReul(n)} 붙일 ${eulReul(anchor)} 기준 그림에서 찾지 못했어요.` }); continue; }
+    } else {
+      notes.push({ code: 'PROP_UNPLACED', part: n, message: `${eulReul(n)} 붙일 ${eulReul(anchor)} 기준 그림에서 찾지 못했어요.` });
+      const k = attachIssues.findIndex(i => i.part === n);
+      if (k >= 0) attachIssues.splice(k, 1);
+      attachIssues.push({ part: n, code: 'ATTACH_NOT_FOUND', guess: null, options: optionsFor(n).filter(c => c !== anchor), why: `${eulReul(n)} 붙일 ${eulReul(anchor)} 기준 그림에서 찾지 못해, 놓을 자리를 알 수 없어요.` });
+      continue;
+    }
     placements.push(pl); placedProps.set(n, pl);
+  }
+
+  // 리그에 들어가지 못한 소품은 빠짐없이 답이 필요한 것으로 남긴다 (일부러 뺀 것만 예외). 빠진 채 합격이 나가면 안 된다.
+  for (const n of props) if (!placedProps.has(n) && attach[n] !== 'none' && !attachIssues.some(i => i.part === n)) {
+    attachIssues.push({ part: n, code: 'ATTACH_NOT_FOUND', guess: null, options: optionsFor(n), why: `${eulReul(n)} 붙일 곳을 정하지 못해 리그에서 뺐어요.` });
   }
 
   // 5) 닮음 검사용 중심.
@@ -239,7 +413,9 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   }
   const out: PlaceResult['matches'] = {};
   for (const [n, m] of matches) out[n] = { score: Math.round(m.score * 1000) / 1000, scale: Math.round(m.scale / mt.scale * 1000) / 1000, rot: m.rot };
+  // 버린 손은 확인용 그림에 그리지 않게 점수를 0으로 적는다 (원래 점수는 진행 기록에 남는다).
+  for (const n of badHands) if (out[n]) out[n] = { ...out[n], score: 0 };
   const found: Record<string, Xf> = {};
   for (const [n, m] of matches) found[n] = m.xf;
-  return { placements, scaleHints: Object.keys(hints).length ? hints : null, refCentres, matches: out, found, layerConflicts, notes };
+  return { placements, scaleHints: Object.keys(hints).length ? hints : null, refCentres, matches: out, found, layerConflicts, notes, attachIssues, ctx: { ref, K, torso: mt, matches, before, after: claimed } };
 }

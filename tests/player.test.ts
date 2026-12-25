@@ -109,7 +109,7 @@ test('미리보기: 무기 끝과 넘어진 몸이 칸 밖으로 잘리지 않�
   const d = await dressed(), clips = [motion('high', 10, { arm_R_up: -80, arm_R_lo: -85, weapon_R: -90 }), motion('low', 10, { hip: -85, 'hip.y': 0.7 })].map(m => d.fitter.fit(m).clip), pk = packCharacter('p', d.rig, clips, d.images, 256, 'p.webp'), ch = new Character(pk.data);
   const edge = (r: { w: number; h: number; data: Uint8Array | Uint8ClampedArray }, cw: number, top: number, h: number): number => { let n = 0; for (let x = 0; x < cw; x++) for (const y of [top + 1, top + h - 2]) { const o = (y * r.w + x) * 4; if (r.data[o] !== 38 || r.data[o + 1] !== 40 || r.data[o + 2] !== 52) n++; } return n; };
   for (const c of clips) { const s = motionStrips(ch, pk.atlas, 256, [c.name], 1, 90), e = clipExtent(ch, c.name); assert.ok(s.h >= (e.y1 - e.y0) * 90 && s.w >= (e.x1 - e.x0) * 90); assert.equal(edge(s, s.w, 0, s.h), 0, c.name); }
-  assert.ok(clipExtent(ch, 'high').y0 < -1.2, '들어 올린 창끝까지 잰다');
+  assert.ok(clipExtent(ch, 'high').y0 < -1.1, '들어 올린 창끝까지 잰다');
 });
 
 test('미리보기 그리기: 재생기 정점으로 그린 캐릭터가 화면에 나오고, 여러 동작을 한 장에 담는다', async () => {

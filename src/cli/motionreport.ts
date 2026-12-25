@@ -3,7 +3,8 @@ import { RigClip } from '../player/clip.js';
 import { RigWeapon } from '../player/rig.js';
 import { ExtrasNote } from '../motion/extras.js';
 import { MotionReport, openLines } from '../motion/check.js';
-import { lineText, Look, Verdict } from '../motion/look.js';
+import { lineText, Look, unmeasured } from '../motion/look.js';
+import { Verdict } from '../core/verdict.js';
 import { CheckLine, GRADE_NAMES, MOTION_LIMITS, MOTION_MEASURES, MOTION_RULES, MotionLimit, RULE_IDS } from '../motion/rules.js';
 
 export interface AnimateSummary {
@@ -51,7 +52,7 @@ export function motionReport(s: AnimateSummary): string {
     const w = all.reduce((a, b) => (rank(b.c) > rank(a.c) || (rank(b.c) === rank(a.c) && b.c.value > a.c.value) ? b : a));
     L.push(`| ${id} ${w.c.label} | ${GRADE_NAMES[MOTION_RULES[id].grade]} | ${w.c.text.replace(/\|/g, '/')} | ${w.m} | ${all.filter(q => !q.c.pass && q.c.allowed === undefined).length} |`);
   }
-  const skipped = s.motions.flatMap(m => m.checks.filter(c => c.skipped && !/않음/.test(c.text)).map(c => `${m.title ?? m.name}: ${c.id} ${c.text}`));
+  const skipped = s.motions.flatMap(m => m.checks.filter(unmeasured).map(c => `${m.title ?? m.name}: ${c.id} ${c.text}`));
   if (skipped.length) L.push('', '재지 못한 것:', '', ...skipped.map(t => `- ${t}`));
   L.push('', '## 기준의 출처', '');
   for (const l of Object.values(MOTION_LIMITS) as MotionLimit[]) L.push(`- **${l.rule} ${l.about}** ${+l.value.toFixed(6)}${l.unit}. ${l.source ?? `임시 기준이라 불합격을 내지 않아요. ${l.basis ?? '출처를 찾지 못했어요.'}`}`);

@@ -2,9 +2,11 @@
 //
 // 고칠 때는 여기 숫자와 출처, tests/motion-check.test.ts에 못 박은 값을 함께 고친다. 출처를 찾지 못한 값은 source를 비워 두고, 그런 값은 불합격을 내지 않는다.
 
-/** 틀렸을 때 어떻게 하는지. error 불합격, warn 그림을 보고 답해야 합격, ask 멈추고 질문, info 숫자만 적기. */
-export type Grade = 'error' | 'warn' | 'ask' | 'info';
-export const GRADE_NAMES: Record<Grade, string> = { error: '오류', warn: '경고', ask: '묻기', info: '알림' };
+import { Grade, GRADE_KO } from '../core/verdict.js';
+import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
+/** 틀렸을 때 어떻게 하는지. 리그 검사와 같은 등급을 쓴다: error 불합격, warn과 ask 그림을 보고 답해야 합격, info 숫자만 적기. */
+export type { Grade };
+export const GRADE_NAMES = GRADE_KO;
 
 /** 표의 검사 하나. grade는 이 검사가 낼 수 있는 가장 무거운 판정. */
 export interface Rule { label: string; grade: Grade; /** 동작 파일의 allow에 적으면 봐주는 이름. 없으면 적어도 봐주지 않는다. */ allow?: string }
@@ -125,7 +127,7 @@ export type MotionLimitKey = keyof typeof MOTION_LIMITS;
 
 /** 합격선이 아니라 재는 방법을 정하는 값. 이 값이 바뀌면 같은 동작도 다르게 재진다. */
 export const MOTION_MEASURES = {
-  view: { value: 520, unit: 'px', about: '캐릭터가 화면에서 가장 크게 보일 때의 키', basis: '사용자가 기준표의 추천을 골랐다' },
+  view: { value: MAX_SCREEN_HEIGHT, unit: 'px', about: '캐릭터가 화면에서 가장 크게 보일 때의 키', basis: '사용자가 기준표의 추천을 골랐다' },
   touch: { value: 0.0076, unit: '키', about: '두 발이 모두 이보다 높으면 뜬 것으로 보고, 몸이 이보다 가까우면 바닥에 닿은 것으로 본다', source: 'Winter 1992, Foot Trajectory in Human Gait (Phys Ther 72(1)): 걸을 때 발끝이 지나가는 높이가 평균 1.29cm. 키 1.7m로 나눔' },
   plant: { value: 0.003, unit: '키', about: '발이 이보다 바닥에 가까우면 디딘 것으로 보고 미끄러짐을 잰다', source: PHYS },
   gravity: { value: Math.round(9.81 / 1.7 * 100) / 100, unit: '키/초²', about: '두 발이 다 떠 있는 시간이면 올라야 하는 높이(중력 × 시간² ÷ 8)를 구하는 값', source: '던져진 물체의 높이 식. 중력 9.81m/s²를 키 1.7m로 나눔' },

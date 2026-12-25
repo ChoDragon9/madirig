@@ -2,7 +2,7 @@
 import { mkdtemp, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { drawPuppetSheet } from './puppet.js';
+import { drawPuppetReference, drawPuppetSheet } from './puppet.js';
 import { writePng, readRaster } from '../../src/io/image.js';
 import { cmdRun } from '../../src/cli/run.js';
 import { loadRig } from '../../src/cli/rigfile.js';
@@ -25,7 +25,7 @@ let base: Promise<Rigged> | null = null;
 /** 가짜 시트로 만든 리그. 같은 테스트 파일 안에서는 한 번만 만든다. */
 export const puppetRig = (): Promise<Rigged> => (base ??= (async () => {
   const at = await mkdtemp(join(tmpdir(), 'madirig-motion-')), sheet = join(at, 'puppet_parts.png'), dir = join(at, 'out');
-  await writePng(sheet, drawPuppetSheet({}));
+  await writePng(sheet, drawPuppetSheet({})); await writePng(join(at, 'puppet_ref.png'), drawPuppetReference());
   const code = await quiet(() => cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, noVision: true, maxRefine: 40 }));
   if (code !== 0) throw new Error(`가짜 리그를 만들지 못했어요 (${code})`);
   const images = new Map<string, Raster>();

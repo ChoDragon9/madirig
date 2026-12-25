@@ -1,0 +1,115 @@
+// 검사 결과를 묶어 합격인지 정하는 공통 틀. 리그 검사와 동작 검사가 같이 쓴다. 파일 입출력 없음.
+//
+// 규칙 (madirig 검사 기준표 3장):
+// - 출처 없는 기준은 혼자서 불합격을 내지 못한다. 오류로 적어도 경고로 내려간다.
+// - 오류가 있으면 불합격, 경고나 묻기가 남으면 확인 필요, 재지 못한 검사가 있으면 판정 못 함이다.
+// - 경고와 묻기는 그림을 보고 "괜찮다"고 답해야 풀리고, "문제가 있다"고 답하면 불합격이다.
+
+/** 오류, 경고, 묻기, 알림. */
+export type Grade = 'error' | 'warn' | 'ask' | 'info';
+/** 합격, 확인 필요, 불합격, 판정 못 함. */
+export type Verdict = 'pass' | 'review' | 'fail' | 'unjudged';
+
+export const GRADE_KO: Record<Grade, string> = { error: '오류', warn: '경고', ask: '묻기', info: '알림' };
+export const VERDICT_KO: Record<Verdict, string> = { pass: '합격', review: '확인 필요', fail: '불합격', unjudged: '판정 못 함' };
+
+/**
+ * 기준 하나. source가 없으면 임시 기준이다: 재서 알리기만 하고 불합격을 내지 않는다.
+ * 뜻으로 정해지는 기준(뒤집힌 삼각형 0개 같은 것)은 source에 '정의'로 시작하는 글을 적는다. basis는 참고했지만 합격선의 출처는 아닌 글.
+ */
+export interface Limit { value: number; unit: string; about: string; source?: string; basis?: string }
+export const isProvisional = (l: Pick<Limit, 'source'>): boolean => !l.source;
+
+/** 검사 결과 한 줄. */
+export interface CheckLine {
+  /** 기준표의 번호 (예: 다1). */
+  id: string;
+  label: string;
+  grade: Grade;
+  /** 기준 안에 있는지. 재지 못했으면 false이고 unjudged에 까닭이 있다. */
+  pass: boolean;
+  value?: number;
+  limit?: number;
+  /** 사람이 읽는 잰 값. */
+  text: string;
+  /** 어느 관절, 파츠, 프레임인지. */
+  where?: string;
+  /** 출처 없는 기준으로 쟀다. */
+  provisional?: true;
+  /** 재지 못한 까닭. 합격으로 치지 않는다. */
+  unjudged?: string;
+  /** 넘었지만 봐준 까닭 (동작 파일에 미리 적어 둔 과장). 결과에 모두 보여 준다. */
+  allowed?: string;
+  /** 문제 코드 (madirig explain). */
+  code?: string;
+  /** 보고 답할 그림. */
+  show?: string;
+  /** 이 줄이 무엇을 두고 한 말인지 가르는 값 (고른 관절 자리, 그림의 지문). 바뀌면 앞서 한 답은 쓰지 않는다. */
+  about?: string;
+}
+
+/** 검사 결과 한 줄을 만든다. 기준에 출처가 없으면 오류를 경고로 내린다. */
+export function checkLine(l: Omit<CheckLine, 'provisional' | 'limit'> & { limits?: Limit | Limit[] }): CheckLine {
+  const { limits, ...rest } = l;
+  const list = limits === undefined ? [] : Array.isArray(limits) ? limits : [limits];
+  const loose = list.some(isProvisional);
+  return {
+    ...rest,
+    grade: loose && l.grade === 'error' ? 'warn' : l.grade,
+    ...(list.length === 1 ? { limit: list[0].value } : {}),
+    ...(loose ? { provisional: true as const } : {}),
+  };
+}
+
+/** 짧은 지문 (FNV-1a 32비트 두 번). 답이 어느 그림을 보고 한 답인지 묶는 데 쓴다. */
+export function fingerprint(s: string): string {
+  let a = 0x811c9dc5, b = 0x9747b28c;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ (c + 0x9e), 0x01000193) >>> 0; }
+  return a.toString(36).padStart(7, '0') + b.toString(36).padStart(7, '0');
+}
+
+/** 보고 답하는 질문의 이름. 잰 값이나 본 그림이 바뀌면 이름도 바뀌어서, 옛 답으로 새 리그를 통과시키지 못한다. */
+export function lookId(l: CheckLine): string {
+  return `look_${l.id}${l.where ? `_${l.where.replace(/[^\w가-힣]+/g, '-')}` : ''}_${fingerprint([l.id, l.where ?? '', l.text, l.about ?? ''].join('|')).slice(0, 8)}`;
+}
+
+/** 답: 괜찮음, 문제 있음, 모르겠음. */
+export type LookAnswer = 'ok' | 'problem' | 'unsure';
+export const LOOK_OPTIONS: LookAnswer[] = ['ok', 'problem', 'unsure'];
+
+export interface Judged {
+  verdict: Verdict;
+  /** 불합격을 낸 오류. */
+  errors: CheckLine[];
+  /** 그림을 보고 문제가 있다고 답한 경고와 묻기. */
+  rejected: CheckLine[];
+  /** 아직 답이 없는 경고와 묻기. */
+  open: CheckLine[];
+  /** 보고 괜찮다고 답한 경고와 묻기. */
+  cleared: CheckLine[];
+  /** 재지 못한 검사. */
+  unjudged: CheckLine[];
+  /** 적어 둔 까닭으로 봐준 것. */
+  allowed: CheckLine[];
+}
+
+/** 검사 결과를 모아 합격, 확인 필요, 불합격, 판정 못 함 가운데 하나로 정한다. answers는 질문 이름(lookId) → 답. */
+export function judge(lines: CheckLine[], answers: Record<string, string | undefined> = {}): Judged {
+  const j: Judged = { verdict: 'pass', errors: [], rejected: [], open: [], cleared: [], unjudged: [], allowed: [] };
+  for (const l of lines) {
+    if (l.grade === 'info') continue;
+    if (l.unjudged) { j.unjudged.push(l); continue; }
+    if (l.pass) continue;
+    if (l.allowed) { j.allowed.push(l); continue; }
+    // 출처 없는 기준은 오류로 적혀 있어도 경고로만 센다.
+    if (l.grade === 'error' && !l.provisional) { j.errors.push(l); continue; }
+    const a = answers[lookId(l)];
+    if (a === 'problem') j.rejected.push(l); else if (a === 'ok') j.cleared.push(l); else j.open.push(l);
+  }
+  // 묻기는 답이 없다는 것 자체가 막힌 까닭이라, 재지 못한 것보다 먼저 묻지 않고 판정 못 함을 앞세운다: 답해도 합격이 되지 않기 때문이다.
+  j.verdict = j.errors.length || j.rejected.length ? 'fail' : j.unjudged.length ? 'unjudged' : j.open.length ? 'review' : 'pass';
+  return j;
+}
+
+/** 좋은 결과가 앞에 오게 견주는 값. */
+export const verdictRank = (v: Verdict): number => ({ pass: 0, review: 1, unjudged: 2, fail: 3 })[v];
