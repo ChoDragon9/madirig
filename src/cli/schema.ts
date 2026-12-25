@@ -57,6 +57,7 @@ export const SCHEMAS: Record<string, unknown> = {
       drop: '[파츠 이름]. 게임에서 쓰지 않을 파츠 (접은 우산과 편 우산처럼 겹치는 것)',
       faces: '{표정 이름: 그림 파일}. head.png와 같은 비율로 그린 머리 그림. 경로는 setup.json 기준. 기본 동작이 부르는 이름: neutral, blink(눈 감음), serious(진지함), angry(화남), smile(웃음), cheer(활짝 웃음), damaged(아파함), panic_gag(깜짝 놀람), masked(가면)',
       style: '기본 동작 묶음 이름 (madirig motion list)', main: '"R"|"L". 주로 쓰는 무기를 쥔 손', heightM: '캐릭터의 키 (m). 적으면 걷는 빠르기와 점프 중력을 재고, 없으면 판정하지 않는다',
+      flip: '"ok"|"never"|{keep: [파츠 이름]}. 왼쪽을 볼 때 그림을 뒤집어도 되는지. ok는 그냥 뒤집어도 됨, never는 게임에서 뒤집지 않음(왼쪽용 캐릭터를 따로 둠), keep은 그대로여야 하는 파츠(칼, 글자가 있는 몸통, 흉터가 있는 머리). 없으면 한 번 묻는다. 사용자가 정할 일이라 비서가 지어내지 않는다',
     },
   },
   motion: {
@@ -66,7 +67,8 @@ export const SCHEMAS: Record<string, unknown> = {
       name: '동작 이름', fps: '초당 장수', frames: '마지막 프레임 번호', loop: '반복하는지', hold: '끝난 자세로 멈추는지', stride: '한 바퀴에 나아가는 거리 (걷기, 달리기)', travel: '동작하는 동안 나아가는 거리 (돌진, 내딛는 공격)', path: '프레임마다 거기까지 나아간 거리 (frames+1개). 없으면 두 발을 든 동안 나아간다',
       events: '[{f, name}]. 때리는 순간은 hit, 던질 때 throw, 받을 때 catch', face: '[[프레임, 표정 이름]]', plant: '{R: [[처음, 끝]], L: [[처음, 끝]]}. 발이 바닥을 디딘 프레임. 없으면 발의 높이와 움직임으로 어림한다',
       knee: '{R: [도], L: [도]}. 가져온 원래 동작의 무릎 (곧으면 0, 굽히면 +). motion import가 적고 검사만 읽는다',
-      allow: '[{rule, why}]. 일부러 한 과장. 까닭을 적은 것만 검사가 봐주고 결과에 목록으로 남는다. rule: float(두 발이 뜸), stretch(팔다리를 늘림), limp(다리를 젊), spin(한 바퀴 돌림), kick(무릎을 펴고 높이 참), quick(준비 없이 때림), cover(얼굴을 가림), release(무기를 손에서 놓음), midair(이단 점프처럼 공중에서 다시 떠오름), crouch(몸을 낮추거나 숙이고 걸음)',
+      allow: '[{rule, why}]. 일부러 한 과장. 까닭을 적은 것만 검사가 봐주고 결과에 목록으로 남는다. rule: float(두 발이 뜸), stretch(팔다리를 늘림), limp(다리를 젊), spin(한 바퀴 돌림), kick(무릎을 펴고 높이 참), quick(준비 없이 때림), cover(얼굴을 가림), release(무기를 손에서 놓음), midair(이단 점프처럼 공중에서 다시 떠오름), crouch(몸을 낮추거나 숙이고 걸음), smear(잔상을 그려 넣음), tempo(배속을 일부러 바꿈)',
+      rate: '게임이 이 동작을 틀 배속 (1이 만든 빠르기). 검사만 읽는다: 재생기에는 play의 speed로 준다', react: '{at?: 맞는 순간의 프레임 (없으면 0), stop?: 히트스톱의 길이(초), 길이를 모르면 true}. 맞는 쪽의 동작이라는 표시. 이름이 hit이나 knockdown이면 없어도 맞는 동작으로 본다', limbs: '{arm_R|arm_L|leg_R|leg_L: "move"|"still"}. 움직여야 하는 팔다리와 일부러 고정한 팔다리(방패 든 팔). move로 적은 것이 멈춰 있으면 알린다',
       ch: '{채널: [값]}. 반복이면 frames개, 아니면 frames+1개. 채널: hip.x, hip.y, hip, chest, head(선 자세에서 돈 각도), arm_R_up, arm_R_lo, arm_L_up, arm_L_lo(팔이 가리키는 방향), hand_R, hand_L(손목이 꺾인 각도), weapon_R, weapon_L(무기 끝이 가리키는 방향), ankle_R.x, ankle_R.y, ankle_L.x, ankle_L.y(고관절 아래에서 앞으로, 디딘 높이에서), foot_R, foot_L(발바닥이 기운 각도)',
     },
   },

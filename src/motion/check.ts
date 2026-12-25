@@ -7,12 +7,13 @@ import { checkAct } from './check-act.js';
 import { checkBalance, checkFlow } from './check-flow.js';
 import { checkGait, checkGround } from './check-gait.js';
 import { checkGaitLater } from './check-later-gait.js';
-import { checkActLater } from './check-later-act.js';
+import { checkActLater, checkActSet } from './check-later-act.js';
 import { checkFace } from './check-face.js';
 import { checkCloth } from './check-cloth.js';
 import { checkPose } from './check-pose.js';
 import { atlasMismatch, checkJoining, exportShift, standings } from './check-set.js';
 import type { FitResult } from './fit.js';
+import type { FlipAnswer } from './format.js';
 import { Lines, pct } from './lines.js';
 import { CheckContext, probeClip } from './probe.js';
 import { CheckLine, MOTION_LIMITS, MOTION_MEASURES } from './rules.js';
@@ -40,7 +41,7 @@ export interface Fitted extends Pick<FitResult, 'clip' | 'asked' | 'stats' | 'kn
 export interface SetReport { motions: MotionReport[]; /** 동작 하나가 아니라 전체에 대한 줄. */ whole: CheckLine[]; result: MotionResult }
 
 /** 동작 묶음 전체를 검사한다: 하나씩 재고, 이어질 때를 재고, 내보낸 파일을 다시 읽어 견준다. */
-export function checkMotions(cx: CheckContext, fits: Fitted[], shipped?: { data: CharacterData; atlas: Raster }): SetReport {
+export function checkMotions(cx: CheckContext, fits: Fitted[], shipped?: { data: CharacterData; atlas: Raster; /** 왼쪽을 볼 때의 답 (setup.json의 flip). */ flip?: FlipAnswer }): SetReport {
   const clips = fits.map(f => f.clip), motions = fits.map(f => checkClip(cx, f.clip, f)), whole = new Lines(), of = (n: string): MotionReport => motions.find(m => m.name === n)!;
   const add = (n: string, put: (l: Lines) => void): void => { const l = new Lines(clips.find(c => c.name === n)!.allow); put(l); of(n).checks.push(...l.list); };
   // 자4: 어느 동작에서 넘어오든, 넘어온 동작의 줄에 적는다. 가장 나쁜 짝 하나와 모두 몇 짝인지.
@@ -54,6 +55,7 @@ export function checkMotions(cx: CheckContext, fits: Fitted[], shipped?: { data:
     if (q.level === null && q.away === null) continue; const d = q.level === null || base?.level === null || base === undefined ? 0 : q.level - base.level, off = Math.abs(d) > MOTION_LIMITS.groundShift.value, gone = q.away !== null && Math.abs(q.away) > MOTION_LIMITS.comeBack.value;
     add(q.name, l => l.put('자5', !off && !gone, 'warn', gone && !off ? Math.abs(q.away!) : Math.abs(d), `디딘 바닥이 ${base.name}보다 ${Math.abs(d).toFixed(1)}px ${d < 0 ? '높음' : '낮음'}${q.away === null ? '' : `, 끝난 자리가 키의 ${(Math.abs(q.away) * 100).toFixed(1)}% 벗어남`}`, off ? ['groundShift'] : gone ? ['comeBack'] : ['groundShift', 'comeBack'], off ? '디딘 동안' : gone ? '끝난 자세' : ''));
   }
+  checkActSet(cx, clips, add, whole, shipped);
   // 마4: 내보낸 파일.
   if (shipped) {
     const e = exportShift(cx.rig, clips, shipped.data), px = e.shift * MOTION_MEASURES.view.value, a = atlasMismatch(cx.rig, shipped.data, cx.images, shipped.atlas), bad = e.missing.length > 0 || px > MOTION_LIMITS.exportShift.value;

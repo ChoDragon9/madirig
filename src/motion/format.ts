@@ -4,6 +4,7 @@
 // 팔은 가리키는 방향, 몸통과 머리는 선 자세에서 기운 만큼, 발은 바닥에서의 자리, 길이는 다리 길이의 배.
 // 캐릭터는 오른쪽을 본다. x는 앞(오른쪽)이 +, y는 아래가 +, 각도는 시계 방향이 + (0 앞, 90 아래, -90 위).
 
+import type { RigClip } from '../player/clip.js';
 import { Allowance, validateAllow } from './rules.js';
 
 export const MOTION_FORMAT = 'madirig-motion-1';
@@ -29,6 +30,12 @@ export const CHANNELS = [
   'foot_R', 'foot_L',
 ] as const;
 export type Channel = typeof CHANNELS[number];
+
+export const LIMBS = ['arm_R', 'arm_L', 'leg_R', 'leg_L'] as const;
+export type Limbs = NonNullable<RigClip['limbs']>;
+export type React = NonNullable<RigClip['react']>;
+/** 왼쪽을 볼 때의 답 (setup.json의 flip). ok 그냥 뒤집어도 됨, never 게임에서 뒤집지 않음, keep 그대로여야 하는 파츠 (칼, 글자가 있는 몸통, 흉터가 있는 머리). */
+export type FlipAnswer = 'ok' | 'never' | { keep: string[] };
 
 export interface MotionEvent { f: number; name: string }
 
@@ -60,6 +67,12 @@ export interface Motion {
   ch: Partial<Record<Channel, number[]>>;
   /** 가져온 원래 동작의 무릎 각도 (곧게 편 자세 0, 굽히면 +, 거꾸로 꺾이면 -). 다리는 발목 자리로 다시 풀어 그리므로, 원래 꺾임은 여기 적어 두고 검사만 읽는다. */
   knee?: Partial<Record<Side, number[]>>;
+  /** 게임이 이 동작을 틀 배속 (1이 만든 빠르기). 재생기는 읽지 않는다: 게임이 play의 speed로 준 값을 검사(자7)가 알게 적는다. */
+  rate?: number;
+  /** 맞는 쪽의 동작. */
+  react?: React;
+  /** 팔다리마다 움직이는지(move) 일부러 고정했는지(still). 적어 둔 것만 멈췄는지 검사한다(자8). */
+  limbs?: Limbs;
   /** 어디서 온 동작인지. */
   source?: string;
   /** 가져올 때 잰 값과 알림. */
@@ -123,10 +136,23 @@ export function validateMotion(x: unknown): string[] {
   for (const e of m.events ?? []) if (!e || !(e.f >= 0 && e.f <= m.frames) || !e.name) err.push(`이벤트가 이상해요: ${JSON.stringify(e)}`);
   for (const s of Object.keys(m.plant ?? {})) if (!SIDES.includes(s as Side)) err.push(`plant에는 R과 L만 쓸 수 있어요: ${s}`);
   for (const s of SIDES) for (const q of m.plant?.[s] ?? []) if (!Array.isArray(q) || q.length !== 2 || !q.every(Number.isInteger) || q[0] < 0 || q[1] < q[0] || q[1] > m.frames) err.push(`plant의 ${s}가 이상해요: ${JSON.stringify(q)}. [처음 프레임, 끝 프레임]으로 적어 주세요.`);
+  if (m.rate !== undefined && !(typeof m.rate === 'number' && m.rate > 0 && m.rate <= 20)) err.push(`rate는 0보다 큰 배속이어야 해요 (${JSON.stringify(m.rate)}).`);
+  if (m.react !== undefined) {
+    const r = m.react as unknown as Record<string, unknown> | null; if (!r || typeof r !== 'object' || Array.isArray(r)) err.push('react는 { "at": 맞는 프레임, "stop": 히트스톱 초 } 꼴이어야 해요.');
+    else {
+      for (const k of Object.keys(r)) if (k !== 'at' && k !== 'stop') err.push(`react에 모르는 항목이 있어요: ${k}. 쓸 수 있는 것: at, stop`);
+      if (r.at !== undefined && !(typeof r.at === 'number' && r.at >= 0 && r.at <= m.frames)) err.push(`react.at은 0에서 ${m.frames}까지의 프레임이어야 해요 (${JSON.stringify(r.at)}).`);
+      if (r.stop !== undefined && r.stop !== true && !(typeof r.stop === 'number' && r.stop >= 0 && r.stop <= 10)) err.push(`react.stop은 히트스톱의 길이(초)이거나, 길이를 모르면 true여야 해요 (${JSON.stringify(r.stop)}).`);
+    }
+  }
+  if (m.limbs !== undefined) { const l = m.limbs as unknown; if (!l || typeof l !== 'object' || Array.isArray(l)) err.push('limbs는 { "arm_L": "move" } 꼴이어야 해요.'); else for (const [k, v] of Object.entries(l)) if (!(LIMBS as readonly string[]).includes(k) || (v !== 'move' && v !== 'still')) err.push(`limbs가 이상해요: ${k} ${JSON.stringify(v)}. ${LIMBS.join(', ')}에 "move"나 "still"을 적어 주세요.`); }
   err.push(...validateAllow(m.allow));
   for (const f of m.face ?? []) if (!Array.isArray(f) || typeof f[1] !== 'string') err.push(`표정이 이상해요: ${JSON.stringify(f)}`);
   return err;
 }
+
+/** limbs에서 두 팔이나 두 다리에 적은 것을 서로 바꾼다. */
+const swapLimbs = (m: Motion, k: 'arm' | 'leg'): Pick<Motion, 'limbs'> => { if (!m.limbs) return {}; const { [`${k}_R` as const]: r, [`${k}_L` as const]: l, ...rest } = m.limbs; return { limbs: { ...rest, ...(l ? { [`${k}_R`]: l } : {}), ...(r ? { [`${k}_L`]: r } : {}) } }; };
 
 /** 두 팔과 무기의 앞뒤를 바꾼다 (주로 쓰는 무기를 뒤쪽 손에 쥔 캐릭터용). 다리는 그대로 둔다. */
 export function swapArms(m: Motion): Motion {
@@ -137,7 +163,7 @@ export function swapArms(m: Motion): Motion {
     if (b) ch[r] = b; else delete ch[r];
     if (a) ch[l] = a; else delete ch[l];
   }
-  return { ...m, ch };
+  return { ...m, ch, ...swapLimbs(m, 'arm') };
 }
 
 /** 두 다리의 앞뒤를 바꾼다 (옆모습에서는 어느 발이 앞이든 같은 동작이다). */
@@ -149,7 +175,7 @@ export function swapLegs(m: Motion): Motion {
     if (b) ch[r] = b; else delete ch[r];
     if (a) ch[l] = a; else delete ch[l];
   }
-  return { ...m, ch, ...(m.knee ? { knee: { ...(m.knee.L ? { R: m.knee.L } : {}), ...(m.knee.R ? { L: m.knee.R } : {}) } } : {}), ...(m.plant ? { plant: { ...(m.plant.L ? { R: m.plant.L } : {}), ...(m.plant.R ? { L: m.plant.R } : {}) } } : {}) };
+  return { ...m, ch, ...swapLimbs(m, 'leg'), ...(m.knee ? { knee: { ...(m.knee.L ? { R: m.knee.L } : {}), ...(m.knee.R ? { L: m.knee.R } : {}) } } : {}), ...(m.plant ? { plant: { ...(m.plant.L ? { R: m.plant.L } : {}), ...(m.plant.R ? { L: m.plant.R } : {}) } } : {}) };
 }
 
 /**

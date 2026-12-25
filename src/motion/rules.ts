@@ -58,6 +58,7 @@ export const ALLOWS: Record<string, string> = {
   float: '뛰어오르거나 마법으로 떠 있는 동작', stretch: '팔다리를 일부러 늘리거나 줄이는 연출', limp: '다리를 저는 연출', spin: '팔이나 무기를 한 바퀴 돌리는 연출',
   kick: '무릎을 편 채 높이 차는 발차기', quick: '준비가 짧은 빠른 잽', cover: '얼굴 앞을 막는 자세', release: '무기를 놓거나 던지는 동작',
   midair: '이단 점프, 공중 대시, 벽 차기, 떠오르는 공격처럼 공중에서 다시 떠오르는 동작', crouch: '몸을 낮추거나 숙이고 걷는 연출',
+  smear: '잔상이나 속도선을 그려 넣은 빠른 동작', tempo: '느린 장면처럼 일부러 바꾼 배속',
 };
 export interface Allowance { rule: string; why: string }
 /** allow에 적은 것을 살핀다. 모르는 이름과 까닭 없는 것은 받지 않는다. */

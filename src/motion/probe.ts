@@ -59,7 +59,7 @@ function facePoints(head: RigPart, img: Raster): SolidPoints {
   return bindPoints(head, skin.length >= 12 ? skin : low);
 }
 /** 그림의 불투명한 곳에서 고르게 뽑은 점. */
-function innerPoints(img: Raster, want = 70): Array<[number, number]> {
+export function innerPoints(img: Raster, want = 70): Array<[number, number]> {
   let on = 0; for (let i = 3; i < img.data.length; i += 4) if (img.data[i] >= 128) on++;
   const step = Math.max(1, Math.round(Math.sqrt(on / want))), out: Array<[number, number]> = [];
   for (let y = step >> 1; y < img.h; y += step) for (let x = step >> 1; x < img.w; x += step) if (img.data[(y * img.w + x) * 4 + 3] >= 128) out.push([x + 0.5, y + 0.5]);

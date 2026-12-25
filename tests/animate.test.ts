@@ -26,7 +26,7 @@ async function ready(): Promise<string> {
   const { dir } = await puppetRig(), at = join(await mkdtemp(join(tmpdir(), 'madirig-animate-')), 'run'); await cp(dir, at, { recursive: true });
   await writePng(join(at, 'parts', 'spear.png'), drawSpear()); await writePng(join(at, 'parts', 'cape.png'), drawCape()); return at;
 }
-const setup = { weapons: [{ part: 'spear', hand: 'R', grip: [20, 250], tip: [20, 14] }], style: 'spear' };
+const setup = { weapons: [{ part: 'spear', hand: 'R', grip: [20, 250], tip: [20, 14] }], style: 'spear', flip: 'ok' };
 
 test('animate: 리그 폴더에서 게임 폴더, 확인용 페이지, 보고서를 만들고, 게임 자료가 바로 재생된다', async () => {
   const at = await ready(), out = join(at, '..', 'out'); await writeFile(join(at, 'setup.json'), JSON.stringify(setup));

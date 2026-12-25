@@ -143,7 +143,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await mkdir(game, { recursive: true });
   await writeFile(join(game, `${name}.json`), JSON.stringify(pk.data)); await writeFile(join(game, `${name}.webp`), atlas);
   // 게임에 넘길 파일을 다시 읽어서 검사한다. 적는 동안 달라진 것도 잡게.
-  const shipped = { data: JSON.parse(await readFile(join(game, `${name}.json`), 'utf8')) as CharacterData, atlas: await decodeImage(await readFile(join(game, `${name}.webp`))) };
+  const shipped = { data: JSON.parse(await readFile(join(game, `${name}.json`), 'utf8')) as CharacterData, atlas: await decodeImage(await readFile(join(game, `${name}.webp`))), ...(setup.flip ? { flip: setup.flip } : {}) };
   const cx = checkContext(x.rig, ch, solids, images, fitter.ground); if (setup.heightM) cx.heightM = setup.heightM;
   const set = checkMotions(cx, fits, shipped), reports = set.motions;
   log(`[animate] 동작 ${clips.length}개를 입히고 검사했어요 (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
@@ -151,7 +151,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await writeFile(join(dir, 'demo.html'), demoPage({ title: name, player: bundle.classic, data: pk.data, image: `data:image/webp;base64,${atlas.toString('base64')}` }));
 
   // 다음에 고쳐 쓸 설정과, 무기와 흔들리는 곳을 확인하는 그림.
-  await writeFile(join(dir, 'setup.json'), JSON.stringify({ ...x.setup, style, main, ...(setup.faces ? { faces: Object.fromEntries(Object.entries(setup.faces).map(([k, f]) => [k, relative(dir, resolve(dirname(o.setup!), f))])) } : {}) }, null, 1));
+  await writeFile(join(dir, 'setup.json'), JSON.stringify({ ...x.setup, style, main, ...(setup.flip ? { flip: setup.flip } : {}), ...(setup.faces ? { faces: Object.fromEntries(Object.entries(setup.faces).map(([k, f]) => [k, relative(dir, resolve(dirname(o.setup!), f))])) } : {}) }, null, 1));
   await writeWebp(join(dir, 'setup.webp'), setupPicture(ch, pk.atlas, o.height), 88);
   const shown = [join(dir, 'setup.webp')];
   if (!o.noPreview) {

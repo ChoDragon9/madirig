@@ -351,6 +351,7 @@ export class Fitter {
       ...(m.stride ? { speed: r2(stride * m.fps / m.frames) } : {}), ...(path && !m.loop ? { travel: r2(path[path.length - 1]), path: path.map(r2) } : {}),
       ...(opt.raw ? {} : { plant: { R: spansOf(planted.R), L: spansOf(planted.L) } }), ...(m.allow?.length ? { allow: m.allow.map(a => ({ ...a })) } : {}),
       ...(m.events?.length ? { events: m.events.map(e => ({ ...e })) } : {}), ...(m.face?.length ? { face: m.face.map(x => [x[0], x[1]] as [number, string]) } : {}),
+      ...(m.rate !== undefined ? { rate: m.rate } : {}), ...(m.react ? { react: { ...m.react } } : {}), ...(m.limbs ? { limbs: { ...m.limbs } } : {}),
       rot, move: { hip: [mx, my] },
     };
     if (!opt.raw) {

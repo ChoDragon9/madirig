@@ -23,6 +23,12 @@ export interface RigClip {
   /** 일부러 한 과장과 그 까닭. 검사가 봐준 것이다. */
   allow?: Array<{ rule: string; why: string }>;
   face?: Array<[number, string]>;
+  /** 게임이 이 동작을 트는 배속. 적어 둔 값일 뿐이라 재생기는 읽지 않는다 (play의 speed로 준다). */
+  rate?: number;
+  /** 맞는 쪽의 동작. at은 맞는 순간의 프레임(없으면 0), stop은 히트스톱의 길이(초). 히트스톱이 있는데 길이를 모르면 true. */
+  react?: { at?: number; stop?: number | true };
+  /** 움직인다고 적어 둔 팔다리와 일부러 고정한 팔다리. */
+  limbs?: Partial<Record<'arm_R' | 'arm_L' | 'leg_R' | 'leg_L', 'move' | 'still'>>;
   /** 뼈마다 기본 자세에 더하는 회전(도). 도는 동작은 frames개, 아니면 frames + 1개. */
   rot: Record<string, number[]>;
   /** 뼈마다 기본 자세에 더하는 이동 [x들, y들] (부모 좌표계). */

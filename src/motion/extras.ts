@@ -4,7 +4,7 @@ import { Raster } from '../core/raster.js';
 import { PartPiece } from '../core/split.js';
 import { gridMesh, MeshFrame } from '../core/mesh.js';
 import { Rig, RigBone, RigPart, RigPlayer, RigSpring, RigWeapon, rigHeight, apply, invert, normDeg } from '../player/rig.js';
-import { Side } from './format.js';
+import { FlipAnswer, Side } from './format.js';
 
 export type SoftKind = 'hair' | 'cape' | 'skirt' | 'ribbon' | 'hang' | 'none';
 export type Pt = [number, number];
@@ -45,6 +45,8 @@ export interface Setup {
   main?: Side;
   /** 캐릭터의 키 (m). 걷는 빠르기(사11)와 점프 중력(아5)을 잴 때만 쓴다. */
   heightM?: number;
+  /** 왼쪽을 볼 때 그림을 뒤집어도 되는지에 대한 답. 없으면 묻는다. */
+  flip?: FlipAnswer;
 }
 
 export interface ExtrasNote { code: string; part?: string; message: string }
