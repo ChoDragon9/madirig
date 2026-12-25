@@ -1,0 +1,52 @@
+// run 명령: 파츠 이름과 두 손의 크기를 묻는 것.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SEEN } from './helpers/puppet.js';
+import { EXIT } from '../src/cli/main.js';
+import { run } from './helpers/run.js';
+
+test('가5 이름: 답하지 않은 이름이 있으면 --no-ask로 끝까지 가도 합격이 아니고, 빈 parts는 답이 아니다. 답하면 풀린다', async () => {
+  const named = async (parts: Record<string, string>): ReturnType<typeof run> => {
+    const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
+    await writeFile(answers, JSON.stringify({ parts, checks: { ...SEEN, place_prop_11: 'ok' } }));
+    return run({ prop: true }, { answers });
+  };
+  // 틀린 예: 소품 이름을 하나도 답하지 않았다 (빈 parts, 빈 칸).
+  const unanswered: Array<Record<string, string>> = [{}, { '11': '' }];
+  for (const parts of unanswered) {
+    const r = await named(parts);
+    assert.equal(r.code, EXIT.REVIEW);
+    assert.ok(r.report!.candidates.every(c => !c.pass));
+    assert.ok(r.report!.problems.some(p => p.code === 'NAMES_UNSURE'));
+  }
+  const ok = await named({ '11': 'stick' });
+  assert.ok(!ok.report!.problems.some(p => p.code === 'NAMES_UNSURE'));
+  assert.ok(ok.report!.candidates[0].global.every(g => g.key !== 'names'));
+});
+
+test('가5 몸통 이름: 몸통과 뒷머리의 이름이 서로 바뀌어 기준 그림과 아주 다르면, 다른 답이 다 있어도 보고 답하기 전에는 합격이 아니다', async () => {
+  const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
+  // 틀린 예: 3번(뒷머리)을 몸통, 4번(몸통)을 뒷머리라고 답했다. 고치기 전에는 합격(종료 0)이 나왔다.
+  await writeFile(answers, JSON.stringify({ parts: { '3': 'torso', '4': 'hair_back' }, checks: SEEN }));
+  const r = await run({}, { answers });
+  assert.equal(r.code, EXIT.REVIEW);
+  assert.ok(r.report!.candidates.every(c => !c.pass));
+  assert.ok(r.report!.candidates[0].global.some(g => g.key === 'reference' && !g.pass && g.kind === 'fail'), JSON.stringify(r.report!.candidates[0].global));
+  // 바르게 붙은 인형에는 묻지 않는다.
+  const good = await run({});
+  assert.ok(good.report!.candidates[0].global.every(g => g.key !== 'reference' || g.kind === 'info'));
+});
+
+test('가9 두 손의 크기: 소매라서 손을 그려진 그대로 둘 때, 앞쪽 손만 1.3배이거나 0.77배면 묻고, 같으면 묻지 않는다', async () => {
+  const hands = (r: Awaited<ReturnType<typeof run>>) => r.report!.candidates[0].global.find(g => g.key === 'hands');
+  // 틀린 예: 한 손만 크게, 한 손만 작게 그린 시트. 앞머리가 따로라 기준 그림으로 배율을 재지 않는다.
+  for (const sheetFrontHandScale of [1.3, 0.77]) {
+    const bad = await run({ sleeves: true, sheetFrontHandScale });
+    assert.ok(hands(bad) && !hands(bad)!.pass, `${sheetFrontHandScale}: ${JSON.stringify(bad.report!.candidates[0].global)}`);
+    assert.ok(bad.report!.candidates.every(c => !c.pass));
+  }
+  assert.equal(hands(await run({ sleeves: true })), undefined);
+});
