@@ -139,7 +139,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   const fails = a.anatomyFails ?? [];
   // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
   const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
-  const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD' || (f.code === 'LEG_BENT_FORWARD' && f.blocking)) && !mirroredParts.has(f.part)));
+  const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'HAND_BROKEN' || f.code === 'PART_MIXED') && f.id > 0) || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD' || (f.code === 'LEG_BENT_FORWARD' && f.blocking)) && !mirroredParts.has(f.part)));
   if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length && !bends.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
@@ -382,6 +382,21 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
           '고칠 곳은 한 군데입니다: 위아래 방향.',
           '- 어깨 쪽 끝(둥근 끝, 소매가 시작되는 쪽)이 위에, 손목 쪽 끝이 아래에 오게 팔을 내린 모습으로 그려 주세요.',
           `- 그 밖의 부분(길이, 폭, 색, 옷, 무늬)은 ${f.part}.png 그대로 두세요.`,
+          '', outSpec,
+        ].join('\n'),
+      });
+      continue;
+    }
+    if (f.code === 'HAND_BROKEN' || f.code === 'PART_MIXED') {
+      const hand = f.code === 'HAND_BROKEN';
+      items.push({
+        n: items.length + 1, part: f.part, other: hand ? f.part.replace('hand', 'arm') : 'torso', joint: '', code: f.code, title: hand ? '손 그림이 온전하지 않아요' : '다른 부위가 함께 그려져 있어요', where,
+        why: `${f.why} ${hand ? '손가락은 리깅으로 고칠 수 없어서' : '남은 부위는 리깅으로 떼어 낼 수 없어서'} 리깅을 시작하지 않았어요.`,
+        files: [now, refRel].filter((x): x is string => !!x), save: `${f.part}.png`,
+        prompt: [
+          `첨부한 ${f.part}.png는 지금 쓰는 ${partKo(f.part)} 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`, same, '',
+          ...(hand ? ['고칠 곳은 한 군데입니다: 손가락.', '- 엄지 하나와 손가락 넷이 저마다 또렷이 나뉘게 그려 주세요 (네 손가락 그림체면 캐릭터의 다른 손과 같은 수). 손가락이 더 있거나 녹아 붙거나 끊기면 안 됩니다.', '- 손의 방향, 쥔 모양, 오른손인지 왼손인지, 손목 끝은 지금 그림 그대로 두세요.']
+            : [`고칠 곳은 한 군데입니다: ${partKo(f.part)}만 남기기.`, `- ${iGa(partKo(f.part))} 아닌 부위(팔, 손, 다리, 무기 등)는 모두 지우고, 지운 자리 밑에 가려져 있던 몸과 옷을 빈틈없이 이어 그려 주세요.`, `- 그 밖의 부분(길이, 폭, 색, 옷, 무늬)은 ${f.part}.png 그대로 두세요.`]),
           '', outSpec,
         ].join('\n'),
       });

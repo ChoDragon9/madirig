@@ -99,6 +99,10 @@ export interface PuppetRefOptions {
   mirrored?: boolean;
   /** 뒤쪽 팔도 몸통 앞에 그린다 (두 팔이 모두 앞에 있는 맞는 자세). */
   farArmInFront?: boolean;
+  /** 기준 그림에서만 좌우를 뒤집어 그릴 파츠 (틀린 기준 그림: 앞쪽 손을 뒤집으면 왼손이 둘이 된다). */
+  mirror?: PuppetPart[];
+  /** 기준 그림의 앞쪽 팔을 팔꿈치에서 굽혀 그린다. backward는 거꾸로 꺾인 틀린 기준 그림. */
+  bentArm?: 'forward' | 'backward';
   /** 파츠를 기준 그림의 다른 자리에 그린다: 몸통의 시트 자리를 기준으로 옮길 거리 (1024 기준 px). 예: 손을 모자 옆으로 든 자세. */
   at?: Partial<Record<PuppetPart, [number, number]>>;
 }
@@ -288,6 +292,7 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
   const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, trousers: opts.trousers, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  if (ref.bentArm) clean.bentArm = ref.bentArm;
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;
@@ -306,7 +311,9 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
     const [dx, dy] = at[name], k = /^hand_/.test(name) ? ref.handScale ?? 1 : 1;
     // 손을 줄여 그릴 때는 손목 끝(시트의 740 또는 860, 412)이 제자리에 있게 한다.
     if (k !== 1) { const hx = name === 'hand_R' ? 740 : 860; stamp(img, drawPart(name, clean, S * k, W, H), Math.round((dx + OX + hx * (1 - k)) * S), Math.round((dy + 412 * (1 - k)) * S)); continue; }
-    stamp(img, drawPart(name, clean, S, W, H), Math.round((dx + OX) * S), Math.round(dy * S));
+    const part = drawPart(name, clean, S, W, H);
+    if (ref.mirror?.includes(name)) flipInPlace(part, false);
+    stamp(img, part, Math.round((dx + OX) * S), Math.round(dy * S));
   }
   changeBackground(img, opts.background);
   return ref.mirrored ? mirrorRaster(img) : img;

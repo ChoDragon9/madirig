@@ -17,13 +17,14 @@ import type { RosterEntry, ExtraPart } from './naming.js';
 import { EXTRA_LIKE } from './naming.js';
 import { ORDER_MARGIN, ORDER_MIN_SCORE, ORDER_SAME, ORDER_SHARED } from './order.js';
 import type { OrderPair } from './order.js';
+import type { RefFinding } from './refcheck.js';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
-  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), limb_order(가까운 팔다리가 앞인지), facing(보는 쪽). */
-  check: 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'limb_order' | 'facing';
+  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), limb_order(가까운 팔다리가 앞인지), facing(보는 쪽), ref_match(기준 그림에서 파츠를 찾았는지), hands_intact(손 그림이 온전한지), part_pure(한 파츠에 다른 부위가 없는지), ref_self(기준 그림 자체가 맞는지). */
+  check: 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'limb_order' | 'facing' | 'ref_match' | 'hands_intact' | 'part_pure' | 'ref_self';
   part: string;
   id: number;
   verdict: Verdict;
@@ -96,6 +97,12 @@ export const SELF_SYMMETRIC = 0.95;
  */
 export const TORSO_MATCH = 0.6;
 export const HAND_SEEN = 0.5;
+/**
+ * 기준 그림에서 파츠를 찾았다고 치는 맞춤 점수 (가6). 손은 작은 살색 덩어리라 엉뚱한 데 잘 얹혀서 더 높게 잡는다.
+ * 검사 기준표에 적힌 임시 값 (출처 없음). 물을지만 정하고 불합격은 정하지 않는다.
+ */
+export const PART_MATCH = 0.6;
+export const HAND_MATCH = 0.66;
 /** 윤곽에서 찾은 손끝 방향과 모델이 찾은 방향이 이 각도보다 벌어지면, 손목을 반대쪽 끝에서 찾은 것이다 (손끝이 팔 쪽을 본다). */
 export const HAND_REVERSED = 90;
 /** 손끝 방향이 팔과 이만큼(도) 넘게 벌어져 붙으면, 손목이 굽을 수 있는 범위 밖이라 그림을 보고 답해야 합격한다 (나15). [15] 손목 굽힘의 정상 범위 80도. */
@@ -201,6 +208,8 @@ const LIMITS = {
   orderScore: { value: ORDER_MIN_SCORE, unit: '', about: '팔다리를 기준 그림에서 찾았다고 치는 점수', basis: '기준 그림에서 파츠를 찾았다고 치는 기존 값과 같음. 경고와 묻기만 정함' },
   orderShared: { value: ORDER_SHARED, unit: '', about: '두 그림이 같은 자리에 맞았다고 보는 겹침', basis: '두 손이 같은 자리인지 가르는 값과 같음. 경고와 묻기만 정함' },
   orderSame: { value: ORDER_SAME, unit: '', about: '두 팔(다리)이 같은 그림이라고 보는 픽셀의 몫', basis: '좌우가 같은 그림을 가르는 값과 같음. 실제 그림의 두 팔은 0.12~0.22, 두 다리는 0.18~0.69 (직접 잰 값)' },
+  partMatch: { value: PART_MATCH, unit: '', about: '파츠가 기준 그림에 맞은 점수', basis: '검사 기준표 가6의 임시 값. 묻기만 정함' },
+  handMatch: { value: HAND_MATCH, unit: '', about: '손이 기준 그림에 맞은 점수', basis: '검사 기준표 가6의 임시 값. 묻기만 정함' },
   selfSymmetric: { value: SELF_SYMMETRIC, unit: '', about: '제 거울상과 같은 픽셀의 몫', basis: '실제 파츠 0.04~0.68, 무늬 없는 인형 0.98~1.0 (직접 잰 값)' },
 } satisfies Record<string, Limit>;
 export const GATE_LIMITS: Record<keyof typeof LIMITS, Limit> = LIMITS;
@@ -216,10 +225,17 @@ const LOOK_TEXT: Record<string, string> = {
   '나7': '시트가 오른쪽을 보는지 가리지 못함',
   '나15': '손목을 맞는 끝에서 찾았는지 가리지 못함',
   '가5': '몸통이라고 이름 붙인 조각이 기준 그림에서 맞지 않고, 이름 없는 더 넓은 조각이 있음',
+  '가6': '기준 그림에서 또렷이 찾지 못한 파츠가 있음',
+  '가11': '손 그림이 온전한지 눈으로 봄',
+  '가12': '한 파츠에 다른 부위가 함께 그려지지 않았는지 눈으로 봄',
+  '가13': '기준 그림 자체가 맞는지 눈으로 봄',
   '가4': '이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮음',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', limb_order: '가까운 팔다리가 앞, 먼 팔다리가 뒤인가', facing: '캐릭터가 오른쪽을 보는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', limb_order: '나9', arm_ends: '나6', facing: '나7' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', limb_order: '가까운 팔다리가 앞, 먼 팔다리가 뒤인가', facing: '캐릭터가 오른쪽을 보는가', ref_match: '기준 그림에서 파츠를 찾았는가', hands_intact: '손 그림 자체가 온전한가', part_pure: '한 파츠에 다른 부위가 함께 그려지지 않았는가', ref_self: '기준 그림 자체가 맞는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', limb_order: '나9', arm_ends: '나6', facing: '나7', ref_match: '가6', hands_intact: '가11', part_pure: '가12', ref_self: '가13' };
+/** 질문마다 보고 답할 그림. 여기 없는 것은 번호 그림. */
+const CHECK_SHOW: Partial<Record<AnatomyItem['check'], string>> = { direction: 'debug/reference.webp', limb_order: 'debug/reference.webp', ref_match: 'debug/reference.webp', ref_self: 'debug/reference.webp', hand_angle: 'debug/hands.webp', hands_intact: 'debug/hands.webp' };
+export const gateShow = (check: AnatomyItem['check']): string => CHECK_SHOW[check] ?? 'debug/numbered.webp';
 
 /**
  * 눈으로 보고 답할 질문의 이름. 공통 틀의 lookId로 만든다: look_<표 번호>_<어디>_<지문>.
@@ -289,6 +305,26 @@ export interface GateOptions {
   torsoDoubt?: TorsoDoubt;
   /** 이미 찾은 팔, 다리, 손과 닮은 이름 없는 조각 (naming.ts의 extraParts). 주면 리깅하기 전에 부위가 더 그려진 시트인지 묻는다. */
   extras?: ExtraPart[];
+  /** 시트의 조각 모두. 주면 한 조각에 다른 부위가 함께 그려지지 않았는지 묻는다 (가12). */
+  pieces?: Array<{ id: number; name: string }>;
+  /** 손 조각. 주면 손 그림이 온전한지 묻는다 (가11). 비어 있으면 묻지 않는다. */
+  handPieces?: Array<{ id: number; name: string }>;
+  /** 기준 그림에서 찾은 점수. 주면 또렷이 찾지 못한 파츠를 한 질문으로 묻는다 (가6). */
+  matches?: PartMatch[];
+  /** 기준 그림 자체를 잰 결과 (refcheck.ts). 주면 틀렸거나 재지 못한 것이 있을 때 한 질문으로 묻는다 (가13). 빈 목록은 아무것도 재지 못한 것이다. */
+  refCheck?: RefFinding[];
+}
+
+export interface PartMatch { id: number; name: string; score: number }
+const matchNeed = (name: string): number => (/^hand_/.test(name) ? HAND_MATCH : PART_MATCH);
+/** 기준 그림에서 또렷이 찾지 못한 파츠 (가6). */
+export const weakMatches = (list: PartMatch[]): PartMatch[] => list.filter(m => m.score < matchNeed(m.name));
+
+/** problem이라고 답할 때 어느 조각인지 적는 칸의 이름과, 거기 적힌 조각 번호. 시트에 없는 번호는 버린다. */
+export const whichKey = (look: string): string => `${look}_which`;
+export function whichPieces<T extends { id: number }>(checks: Record<string, string> | undefined, look: string, pieces: T[]): T[] {
+  const ids = new Set((String(checks?.[whichKey(look)] ?? '').match(/\d+/g) ?? []).map(Number));
+  return pieces.filter(p => ids.has(p.id));
 }
 
 export interface TorsoDoubt { id: number; score: number; bigger: Array<{ id: number; name: string; times: number }> }
@@ -384,11 +420,11 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const table = base.table ?? CHECK_TABLE[base.check];
     // 답을 조각에 묶는다: 파츠 하나를 묻는 질문은 그 조각의 번호, 여러 조각을 묻는 질문은 넘겨받은 번호들.
     const about = boundAbout(opts.about ?? '', pieces ?? (where === base.part ? [base.id] : []));
-    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' || base.check === 'limb_order' ? 'debug/reference.webp' : base.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', about, limits });
+    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: gateShow(base.check), about, limits });
     const key = lookId(line);
     const ans = lookAnswer(checks, key);
     const measured = { ...base.measured, ...(ans ? { answer: ans } : {}) };
-    const common = { ...base, measured, look: key, ask: o.ask, line };
+    const common = { ...base, table, measured, look: key, ask: o.ask, line };
     if (ans === 'ok') items.push({ ...common, blocking: true, verdict: 'pass', why: o.ok });
     else if (ans === 'problem') items.push({ ...common, blocking: true, verdict: 'fail', grade: 'error', code: o.problemCode, why: o.problem });
     else items.push({ ...common, blocking: grade === 'ask', verdict: 'unknown', grade, code: o.openCode, why: o.open });
@@ -459,6 +495,68 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
       ok: `몸통이 기준 그림에서 잘 맞지 않았지만(맞춤 점수 ${d.score.toFixed(2)}), 그림을 보고 ${d.id}번이 몸통이 맞다고 답했어요.`,
       problemCode: 'TORSO_MISNAMED', problem: `그림을 보고 ${d.id}번 조각은 몸통이 아니라고 답했어요. answers.json의 parts에서 진짜 몸통 조각에 torso라고 적고, ${d.id}번에는 맞는 이름(예: hair_back)을 적어 다시 실행하세요. 그림을 다시 받을 일은 아니에요.`,
     });
+  }
+
+  /** 방금 넣은 "문제 있음" 항목을 답에 적힌 조각마다 하나씩으로 바꾼다. 질문은 하나로 남긴다. */
+  const spread = (bad: Array<{ id: number; name: string }>, why: (p: { id: number; name: string }) => string): void => {
+    const first = items.pop()!;
+    bad.forEach((p, i) => { const { look: _l, ask: _a, line: _n, ...rest } = first; items.push({ ...(i ? rest : first), part: p.name, id: p.id, why: why(p) }); });
+  };
+  const isBad = (): boolean => items[items.length - 1].verdict === 'fail';
+  const nameOf = (p: { id: number; name: string }): string => `${p.id}번 ${p.name}`;
+
+  // 손 그림(가11): 손 인식 모델은 망가진 손에서도 점을 모두 찾아서, 숫자로 합격시키지 않고 늘 눈으로 보게 한다. 두 손을 한 질문으로 묻는다.
+  if (opts.handPieces?.length) {
+    const hs = opts.handPieces, list = hs.map(nameOf).join(', ');
+    look({ check: 'hands_intact', part: 'hands', id: 0, measured: { hands: hs.map(h => h.id).join(',') } }, 'ask', 'hands', undefined, {
+      ask: `손 그림이 온전한가요 (${list})? debug/hands.webp를 크게 보고 손마다 손가락을 세어 주세요. 손가락이 여섯이거나, 손가락끼리 녹아 붙었거나, 끊겼거나, 엄지가 둘이면 problem. 일부러 네 손가락으로 그린 그림체, 주먹이나 물건을 쥐어 몇 개가 가려진 손은 ok. problem이면 어느 손인지 번호를 같은 이름 뒤에 _which를 붙인 칸에 적어 주세요 (예: "${hs[0].id}"). 적지 않으면 모든 손을 다시 받으라고 해요.`,
+      openCode: 'HAND_DRAWING_UNSEEN', open: `손 그림이 온전한지(손가락 수, 녹아 붙은 손가락) 아직 보지 않았어요 (${list}). 손 인식 모델은 망가진 손에서도 점을 모두 찾아서 계산으로는 알 수 없어요. 그림을 보고 답해야 리깅해요.`,
+      ok: `그림을 보고 손 그림이 온전하다고 답했어요 (${list}).`,
+      problemCode: 'HAND_BROKEN', problem: '그림을 보고 손 그림이 온전하지 않다고 답했어요.',
+    }, hs.map(h => h.id));
+    if (isBad()) { const w = whichPieces(checks, items[items.length - 1].look!, hs); spread(w.length ? w : hs, p => `그림을 보고 ${nameOf(p)}의 손 그림이 온전하지 않다고 답했어요 (손가락 수가 다르거나 녹아 붙음).`); }
+  }
+
+  // 섞인 부위(가12): 몸통에 팔이 남아 있으면 팔을 들 때 팔이 셋이 된다. 시트 전체를 한 질문으로 묻는다.
+  if (opts.pieces?.length) {
+    const ps = opts.pieces;
+    look({ check: 'part_pure', part: 'parts', id: 0, measured: { pieces: ps.length } }, 'ask', 'parts', undefined, {
+      ask: `한 조각에 다른 부위가 함께 그려진 것이 있나요? debug/numbered.webp의 조각 ${ps.length}개를 하나씩 봐 주세요. 몸통에 팔이나 손이 남아 있거나, 팔에 손이, 머리에 몸이, 손에 무기가 붙어 있으면 problem. 저마다 한 부위만 있으면 ok. 몸통의 목과 어깨 끝, 팔 밑까지 빈틈없이 그린 옆구리, 발이 달린 다리, 손목 그루터기는 괜찮아요. problem이면 어느 조각인지 번호를 같은 이름 뒤에 _which를 붙인 칸에 적어 주세요 (예: "${ps[0].id}").`,
+      openCode: 'PART_MIXED_UNSEEN', open: '한 조각에 다른 부위가 함께 그려지지 않았는지(예: 몸통에 남은 팔) 아직 보지 않았어요. 그림을 보고 답해야 리깅해요.',
+      ok: '그림을 보고 조각마다 한 부위만 그려져 있다고 답했어요.',
+      problemCode: 'PART_MIXED', problem: '그림을 보고 다른 부위가 함께 그려진 조각이 있다고 답했어요. 어느 조각인지 적지 않아 요청서는 만들지 못했어요. 질문 이름 뒤에 _which를 붙인 칸에 조각 번호를 적어 다시 실행하면 요청서를 내요.',
+    }, []);
+    if (isBad()) { const w = whichPieces(checks, items[items.length - 1].look!, ps); if (w.length) spread(w, p => `그림을 보고 ${nameOf(p)} 조각에 다른 부위가 함께 그려져 있다고 답했어요. 이대로 움직이면 남은 부위가 겹쳐 보여요.`); }
+  }
+
+  // 기준 그림에서 파츠를 찾았는가(가6): 못 찾은 파츠를 모두 한 질문으로 묻는다. 몸통 이름을 따로 묻는 중이면(가5) 몸통은 거기서 답한다.
+  if (opts.matches) {
+    const weak = weakMatches(opts.matches).filter(m => !(opts.torsoDoubt && m.name === 'torso'));
+    const say = weak.map(m => `${nameOf(m)}(${(Math.floor(m.score * 100) / 100).toFixed(2)})`).join(', ');
+    const base = { check: 'ref_match' as const, part: 'reference', id: 0, measured: { found: opts.matches.length - weak.length, not_found: weak.length } };
+    if (!weak.length) items.push({ ...base, table: '가6', blocking: true, verdict: 'pass', why: `파츠 ${opts.matches.length}개를 기준 그림에서 모두 찾았어요 (맞춤 점수 ${PART_MATCH} 이상, 손은 ${HAND_MATCH} 이상).`, line: checkLine({ id: '가6', label: CHECK_LABEL.ref_match, grade: 'ask', pass: true, text: '기준 그림에서 모두 찾음', where: 'match', about: opts.about ?? '', limits: [LIMITS.partMatch, LIMITS.handMatch] }) });
+    else look(base, 'ask', 'match', [LIMITS.partMatch, LIMITS.handMatch], {
+      ask: `기준 그림이 이 파츠들과 같은 캐릭터, 같은 옷인가요? 기준 그림에서 또렷이 찾지 못한 파츠가 ${opts.matches.length}개 가운데 ${weak.length}개 있어요: ${say} (괄호 안은 맞춤 점수, ${PART_MATCH} 이상이면 찾은 것, 손은 ${HAND_MATCH}). debug/reference.webp의 왼쪽(기준 그림)과 debug/numbered.webp의 파츠를 견줘 보고, 같은 캐릭터인데 가려졌거나(망토에 반쯤 가린 뒷머리) 자세가 달라서 못 찾은 것이면 ok, 다른 캐릭터이거나 옷, 머리 모양이 다르면 problem.`,
+      openCode: 'REF_MATCH_UNSURE', open: `기준 그림에서 또렷이 찾지 못한 파츠가 있어요: ${say}. 다른 캐릭터의 그림일 수 있어서, 그림을 보고 답해야 리깅해요.`,
+      ok: `기준 그림에서 또렷이 찾지 못한 파츠가 있지만(${say}), 그림을 보고 같은 캐릭터가 맞다고 답했어요.`,
+      problemCode: 'REF_OTHER_CHARACTER', problem: `그림을 보고 기준 그림이 이 파츠들과 다른 캐릭터(또는 다른 옷)라고 답했어요. 찾지 못한 파츠: ${say}. 파츠를 다시 그릴 일이 아니라 기준 그림을 바꿀 일이에요.`,
+    }, weak.map(m => m.id));
+  }
+
+  // 기준 그림 자체(가13): 손 좌우, 팔꿈치, 무릎, 발끝을 기준 그림에서도 재고, 틀렸거나 재지 못한 것이 있으면 한 질문으로 묻는다.
+  if (opts.refCheck) {
+    const f = opts.refCheck, wrong = f.filter(x => x.state === 'wrong'), open = f.filter(x => x.state === 'unmeasured');
+    const text = (l: RefFinding[]): string => l.map(x => x.why).join('; ');
+    const REF_KO: Record<RefFinding['what'], string> = { hand: '손', elbow: '팔꿈치', knee: '무릎', foot: '발끝' };
+    const lost = open.map(x => `${x.part.endsWith('_R') ? '앞쪽' : '뒤쪽'} ${REF_KO[x.what]}`).join(', ');
+    const base = { check: 'ref_self' as const, part: 'reference', id: 0, measured: { ref_ok: f.length - wrong.length - open.length, ref_wrong: wrong.length, ref_unmeasured: open.length } };
+    if (f.length && !wrong.length && !open.length) items.push({ ...base, table: '가13', blocking: true, verdict: 'pass', why: `기준 그림의 손, 팔꿈치, 무릎, 발끝이 모두 바른 방향이에요 (${text(f)}).` });
+    else look(base, 'ask', wrong.length ? 'ref_wrong' : 'ref', undefined, {
+      ask: `기준 그림 자체가 맞게 그려졌나요?${wrong.length ? ` 재 보니 틀려 보이는 곳이 있어요: ${text(wrong)}. 특히 잘 봐 주세요.` : ''}${open.length ? ` 가려졌거나 또렷하지 않아 계산으로 재지 못한 곳: ${lost}.` : ''} debug/reference.webp의 왼쪽(기준 그림)과 debug/hands.webp의 오른쪽 큰 기준 그림을 보고, 화면 앞쪽 팔에 오른손, 뒤쪽 팔에 왼손이 달려 있고, 팔꿈치와 무릎이 거꾸로 꺾이지 않고, 두 발끝이 캐릭터가 보는 쪽(오른쪽)이면 ok, 왼손이 둘이거나 하나라도 틀리면 problem. 손이 망토나 몸에 가려 보이지 않는 것은 틀린 것이 아니에요: 보이는 것이 맞으면 ok. 가리지 못하겠으면 unsure로 두고 사람에게 물어 주세요.`,
+      openCode: 'REF_UNSURE', open: `${wrong.length ? `기준 그림에 틀려 보이는 곳이 있어요: ${text(wrong)}. ` : ''}${open.length ? `기준 그림에서 재지 못한 곳이 있어요 (가려졌거나 또렷하지 않음): ${lost}. ` : ''}${f.length ? '' : '기준 그림 자체를 재지 못했어요. '}기준 그림이 틀리면 틀린 것을 정답으로 삼게 되니, 그림을 보고 답해야 리깅해요.`,
+      ok: `그림을 보고 기준 그림이 맞게 그려졌다고 답했어요.${wrong.length ? ` 재 본 값은 달랐어요: ${text(wrong)}.` : ''}`,
+      problemCode: 'REF_WRONG', problem: `그림을 보고 기준 그림 자체가 틀리게 그려졌다고 답했어요.${wrong.length ? ` 재 본 것: ${text(wrong)}.` : ''} 틀린 그림을 정답으로 삼을 수 없으니, 기준 그림부터 고쳐 주세요.`,
+    }, wrong.map(x => x.id));
   }
 
   // 팔꿈치(나2)와 무릎(나3): 파츠 안에서 굽은 방향.

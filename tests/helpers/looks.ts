@@ -21,6 +21,9 @@ export const LOOKS_OK: Looks = {
   ...Object.fromEntries(['torso', 'head', 'hair_front', 'hair_back', 'arm_R', 'arm_L', 'leg_R', 'leg_L'].map(p => [`나5:${p}`, 'ok'])),
   '나9:limbs': 'ok',
   ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`나15:hand_${i + 1}`, 'ok'])),
+  // 기준 그림에서 못 찾은 파츠(인형의 뒷머리는 거의 가려져 있다), 손 그림이 온전한지, 부위가 섞이지 않았는지, 기준 그림 자체가 맞는지.
+  // 기준 그림에 틀려 보이는 곳이 있을 때의 질문(가13:ref_wrong)은 넣지 않는다: 그 질문이 뜻밖에 나오면 테스트가 멈춰야 한다.
+  '가6:match': 'ok', '가11:hands': 'ok', '가12:parts': 'ok', '가13:ref': 'ok',
 };
 
 /** 시트와 기준 그림 파일에서 질문 이름을 만든다 (run이 만드는 이름과 같다). */
@@ -36,6 +39,10 @@ export async function lookNames(looks: Looks, sheet: string, refPath: string | n
       // 인형 시트에서는 R과 L이 늘 이웃한 번호이고, 두 팔이 두 다리보다 앞 번호다.
       const pair = (r: number): { idR: number; idL: number } => ({ idR: r, idL: r + 1 });
       for (const a of ids) { out[gateLookId(table, limbsWhere([pair(a)]), about)] = v; for (const b of ids) if (a + 1 < b) out[gateLookId(table, limbsWhere([pair(a), pair(b)]), about)] = v; }
+    } else if (where === 'parts' || where === 'ref') out[gateLookId(table, where, about)] = v;
+    // 손 질문은 손 조각들(하나나 둘)에, 못 찾은 파츠 질문은 그 조각들(셋까지)에 묶인다.
+    else if (where === 'hands' || where === 'match') {
+      for (const a of ids) { out[gateLookId(table, where, about, [a])] = v; for (const b of ids) if (a < b) { out[gateLookId(table, where, about, [a, b])] = v; if (where === 'match') for (const c of ids) if (b < c && c <= 14) out[gateLookId(table, where, about, [a, b, c])] = v; } }
     } else if (/_\d+$/.test(where)) out[gateLookId(table, where, about)] = v;
     else if (where === 'feet' || where === 'sheet') { for (const a of ids) for (const b of ids) if (a < b) out[gateLookId(table, where, about, [a, b])] = v; }
     else for (const id of ids) out[gateLookId(table, where, about, [id])] = v;

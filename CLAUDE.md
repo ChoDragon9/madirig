@@ -38,6 +38,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 해부학 사전 검수의 규칙과 기준값 (`src/core/anatomy.ts`), 문제 코드 설명 (`src/core/problems.ts`) | `tests/anatomy.test.ts` (값만 넣는 시험), 끝까지 멈추는지는 `tests/run*.test.ts` |
 | 기준 그림과 견주기: 파츠의 좌우 (`src/core/direction.ts`, `refmatch.ts`), 소품 붙일 곳 (`src/solve/place.ts`) | `tests/direction.test.ts` |
 | 가까운 팔다리가 앞인지 (`src/core/order.ts`) | `tests/order.test.ts` |
+| 그림을 보고 답하는 가6, 가11, 가12, 가13과 기준 그림 재기 (`src/core/refcheck.ts`) | `tests/eye-asks.test.ts` |
 | 손 인식 모델과 실행기 (`src/vision/`), 모델 판정을 쓰는 사전 검수 | `tests/vision.test.ts` |
 | 동작 형식과 기본 동작(`src/motion/format.ts`, `motions/`), 무기와 흔들리는 천(`extras.ts`), 동작 입히기(`fit.ts`) | `tests/motion.test.ts` |
 | 동작 검사(`src/motion/check*.ts`), 기준표와 봐주는 과장(`rules.ts`), 보고 답하기(`look.ts`) | `tests/motion-check.test.ts`. 검사마다 기준표의 틀린 예와 맞는 예를 넣어요 |
@@ -65,7 +66,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 ### 테스트 입력 만드는 법
 
 - 입력 그림은 `tests/helpers/puppet.ts`의 `drawPuppetSheet()`가 그리는 가짜 파츠 시트와, 같은 옵션으로 `drawPuppetReference()`가 그리는 가짜 기준 그림(조립된 모습)을 써요. 실제 캐릭터 그림은 저장소에 넣지 않고, 테스트는 네트워크를 쓰지 않아요.
-- 새로운 망가진 입력이 필요하면 `PuppetOptions`에 옵션을 더해요 (지금 있는 것: `cutArmTop`, `thinWrist`, `offColorHand`, `prop`, `thumbs`, `bentArm`, `marks`(좌우를 가릴 무늬), `hat`, `mirror`(좌우로 뒤집을 파츠), `taperedArm`, `upsideDownArm`, `redFarArm`(두 팔을 다른 그림으로), `swapArms`(두 팔의 자리를 바꾼 시트), `whiteSleeves`(흰 소매), `background`(흰색, 그라데이션, 체크무늬 배경)). 기준 그림 쪽은 `PuppetRefOptions`예요 (`hideNearHand`, `noProp`, `floatingProp`, `mirrored`(반대쪽을 보는 기준 그림), `at`(파츠를 다른 자리에), `farArmInFront`(두 팔이 모두 몸통 앞)).
+- 새로운 망가진 입력이 필요하면 `PuppetOptions`에 옵션을 더해요 (지금 있는 것: `cutArmTop`, `thinWrist`, `offColorHand`, `prop`, `thumbs`, `bentArm`, `marks`(좌우를 가릴 무늬), `hat`, `mirror`(좌우로 뒤집을 파츠), `taperedArm`, `upsideDownArm`, `redFarArm`(두 팔을 다른 그림으로), `swapArms`(두 팔의 자리를 바꾼 시트), `whiteSleeves`(흰 소매), `background`(흰색, 그라데이션, 체크무늬 배경)). 기준 그림 쪽은 `PuppetRefOptions`예요 (`hideNearHand`, `noProp`, `floatingProp`, `mirrored`(반대쪽을 보는 기준 그림), `at`(파츠를 다른 자리에), `farArmInFront`(두 팔이 모두 몸통 앞), `mirror`(기준 그림에서만 뒤집을 파츠), `bentArm`(기준 그림의 앞쪽 팔을 굽힘)).
 - `run`을 끝까지 돌리는 테스트는 `tests/helpers/run.ts`의 `run()` 도우미를 써요. 합격(종료 코드 0)을 보려면 눈 확인에 답한 `runSeen()`을 써요. 답이 없으면 확인 필요(5)가 맞아요. 임시 폴더에 쓰고, 시트 옆에 가짜 기준 그림을 같이 두고(넷째 인자에 `null`을 주면 기준 그림 없이, 다섯째 인자에 앞선 실행의 폴더를 주면 그 폴더에 다시), 표준 출력을 막고, 빨리 돌도록 손 인식 모델과 미리보기를 꺼요 (`noVision`, `noPreview`). 모델이나 미리보기를 확인하는 테스트에서만 켜요. 엄지가 있는 손(`thumbs`)을 끝까지 돌리려면 `humanHands`로 사용자의 확인을 줘요.
 - 기준 그림에서 찾기는 한 번에 10초쯤 걸려요. 규칙의 경계값은 그림 없이 값만 넣어 시험해요 (사전 검수는 `anatomyGate()`, 소품 붙일 곳은 `chooseAnchor()`, 보는 쪽은 `referenceFacesOtherWay()`). 그림을 쓰는 테스트는 경우마다 하나씩만 둬요.
 - 리깅하지 않고 멈추는 경로를 넣거나 바꾸면, 합격한 결과가 있는 폴더에 다시 돌려 옛 결과가 남지 않는지도 테스트해요 (`'옛 결과: ...'` 테스트).
@@ -78,6 +79,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 
 - 리깅보다 검수가 먼저예요. 손이나 팔이 해부학적으로 정상이 아닌 방향이면 리깅하지 않아요 (종료 코드 4, `candidates` 없음). 계산으로 가리지 못한 방향(팔의 위아래, 시트가 보는 쪽, 기준 그림으로 가리지 못한 좌우)은 그림을 보고 한 답이 있어야 리깅해요 (종료 코드 3, `--no-ask`로도 못 건너뜀). 답 없이 리깅되는 길을 만들지 않아요. 그 답은 넣은 그림과 그 조각에 묶여서, 그림이 바뀌거나 이름을 다른 조각으로 옮기면 다시 물어요. 지키는 테스트: `tests/run*.test.ts`의 `해부학 사전 검수: ...`, `방향 검수: ...`, `나2 ...`, `나5 ...`, `나6 ...`, `나7 ...`, `다시 받은 파츠: ...`, `눈으로 본 답과 이름 바꾸기: ...`, `가5 몸통 이름: ...` 테스트들, `tests/anatomy.test.ts`, `tests/direction.test.ts`.
 - 잘못 조립된 결과가 합격으로 나오면 안 돼요. 기준 그림 없이는 리깅하지 않고, 소품은 어림으로 붙이지 않아요. 지키는 테스트: `tests/run*.test.ts`의 `기준 그림: ...`과 `소품 붙일 곳: ...` 테스트들, `tests/direction.test.ts`의 `소품 붙일 곳: ...` 테스트들.
+- 손 그림이 온전한지(가11), 한 조각에 다른 부위가 섞이지 않았는지(가12)는 숫자로 통과시키지 않고 늘 그림을 보고 답하게 해요. 다른 캐릭터의 기준 그림(가6)이나 틀린 기준 그림(가13)이 말없이 지나가면 안 돼요. 질문은 검사마다 캐릭터당 하나예요. 지키는 테스트: `tests/eye-asks.test.ts`.
 - 손이 오른손인지 왼손인지는 코드(손 인식 모델)가 먼저 가려요. 손목 방향을 반대로 넣은 판정과 갈리면 정하지 않아요. 모델이 못 가린 손(`--no-vision` 포함)은 비서의 답만으로 통과시키지 않고, 사용자가 `--human-hand <번호>=right|left`로 확인해야 해요. 답 파일로 사람의 확인을 대신하는 길을 만들지 않아요: 반대로 답한 것이 통과하면 안 돼요. 지키는 테스트: `tests/vision.test.ts`, `tests/run-gate.test.ts`의 `사람 확인: ...`.
 - 손이 팔에 거꾸로 붙으면 안 돼요. 도구가 손목을 반대쪽 끝에서 찾았는지를 손 인식 모델이 찾은 손끝 방향과 견주고, 모델이 못 알아본 손은 통과로 치지 않고 물어요. 지키는 테스트: `tests/anatomy.test.ts`의 `나15 손이 붙는 각도: ...`, `tests/vision.test.ts`의 `손끝 방향: ...`과 `손목 뒤집기: ...`, `tests/run*.test.ts`의 `나15 손목: ...`.
 - 그림이 원인인 문제는 리그에서 때우지 않고 수정 요청서로 내요. 지키는 테스트: `tests/run*.test.ts`의 `망가뜨린 입력: ...` 테스트들.
