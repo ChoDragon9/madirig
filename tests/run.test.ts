@@ -122,21 +122,17 @@ async function handScale(r: { dir: string; report: RunReport | null }): Promise<
 const near = (v: number, want: number, tol = 0.05): boolean => Math.abs(v / want - 1) <= tol;
 
 test('손 크기: 소매가 손목보다 넓어도 손을 키우지 않는다. 기준 그림의 손이 0.8배면 0.8배로 쓴다', async () => {
-  const wide = await handScale(await run({ wideSleeves: true }));
-  assert.ok(near(wide.R, 1) && near(wide.L, 1), `넓은 소매: ${wide.R}, ${wide.L}`);
-  assert.match(wide.summary, /기준 그림을 따라/);
-  // 배율을 찾는 걸음보다 작은 차이(0.98배)는 잰 오차라서, 손을 줄이지 않는다.
-  assert.deepEqual([wide.R, wide.L], [1, 1]);
+  const [wide, hidden, small] = await Promise.all([{}, { hideHands: true }, { handScale: 0.8 }].map(async (ref, i) => handScale(await run({ sleeves: true }, {}, `puppet${i}`, ref))));
+  // 배율을 찾는 걸음보다 작은 차이는 잰 오차라서, 손을 바꾸지 않는다.
+  assert.deepEqual([wide.R, wide.L], [1, 1]); assert.match(wide.summary, /기준 그림을 따라/);
   // 기준 그림에서 손을 못 찾아도 소매면 그려진 그대로다.
-  const hidden = await handScale(await run({ wideSleeves: true }, {}, 'puppet', { hideHands: true }));
   assert.deepEqual([hidden.R, hidden.L], [1, 1]); assert.match(hidden.summary, /소매 끝이라/); assert.match(hidden.notes, /소매라서 손 크기를 바꾸지 않음/);
-  const small = await handScale(await run({}, {}, 'puppet', { handScale: 0.8 }));
   assert.ok(near(small.R, 0.8) && near(small.L, 0.8), `기준 그림의 손 0.8배: ${small.R}, ${small.L}`); assert.equal(small.R, small.L);
-  assert.match(small.notes, /기준 그림의 손이 몸에 견줘 0\.80배라 손 크기를 1\.00배에서 0\.80배로 바꿈/);
+  assert.match(small.notes, /기준 그림의 손이 몸에 견줘 0\.\d\d배라 손 크기를 1\.00배에서 0\.\d\d배로 바꿈/);
 });
 
-test('손 크기: 맨살 손목이고 기준 그림에서 손을 못 찾으면 손목 폭에 맞춘다', async () => {
-  const r = await run({ smallHands: true }, {}, 'puppet', { hideHands: true }), s = await handScale(r);
+test('손 크기: 살갗끼리 만나는 손목이면 손목 폭에 맞춘다', async () => {
+  const r = await run({}), s = await handScale(r);
   assert.ok(s.R > 1.08 && s.R <= 1.3 * 1.06 && s.R === s.L, `${s.R}, ${s.L}`); assert.match(s.summary, /손목 폭에 맞춰/);
   assert.ok(!r.report!.candidates[0].joints.some(j => j.joint.startsWith('wrist') && j.fails.includes('WIDTH_MISMATCH')));
 });

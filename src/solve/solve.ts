@@ -754,9 +754,10 @@ export class Solver {
   /**
    * 기준 그림에서 잰 손의 배율. scale은 지금 쓰는 배율 묶음이다. 한 사람의 두 손은 같은 크기라, 둘 다 찾았으면 가운데 값이고 하나만 찾았으면 그 값이다.
    * 잰 배율은 몸통이 1인데, 몸통 하나를 잘못 재면 손까지 틀린다. 그래서 몸통, 머리, 팔다리가 커진 만큼의 가운데 값에 견준다.
-   * 못 찾았거나, 두 값이 11% 넘게 달라 엉뚱한 것을 찾은 듯하면 null.
+   * 못 찾았거나, 두 값이 11% 넘게 달라 엉뚱한 것을 찾은 듯하면 null. 두 손목이 다 맨살이면 폭이 이어지는 쪽이 더 믿을 만해서 역시 null.
    */
   private handRef(scale: Record<string, number>): number | null {
+    if (!SIDES.some(s => this.sleeve(s))) return null;
     const m = this.opt.refScales ?? {}, sure = (n: string): number | null => (m[n] && m[n].score >= HAND_REF_SCORE ? m[n].scale : null);
     const seen = SIDES.map(s => sure(`hand_${s}`)).filter((v): v is number => v !== null);
     if (!seen.length || (seen.length === 2 && Math.max(...seen) / Math.min(...seen) > HAND_PAIR_RATIO)) return null;
@@ -766,8 +767,8 @@ export class Solver {
   }
 
   /**
-   * 손 크기를 정한다. 기준 그림에서 손을 찾았으면 그 크기, 못 찾았고 손목 양쪽이 다 살색이면 폭이 같아지게, 소매 끝이면 그려진 그대로.
-   * 폭만 보고 맞추면 소매가 넓거나 손목이 가늘게 그려진 손이 몸보다 커진다. 기준 그림을 따른 손의 폭 차이는 적어만 둔다 (다5는 알림). scaleName이 없으면 기록하지 않는다.
+   * 손 크기를 정한다. 살갗끼리 만나는 손목이면 폭이 같아지게, 소매 끝이면 기준 그림에서 찾은 손의 크기로, 소매 끝이고 손을 못 찾았으면 그려진 그대로.
+   * 소매 끝에서 폭을 맞추면 소매가 넓은 만큼 손이 몸보다 커진다. 기준 그림을 따른 손의 폭 차이는 적어만 둔다 (다5는 알림). scaleName이 없으면 기록하지 않는다.
    */
   private fitCoarse(scale: Record<string, number>, scaleName?: string): { out: Record<string, number>; why: Set<string> } {
     const a = this.opt.analysis, out = { ...scale }, why = new Set<string>(), ref = this.handRef(out);

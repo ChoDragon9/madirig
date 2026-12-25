@@ -23,8 +23,6 @@ export interface PuppetOptions {
   size?: number;
   /** 앞쪽 팔의 둥근 위쪽 끝을 잘라 낸다 (망가뜨린 입력). */
   cutArmTop?: boolean;
-  /** 두 손의 손목을 팔 끝보다 가늘게 그린다 (손을 팔보다 작게 그린 시트). */
-  smallHands?: boolean;
   /** 앞쪽 손의 손목을 가늘게 만든다 (폭이 안 맞는 입력). */
   thinWrist?: boolean;
   /** 앞쪽 손의 살색을 다르게 칠한다 (색이 안 맞는 입력). */
@@ -51,8 +49,8 @@ export interface PuppetOptions {
   omit?: PuppetPart[];
   /** 앞쪽 팔을 손목 쪽이 가는 팔로 그리고, 시트에서 위아래를 뒤바꿔 놓는다 (어깨 쪽 끝이 아래로 간 망가뜨린 입력). */
   upsideDownArm?: boolean;
-  /** 두 팔의 끝을 손목보다 1.4배쯤 넓은 천 소매로 그린다 (맞는 그림). */
-  wideSleeves?: boolean;
+  /** 두 팔을 어깨부터 손목까지 천 소매로 그린다. 소매 끝은 손목보다 1.4배 넓다 (맞는 그림). */
+  sleeves?: boolean;
   /** 팔을 하나 더 그린다 (팔이 셋인 시트). 뒤쪽 팔과 같은 그림을 시트의 빈 곳에 놓는다. 기준 그림에는 없다. */
   extraArm?: boolean;
 }
@@ -111,26 +109,21 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       const dx = opts.bentArm === 'forward' ? 46 : opts.bentArm === 'slight_backward' ? -30 : -46;
       capO(x, 410, x + 2, 510, 52); capO(x + 2, 510, x + 2 + dx, 615, 52);
       cap(x, 410, x + 2, 510, 52, SKIN); cap(x + 2, 510, x + 2 + dx, 615, 52, SKIN); cap(x, 410, x + 1, 490, 52, SHIRT);
-    } else if (opts.wideSleeves) {
-      // 어깨에서 손목까지 한 천이고, 끝이 손목(폭 50)의 1.4배로 넓다.
-      capO(x, 410, x + 8, 590, 52); capO(x + 6, 560, x + 8, 600, 70);
-      cap(x, 410, x + 8, 590, 52, SHIRT); cap(x + 6, 560, x + 8, 600, 70, SHIRT);
-    } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
+    } else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
   } else if (name === 'hand_R' || name === 'hand_L') {
     // 손: 손목 그루터기와 주먹
     const x = first ? 740 : 860;
-    // 손목은 팔 끝(폭 52)과 폭이 거의 같다. 맨살끼리 만나는 손목에 계단이 있으면 맞는 그림이 아니다.
-    const wristW = first && opts.thinWrist ? 22 : opts.smallHands ? 36 : 50, fist = 30;
+    const wristW = first && opts.thinWrist ? 22 : 36;
     // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
     const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
-    capO(x, 420, x, 462, wristW); dotO(x, 492, fist);
-    if (opts.thumbs) dotO(x + fist, 478, 13);
-    dot(x, 492, fist, skin); cap(x, 420, x, 462, wristW, skin);
-    if (opts.thumbs) dot(x + fist, 478, 13, skin);
+    capO(x, 420, x, 462, wristW); dotO(x, 492, 30);
+    if (opts.thumbs) dotO(x + 30, 478, 13);
+    dot(x, 492, 30, skin); cap(x, 420, x, 462, wristW, skin);
+    if (opts.thumbs) dot(x + 30, 478, 13, skin);
     // 그루터기 끝은 평평하게
-    for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 36) * S, yy * S, (x + 36) * S, yy * S, 2 * S, KEY);
+    for (let yy = 395; yy < 412; yy++) strokeLine(img, (x - 30) * S, yy * S, (x + 30) * S, yy * S, 2 * S, KEY);
   } else if (name === 'leg_R' || name === 'leg_L') {
     // 다리: 살색 다리와 장화
     const x = first ? 430 : 600;
@@ -139,7 +132,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
   } else if (name === 'prop') {
     // 장화와 같은 색이면 기준 그림에서 장화 위에 얹혀 찾아지므로 다른 색으로 칠한다.
     // 길게 그린다: 기준 그림에서 주먹에 가려지는 몫이 작아야 소품을 찾을 수 있다.
-    capO(850, 560, 905, 985, 20); cap(850, 560, 905, 985, 20, STICK);
+    capO(850, 560, 905, 985, 16); cap(850, 560, 905, 985, 16, STICK);
   } else if (name === 'hat') {
     // 모자: 둥근 윗부분과 챙
     dotO(190, 800, 78); capO(100, 850, 280, 850, 30);
@@ -212,7 +205,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, smallHands: opts.smallHands, wideSleeves: opts.wideSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;
