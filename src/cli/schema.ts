@@ -50,7 +50,7 @@ export const SCHEMAS: Record<string, unknown> = {
       soft: '{파츠 이름: "hair"|"cape"|"skirt"|"ribbon"|"hang"|"none"}. 흔들리는 종류. hang은 매달려 늘 아래로 늘어지는 것(등불)',
       place: '{파츠 이름: {at: [x, y](파츠 그림에서 붙는 자리), on(neck, hip, shoulder_R 같은 관절이나 뼈 이름), bone?, scale?, rot?, layer?: "back"|"front"|{over: 파츠}|{under: 파츠}}}. 리그에서 빠진 파츠를 놓을 자리',
       drop: '[파츠 이름]. 게임에서 쓰지 않을 파츠 (접은 우산과 편 우산처럼 겹치는 것)',
-      faces: '{표정 이름: 그림 파일}. head.png와 같은 비율로 그린 머리 그림. 경로는 setup.json 기준',
+      faces: '{표정 이름: 그림 파일}. head.png와 같은 비율로 그린 머리 그림. 경로는 setup.json 기준. 기본 동작이 부르는 이름: neutral, blink(눈 감음), serious(진지함), angry(화남), smile(웃음), cheer(활짝 웃음), damaged(아파함), panic_gag(깜짝 놀람), masked(가면)',
       style: '기본 동작 묶음 이름 (madirig motion list)', main: '"R"|"L". 주로 쓰는 무기를 쥔 손',
     },
   },
@@ -58,7 +58,7 @@ export const SCHEMAS: Record<string, unknown> = {
     title: '동작 파일 (madirig-motion-1), 여럿을 묶으면 madirig-motions-1 {style, title, motions}',
     note: '캐릭터와 상관없이 쓰는 동작. 입힐 때 몸 비율과 관절 한계에 맞춘다. 각도는 화면 기준(0 오른쪽, 90 아래), 길이는 다리 길이의 배.',
     fields: {
-      name: '동작 이름', fps: '초당 장수', frames: '마지막 프레임 번호', loop: '반복하는지', hold: '끝난 자세로 멈추는지', stride: '한 바퀴에 나아가는 거리 (걷기, 달리기)', travel: '동작하는 동안 나아가는 거리',
+      name: '동작 이름', fps: '초당 장수', frames: '마지막 프레임 번호', loop: '반복하는지', hold: '끝난 자세로 멈추는지', stride: '한 바퀴에 나아가는 거리 (걷기, 달리기)', travel: '동작하는 동안 나아가는 거리 (돌진, 내딛는 공격)', path: '프레임마다 거기까지 나아간 거리 (frames+1개). 없으면 두 발을 든 동안 나아간다',
       events: '[{f, name}]. 때리는 순간은 hit, 던질 때 throw, 받을 때 catch', face: '[[프레임, 표정 이름]]',
       ch: '{채널: [값]}. 반복이면 frames개, 아니면 frames+1개. 채널: hip.x, hip.y, hip, chest, head(선 자세에서 돈 각도), arm_R_up, arm_R_lo, arm_L_up, arm_L_lo(팔이 가리키는 방향), hand_R, hand_L(손목이 꺾인 각도), weapon_R, weapon_L(무기 끝이 가리키는 방향), ankle_R.x, ankle_R.y, ankle_L.x, ankle_L.y(고관절 아래에서 앞으로, 디딘 높이에서), foot_R, foot_L(발바닥이 기운 각도)',
     },
@@ -66,7 +66,7 @@ export const SCHEMAS: Record<string, unknown> = {
   character: {
     title: 'game/<이름>.json (madirig-character-1)',
     note: '게임에 넣는 자료. 재생기(madirig-player.mjs)가 읽는다: load(주소) → Character, character.actor() → Actor.',
-    fields: { name: '캐릭터 이름', image: '그림 파일 이름 (같은 폴더)', imageSize: '[w, h]', height: '키 (리그 px)', rig: 'rig.json과 같은 형식. 파츠 그림이 한 장에 모여 uvs가 그 그림의 px를 가리킨다. springs(흔들리는 뼈), weapons, faces가 더해진다', clips: '{이름: {fps, frames, loop, speed(걷기 빠르기, 리그 px/초), events, face, rot: {뼈: [도]}, move: {hip: [[x], [y]]}}}' },
+    fields: { name: '캐릭터 이름', image: '그림 파일 이름 (같은 폴더)', imageSize: '[w, h]', height: '키 (리그 px)', rig: 'rig.json과 같은 형식. 파츠 그림이 한 장에 모여 uvs가 그 그림의 px를 가리킨다. springs(흔들리는 뼈), weapons, faces가 더해진다', clips: '{이름: {fps, frames, loop, speed(걷기 빠르기, 리그 px/초), path(돌진처럼 한 번에 나아가는 동작에서 프레임마다 나아간 거리, 리그 px), events, face, rot: {뼈: [도]}, move: {hip: [[x], [y]]}}}' },
     play: 'actor.play(이름, {fade, then, speed, from, onEnd}), actor.update(초), actor.positions(정점 [x0, y0, ...]), actor.indices(삼각형), character.uvs(0..1). 게임에 자기 그리기 방식이 있으면 이 셋을 그대로 넘긴다. indices는 actor.indexVersion이 바뀔 때만 다시 넘기면 된다.',
   },
   exit_codes: { 0: '합격한 안이 있음 (animate는 리그와 동작이 모두 기준을 지킴)', 2: '안은 냈지만 합격선 미달 (animate는 결과를 냈지만 리그나 동작이 기준 아래)', 3: '비서의 답이 필요함, 리깅하지 않음 (questions.json을 보고 --answers로 다시 실행)', 4: '해부학 사전 검수 불합격, 리깅하지 않음 (손이나 팔이 몸에 맞지 않는 방향으로 그려짐. fix_guide의 요청서대로 그림을 다시 받음)', 1: '오류' },

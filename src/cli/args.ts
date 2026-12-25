@@ -1,4 +1,5 @@
 // 명령줄 인자를 읽는다. 외부 라이브러리 없이.
+import { nearName } from '../motion/setup.js';
 
 export interface Args {
   command: string;
@@ -34,3 +35,16 @@ export const num = (v: string | boolean | undefined, fallback: number): number =
   const n = typeof v === 'string' ? Number(v) : NaN;
   return Number.isFinite(n) ? n : fallback;
 };
+
+/** 숫자를 주어야 하는 옵션. 숫자가 아니면 넘겨짚지 않고 알려 준다. */
+export function need(options: Args['options'], key: string): number | undefined {
+  const v = options[key]; if (v === undefined) return undefined;
+  const n = typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n)) throw new Error(`--${key}에는 숫자를 주세요${typeof v === 'string' ? ` (받은 값: ${v})` : ''}.`);
+  return n;
+}
+/** 모르는 옵션이 있으면 알려 준다. 오타 난 옵션이 말없이 버려지지 않게. */
+export function onlyOptions(options: Args['options'], known: string[]): void {
+  const odd = Object.keys(options).filter(k => !known.includes(k)); if (!odd.length) return;
+  throw new Error(`모르는 옵션이에요: ${odd.map(k => { const n = nearName(k, known); return `--${k}${n ? ` (혹시 --${n}?)` : ''}`; }).join(', ')}. 쓸 수 있는 것: ${known.map(k => `--${k}`).join(', ')}`);
+}

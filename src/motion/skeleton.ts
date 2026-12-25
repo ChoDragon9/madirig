@@ -82,9 +82,14 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
   const facing = (w: Vec3[]): Vec3 => { const a = unit(flat(sub(p(w, 'hip_R'), p(w, 'hip_L')))), b = unit(flat(sub(p(w, 'shoulder_R'), p(w, 'shoulder_L')))); return unit(cross(up, [a[0] + b[0] * 0.5, a[1] + b[1] * 0.5, a[2] + b[2] * 0.5])); };
 
   let from = Math.max(0, o.from ?? 0), to = Math.min(c.duration, o.to ?? c.duration); if (to - from < 2 / fps) throw new Error(`동작이 너무 짧아요 (${(to - from).toFixed(2)}초).`);
+  // 녹화의 첫 장이 두 팔을 벌린 기준 자세인 파일이 많다. 첫 장만 뚝 떨어져 있으면 빼고 시작한다.
   const pose = (t: number): number[] => { const w = c.at(t), h = p(w, 'hips'); return NEEDED.flatMap(r => sub(p(w, r), h)); };
   const legLen = SIDES.reduce((s, q) => s + len(sub(p(c.rest, `knee_${q}`), p(c.rest, `hip_${q}`))) + len(sub(p(c.rest, `ankle_${q}`), p(c.rest, `knee_${q}`))), 0) / 2;
   const gap = (a: number[], b: number[]): number => { let m = 0; for (let i = 0; i < a.length; i++) m += (a[i] - b[i]) ** 2; return Math.sqrt(m / (a.length / 3)) / legLen; };
+  if (o.from === undefined && c.duration > 6 / fps) {
+    const step = 1 / fps, g = [0, 1, 2, 3, 4].map(i => gap(pose(i * step), pose((i + 1) * step))), usual = Math.max(...g.slice(1));
+    if (g[0] > 0.08 && g[0] > usual * 5) { from = step; notes.push('첫 장이 다음 장과 뚝 떨어진 기준 자세라 빼고 시작했어요'); }
+  }
   let loop = o.loop ?? gap(pose(from), pose(to)) < 0.04;
   if (o.loop) {
     // 걷기처럼 긴 녹화에서 한 바퀴를 찾는다: 자세와 움직임이 다시 같아지는 두 때. 시작을 정해 주지 않으면 시작도 찾는다.
@@ -117,7 +122,10 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
   const smoothDir = face.map((_, f) => { let s: Vec3 = [0, 0, 0]; for (let k = -3; k <= 3; k++) { const q = face[Math.max(0, Math.min(frames, f + k))]; s = [s[0] + q[0], s[1] + q[1], s[2] + q[2]]; } return unit(s); });
   /** 화면에서의 방향 (도). 카메라 쪽으로 뻗어 짧아 보이면 null. */
   const dir = (w: Vec3[], a: string, b: string, F: Vec3): number | null => { const v = sub(p(w, b), p(w, a)), x = dot(v, F), y = -dot(v, up); return Math.hypot(x, y) < len(v) * 0.3 ? null : Math.atan2(y, x) / D; };
-  const restDir = (a: string, b: string): number => dir(c.rest, a, b, rf) ?? -90;
+  // 선 자세에서도 방향을 모르면: 몸통과 머리는 위, 발은 앞, 팔과 다리는 아래.
+  const restDir = (a: string, b: string): number => dir(c.rest, a, b, rf) ?? (a === 'hips' || a === 'head' ? -90 : b.startsWith('toe') ? 0 : 90);
+  /** 처음부터 카메라 쪽으로 뻗어 있으면, 나중에 처음 보인 방향. */
+  const seenLater = (a: string, b: string): number | null => { for (let f = 0; f < n; f++) { const d = dir(W[f], a, b, follow ? smoothDir[f] : fwd); if (d !== null) return d; } return null; };
   const height = (w: Vec3[], r: string): number => dot(p(w, r), up);
   const low = (r: string): number => { const h = W.map(w => height(w, r)).sort((a, b) => a - b); return h[Math.floor(h.length * 0.05)]; };
   // 디딘 발목의 높이: 가만히 선 자세에서 발목이 발끝보다 높은 만큼을, 동작에서 가장 낮은 자리와 맞춘다.
@@ -132,7 +140,7 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
   for (let f = 0; f < n; f++) {
     const w = W[f], F = follow ? smoothDir[f] : fwd, hips = p(w, 'hips'), hx = (dot(hips, fwd) - x0) / legLen - along(f), wrap = loop ? (dot(p(W[frames], 'hips'), fwd) - x0) / legLen - along(frames) : 0;
     put('hip.x', hx - wrap * f / frames); put('hip.y', -(dot(hips, up) - ground - stand) / legLen);
-    const ang = (a: string, b: string): number => { const k = `${a}>${b}`, d = dir(w, a, b, F); seen++; if (d === null) hidden++; const v = d ?? keep[k] ?? restDir(a, b); keep[k] = v; return v; };
+    const ang = (a: string, b: string): number => { const k = `${a}>${b}`, d = dir(w, a, b, F); seen++; if (d === null) hidden++; const v = d ?? keep[k] ?? seenLater(a, b) ?? restDir(a, b); keep[k] = v; return v; };
     const lean = norm(ang('hips', 'neck') - restDir('hips', 'neck')), big = Math.min(1, Math.max(0, (Math.abs(lean) - 25) / 45));
     put('chest', lean); put('hip', lean * (0.4 + 0.6 * big));
     const nod = J.head_top !== undefined && J.head !== undefined ? norm(ang('head', 'head_top') - restDir('head', 'head_top')) : lean; put('head', lean * 0.4 + norm(nod - lean * 0.4) * 0.6);
@@ -167,7 +175,7 @@ export function motionFromSkeleton(c: SkeletonClip, o: ProjectOptions = {}, swap
   if (o.hit !== undefined && !loop) { let h = 0; if (o.hit === 'auto') { let b = 0; for (let f = 1; f < n; f++) { const v = speedAt(f); if (v > b) { b = v; h = f; } } notes.push(`손이 가장 빠른 ${(h / fps).toFixed(2)}초를 때리는 때로 어림했어요`); } else h = Math.round((o.hit - from) * fps); events.push({ f: Math.max(0, Math.min(frames, h)), name: 'hit' }); }
   const name = o.name ?? (c.name.replace(/[^\w가-힣-]+/g, '_').replace(/^_+|_+$/g, '') || 'motion');
   return roundMotion({
-    format: MOTION_FORMAT, name, ...(o.title ? { title: o.title } : {}), fps, frames, loop, ...(stride ? { stride: Math.round(stride * 1000) / 1000 } : {}), ...(!loop && moves ? { travel: Math.round(travel * 1000) / 1000 } : {}),
+    format: MOTION_FORMAT, name, ...(o.title ? { title: o.title } : {}), fps, frames, loop, ...(stride ? { stride: Math.round(stride * 1000) / 1000 } : {}), ...(!loop && moves ? { travel: Math.round(travel * 1000) / 1000, path: Array.from({ length: frames + 1 }, (_, f) => Math.round(along(f) * 1000) / 1000) } : {}),
     ...(events.length ? { events } : {}), ch, ...(o.source ? { source: o.source } : {}), ...(notes.length ? { notes } : {}),
   });
 }

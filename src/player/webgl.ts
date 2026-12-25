@@ -45,9 +45,25 @@ export class WebGLPainter implements Painter {
     this.setup();
   }
 
+  private static works: boolean | null = null;
+  /** 이 브라우저에서 WebGL과 이 재생기의 셰이더가 되는지. 한 번만 본다. */
+  private static usable(): boolean {
+    if (typeof document === 'undefined') return true;
+    if (WebGLPainter.works === null) {
+      WebGLPainter.works = false;
+      try {
+        const c = document.createElement('canvas'), gl = c.getContext('webgl') as WebGLRenderingContext | null;
+        if (gl) { new WebGLPainter(c, gl).dispose(); WebGLPainter.works = true; gl.getExtension('WEBGL_lose_context')?.loseContext(); }
+      } catch { /* 셰이더가 안 되는 기기: 2D 캔버스로 그린다 */ }
+    }
+    return WebGLPainter.works;
+  }
+
   /** WebGL을 쓸 수 없으면 null. */
   static create(canvas: HTMLCanvasElement, transparent = true): WebGLPainter | null {
     const o: WebGLContextAttributes = { alpha: transparent, premultipliedAlpha: true, antialias: true, depth: false, stencil: false };
+    // 한 캔버스는 한 가지 방식으로만 쓸 수 있다. 셰이더까지 되는지 다른 캔버스로 먼저 보고, 안 되면 이 캔버스는 건드리지 않는다.
+    if (!WebGLPainter.usable()) return null;
     const gl = canvas.getContext('webgl', o) as WebGLRenderingContext | null;
     return gl ? new WebGLPainter(canvas, gl) : null;
   }

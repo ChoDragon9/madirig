@@ -31,6 +31,8 @@ export interface FitStats {
 export interface FitResult { clip: RigClip; stats: FitStats }
 
 const D = Math.PI / 180;
+/** 옮기는 발을 바닥에서 떼는 높이 (키의 배). 사람이 걸을 때 발끝은 바닥에서 평균 1.29cm 떠서 지나간다 (Winter 1992, Phys Ther 72(1)). 키 1.7m로 나누면 0.0076. */
+const CLEAR = 0.0085;
 const r2 = (v: number): number => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
 
 /** 이웃과 부드럽게 잇되, 그 프레임에 필요한 만큼보다 작아지지 않게 고른다. */
@@ -152,6 +154,9 @@ export class Fitter {
 
     // 2) 다리: 발목 자리를 다리 길이에 맞춰 옮긴다.
     const stride = m.stride ? m.stride * this.leg : 0, vx = stride / m.frames; // 프레임마다 나아가는 거리
+    const given = m.path?.map(v => v * this.leg), walking = !!vx || !!given;
+    /** 프레임 f에서 다음 프레임까지 몸이 나아가는 거리. */
+    const adv = (f: number): number => vx || (given ? (given[Math.min(given.length - 1, f + 1)] ?? 0) - (given[f] ?? 0) : 0);
     const hipX: number[] = [], hipY: number[] = [];
     const ax: Record<Side, number[]> = { R: [], L: [] }, ay: Record<Side, number[]> = { R: [], L: [] }, pitch: Record<Side, number[]> = { R: [], L: [] };
     for (let f = 0; f < n; f++) {
@@ -170,6 +175,18 @@ export class Fitter {
       return { heel: t(o.heel), toe: t(o.toe) };
     };
     const lowest = (s: Side, f: number): { y: number; at: 'heel' | 'toe' } => { const o = soleOf(s, pitch[s][f]); return o.heel[1] > o.toe[1] ? { y: ay[s][f] + o.heel[1], at: 'heel' } : { y: ay[s][f] + o.toe[1], at: 'toe' }; };
+    // 한 번에 나아가는 동작(돌진, 내딛는 공격): 나아간 자리가 적혀 있지 않으면, 발을 든 가장 긴 동안에 고르게 나아간다.
+    // 그동안은 두 발이 다 떠 있어야 끌리지 않는다. 떠 있는 시간에 맞는 높이(중력 × 시간² ÷ 8)로 몸과 발을 띄운다.
+    let path = given; const leap = new Array(n).fill(0) as number[];
+    if (!path && m.travel && !m.loop && !opt.raw) {
+      const total = m.travel * this.leg, off = Array.from({ length: n }, (_, f) => SIDES.some(s => sole[s] && lowest(s, f).y < this.ground[s] - this.H * 0.02)); let a = 0, b = 0;
+      for (let f = 0; f < n; f++) if (off[f] && (f === 0 || !off[f - 1])) { let e = f; while (e + 1 < n && off[e + 1]) e++; const p = Math.max(0, f - 1), q = Math.min(n - 1, e + 1); if (q - p > b - a) { a = p; b = q; } }
+      if (b - a >= 2) {
+        const T = (b - a) / m.fps, top = 9.81 / 1.7 * T * T / 8 * this.H * 1.15, need = (f: number): number => top * 4 * (f - a) / (b - a) * (1 - (f - a) / (b - a));
+        for (let f = a + 1; f < b; f++) { leap[f] = Math.max(this.H * CLEAR, need(f)); for (const s of SIDES) if (sole[s]) { const y = this.ground[s] - lowest(s, f).y; if (y < leap[f]) ay[s][f] -= leap[f] - y; } hipY[f] -= leap[f]; }
+        path = Array.from({ length: n }, (_, f) => total * Math.max(0, Math.min(1, (f - a) / (b - a))));
+      } else path = Array.from({ length: n }, (_, f) => { const t = f / (n - 1); return total * t * t * (3 - 2 * t); });
+    }
     const planted: Record<Side, boolean[]> = { R: [], L: [] };
     const ax0 = { R: ax.R.slice(), L: ax.L.slice() }, ay0 = { R: ay.R.slice(), L: ay.L.slice() };
     const plant = (): void => {
@@ -177,17 +194,18 @@ export class Fitter {
         if (!sole[s]) continue;
         ax[s] = ax0[s].slice(); ay[s] = ay0[s].slice();
         const near = this.H * 0.02;
-        planted[s] = ax[s].map((_, f) => lowest(s, f).y > this.ground[s] - near);
+        planted[s] = ax[s].map((_, f) => !leap[f] && lowest(s, f).y > this.ground[s] - near);
         // 제자리 동작: 디딘 발이 몸 비율 때문에 살짝 뜬 것은 계속 디딘 것으로 본다. 들었다 내렸다 하지 않게.
-        if (!vx) for (const back of [false, true]) for (let i = 1; i < n; i++) { const f = back ? n - 1 - i : i, q = back ? f + 1 : f - 1; if (planted[s][q] && Math.abs(ch('hip', f) ?? 0) < 35 && lowest(s, f).y > this.ground[s] - near * 1.75) planted[s][f] = true; }
-        if (vx) {
+        if (!walking) for (const back of [false, true]) for (let i = 1; i < n; i++) { const f = back ? n - 1 - i : i, q = back ? f + 1 : f - 1; if (!leap[f] && planted[s][q] && Math.abs(ch('hip', f) ?? 0) < 35 && lowest(s, f).y > this.ground[s] - near * 1.75) planted[s][f] = true; }
+        if (walking) {
           // 걷기와 달리기: 바닥 가까이 있어도 앞으로 옮기는 중이면 디딘 것이 아니다. 닿은 점이 몸이 나아가는 만큼 뒤로 가야 디딘 것이다.
-          const still = (f: number): boolean => { const g = (f + 1) % n, k = lowest(s, g).at, a = soleOf(s, pitch[s][f])[k], b = soleOf(s, pitch[s][g])[k]; return Math.abs(ax[s][g] + b[0] - ax[s][f] - a[0] + vx) < vx * 0.5; };
+          const still = (f: number): boolean => { const g = m.loop ? (f + 1) % n : Math.min(n - 1, f + 1), k = lowest(s, g).at, a = soleOf(s, pitch[s][f])[k], b = soleOf(s, pitch[s][g])[k]; return Math.abs(ax[s][g] + b[0] - ax[s][f] - a[0] + adv(f)) < Math.max(adv(f) * 0.5, this.H * 0.004); };
           const st = planted[s].map((_, f) => still(f));
           planted[s] = planted[s].map((p, f) => p && (st[f] || st[(f - 1 + n) % n]));
         }
-        this.plantFeet(s, m, n, vx, ax, ay, pitch, planted, soleOf, stats);
       }
+      if (!walking) this.stepFeet(m, n, ax, ay, planted, stats);
+      for (const s of SIDES) if (sole[s]) this.plantFeet(s, m, n, adv, ax, ay, pitch, planted, soleOf, stats);
     };
     if (!opt.raw) plant();
 
@@ -269,38 +287,56 @@ export class Fitter {
     stats.clamped = stats.total ? stats.clamped / stats.total : 0;
     const clip: RigClip = {
       name: m.name, ...(m.title ? { title: m.title } : {}), fps: m.fps, frames: m.frames, loop: m.loop, ...(m.hold ? { hold: true } : {}),
-      ...(m.stride ? { speed: r2(stride * m.fps / m.frames) } : {}), ...(m.travel ? { travel: r2(m.travel * this.leg) } : {}),
+      ...(m.stride ? { speed: r2(stride * m.fps / m.frames) } : {}), ...(path && !m.loop ? { travel: r2(path[path.length - 1]), path: path.map(r2) } : {}),
       ...(m.events?.length ? { events: m.events.map(e => ({ ...e })) } : {}), ...(m.face?.length ? { face: m.face.map(x => [x[0], x[1]] as [number, string]) } : {}),
       rot, move: { hip: [mx, my] },
     };
     return { clip, stats };
   }
 
-  /** 디딘 발을 바닥 높이에 맞추고, 디딘 동안 닿은 점이 세상에서 움직이지 않게 붙든다. */
-  private plantFeet(s: Side, m: Motion, n: number, vx: number, ax: Record<Side, number[]>, ay: Record<Side, number[]>, pitch: Record<Side, number[]>, planted: Record<Side, boolean[]>,
-    soleOf: (s: Side, p: number) => { heel: [number, number]; toe: [number, number] }, stats: FitStats): void {
-    const pl = planted[s], src = ax[s].slice(), idx = (i: number): number => (m.loop ? ((i % n) + n) % n : i);
-    // 제자리 동작에서 바닥에 붙은 채 끌리는 발은 걸음으로 바꾼다: 옮기는 동안 살짝 든다.
-    if (!m.stride) {
+  /** 제자리 동작에서 바닥에 붙은 채 끌리는 발을 걸음으로 바꾼다. 두 발이 같이 끌리면 한 발씩 차례로 옮긴다: 떠 있는 채로 두 발이 미끄러지지 않게. */
+  private stepFeet(m: Motion, n: number, ax: Record<Side, number[]>, ay: Record<Side, number[]>, planted: Record<Side, boolean[]>, stats: FitStats): void {
+    interface Step { from: number; end: number; x0: number; x1: number; used?: boolean }
+    const found: Record<Side, Step[]> = { R: [], L: [] }, idx = (i: number): number => (m.loop ? ((i % n) + n) % n : i);
+    for (const s of SIDES) {
+      const pl = planted[s], src = ax[s];
       const moving = src.map((x, f) => { const g = idx(f + 1); return pl[f] && pl[g] !== undefined && pl[g] && g !== f && Math.abs(src[g] - x) > this.H * 0.004; });
       for (let f = 0; f < n; f++) {
         if (!moving[f] || (f > 0 && moving[f - 1])) continue;
         let e = f; while (e < n && moving[e]) e++; // [f, e]를 한 걸음으로
-        let from = f, end = Math.min(e, n - 1);
-        const dist = Math.abs(src[end] - src[f]);
-        if (dist < this.H * 0.012 || end === f) continue;
-        // 발을 들 틈이 있게 적어도 세 구간을 쓴다.
-        while (end - from < 3 && (from > 0 || end < n - 1)) { if (end < n - 1 && (pl[end + 1] || from === 0)) end++; else if (from > 0) from--; else break; }
-        stats.steps++;
-        const top = Math.max(this.H * 0.016, Math.min(this.H * 0.035, dist * 0.3)), x0 = src[from], x1 = src[end];
-        for (let k = from; k <= end; k++) {
-          const t = (k - from) / (end - from), h = Math.max(k > from && k < end ? this.H * 0.013 : 0, top * Math.sin(Math.PI * t));
-          src[k] = x0 + (x1 - x0) * t * t * (3 - 2 * t);
-          if (h > 0.01) { pl[k] = false; ay[s][k] = Math.min(ay[s][k], this.ankle[s][1]) - h; }
-        }
-        f = end - 1;
+        const end = Math.min(e, n - 1); if (Math.abs(src[end] - src[f]) < this.H * 0.012 || end === f) continue;
+        found[s].push({ from: f, end, x0: src[f], x1: src[end] });
       }
     }
+    /** 발이 바닥에 있는 동안에서 [from, end]를 적어도 want 구간으로 넓힌다. */
+    const widen = (sides: Side[], from: number, end: number, want: number): [number, number] => {
+      const ok = (f: number): boolean => f >= 0 && f < n && sides.every(s => planted[s][f]);
+      while (end - from < want && (ok(end + 1) || ok(from - 1))) { if (ok(end + 1)) end++; else from--; }
+      return [from, end];
+    };
+    const put = (s: Side, q: Step, from: number, end: number): void => {
+      stats.steps++; q.used = true;
+      const dist = Math.abs(q.x1 - q.x0), top = Math.max(this.H * 0.016, Math.min(this.H * 0.035, dist * 0.3)), pl = planted[s], src = ax[s];
+      for (let k = Math.min(q.from, from); k <= Math.max(q.end, end); k++) {
+        const t = Math.max(0, Math.min(1, (k - from) / (end - from))), h = k > from && k < end ? Math.max(this.H * 0.013, top * Math.sin(Math.PI * t)) : 0;
+        src[k] = q.x0 + (q.x1 - q.x0) * t * t * (3 - 2 * t);
+        if (h) { pl[k] = false; ay[s][k] = Math.min(ay[s][k], this.ankle[s][1]) - h; }
+      }
+    };
+    for (const a of found.R) {
+      const b = found.L.find(q => !q.used && Math.min(q.end, a.end) > Math.max(q.from, a.from)); if (!b) continue;
+      const [from, end] = widen(['R', 'L'], Math.min(a.from, b.from), Math.max(a.end, b.end), 8); if (end - from < 4) continue;
+      // 더 멀리 옮기는 발이 먼저 간다.
+      const mid = Math.round((from + end) / 2), first: Side = Math.abs(a.x1 - a.x0) >= Math.abs(b.x1 - b.x0) ? 'R' : 'L';
+      put('R', a, first === 'R' ? from : mid, first === 'R' ? mid : end); put('L', b, first === 'L' ? from : mid, first === 'L' ? mid : end);
+    }
+    for (const s of SIDES) for (const q of found[s]) if (!q.used) { const [from, end] = widen([s], q.from, q.end, 3); put(s, q, from, end); }
+  }
+
+  /** 디딘 발을 바닥 높이에 맞추고, 디딘 동안 닿은 점이 세상에서 움직이지 않게 붙든다. */
+  private plantFeet(s: Side, m: Motion, n: number, adv: (f: number) => number, ax: Record<Side, number[]>, ay: Record<Side, number[]>, pitch: Record<Side, number[]>, planted: Record<Side, boolean[]>,
+    soleOf: (s: Side, p: number) => { heel: [number, number]; toe: [number, number] }, stats: FitStats): void {
+    const pl = planted[s], src = ax[s].slice(), idx = (i: number): number => (m.loop ? ((i % n) + n) % n : i);
     // 바닥 높이: 디딘 발은 닿은 점이 정확히 디딤 높이에, 뜬 발은 그보다 아래로 내려가지 않게.
     const contact: Array<'heel' | 'toe'> = [], fixY = new Array(n).fill(0) as number[], lowOf = (f: number): number => { const o = soleOf(s, pitch[s][f]); return Math.max(o.heel[1], o.toe[1]); };
     for (let f = 0; f < n; f++) { const o = soleOf(s, pitch[s][f]); contact[f] = o.heel[1] > o.toe[1] ? 'heel' : 'toe'; if (pl[f]) fixY[f] = this.ground[s] - lowOf(f) - ay[s][f]; }
@@ -310,8 +346,8 @@ export class Fitter {
       const ya = pl[idx(f - a)] ? fixY[idx(f - a)] : null, yb = pl[idx(f + b)] ? fixY[idx(f + b)] : null;
       fixY[f] = ya !== null && yb !== null ? (ya * b + yb * a) / (a + b) : (ya ?? yb ?? 0) * Math.max(0, 1 - (ya !== null ? a : b) / 6);
     }
-    // 옮기는 중인 발은 바닥에서 살짝 뗀다. 걷기에서는 떼자마자 앞으로 나가므로 끌리지 않게 더 든다.
-    const clear = this.H * (vx ? 0.008 : 0.006);
+    // 옮기는 중인 발은 사람이 걸을 때 발끝을 드는 높이보다 조금 더 바닥에서 뗀다.
+    const clear = this.H * CLEAR;
     for (let f = 0; f < n; f++) { ay[s][f] += fixY[f]; if (!pl[f]) ay[s][f] = Math.min(ay[s][f], this.ground[s] - clear - lowOf(f)); }
     // 디딘 동안: 닿은 점의 세상 자리를 지킨다. 구르는 발은 뒤꿈치에서 발끝으로 넘어간다.
     const off = new Array(n).fill(0) as number[], starts: number[] = [];
@@ -326,7 +362,7 @@ export class Fitter {
         if (!pl[idx(g)]) break;
         // 두 프레임에서 모두 바닥에 가까운 점을 잡고 있는다.
         const a = soleOf(s, pitch[s][idx(f)]), b = soleOf(s, pitch[s][idx(g)]), c = contact[idx(g)];
-        const want = src[idx(f)] + off[idx(f)] + a[c][0] - vx - b[c][0];
+        const want = src[idx(f)] + off[idx(f)] + a[c][0] - adv(idx(f)) - b[c][0];
         off[idx(g)] = want - src[idx(g)];
         f = g; len++;
       }

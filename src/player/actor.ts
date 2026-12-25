@@ -1,6 +1,6 @@
 // 게임 재생기: 동작을 잇고, 흔들리는 뼈를 계산하고, 그릴 정점을 낸다. 브라우저와 Node에서 같이 쓴다 (의존성 없음).
 import { Rig, RigPart, RigPlayer, RigSpring, rigHeight, Mat, normDeg } from './rig.js';
-import { RigClip, clipFrame, clipLength, clipFace } from './clip.js';
+import { RigClip, clipFrame, clipLength, clipFace, clipPath } from './clip.js';
 
 /** 파일 하나에 담은 캐릭터 (madirig animate가 내는 <이름>.json). */
 export interface CharacterData {
@@ -131,7 +131,7 @@ export class Actor {
   alpha = 1;
   /** 시간이 흐르는 빠르기. 느린 화면이나 멈춤(0)에 쓴다. */
   timeScale = 1;
-  /** 앞으로 나아가는 빠르기만큼 스스로 x를 옮긴다 (걷기, 달리기). */
+  /** 앞으로 나아가는 만큼 스스로 x를 옮긴다 (걷기, 달리기, 돌진). */
   rootMotion = false;
   /** 때리는 순간 같은 이벤트를 받는다. */
   onEvent: ((name: string, clip: string, actor: Actor) => void) | null = null;
@@ -193,13 +193,23 @@ export class Actor {
   get frame(): number { return this.track ? this.trackFrame(this.track) : 0; }
   /** 다 끝나서 멈춰 있는지. */
   get ended(): boolean { return this.track?.ended ?? true; }
-  /** 지금 나아가야 하는 빠르기 (화면 px/초, 보는 쪽이 +). 걷기와 달리기에서 발이 미끄러지지 않는 빠르기. */
-  get speed(): number { const t = this.track; return t && t.clip.speed ? t.clip.speed * t.speed * this.scale : 0; }
+  /** 지금 나아가야 하는 빠르기 (화면 px/초, 보는 쪽이 +). 걷기, 달리기, 돌진에서 발이 미끄러지지 않는 빠르기. */
+  get speed(): number { return this.track ? this.pace(this.track) * this.scale : 0; }
+  /** 동작이 나아가는 빠르기 (리그 px/초). */
+  private pace(t: Track): number {
+    if (t.ended) return 0;
+    if (t.clip.speed) return t.clip.speed * t.speed;
+    if (!t.clip.path) return 0;
+    const f = this.trackFrame(t), i = Math.min(t.clip.frames - 1, Math.floor(f));
+    return (clipPath(t.clip, i + 1) - clipPath(t.clip, i)) * t.clip.fps * t.speed;
+  }
 
   /** 동작을 시작한다. 이미 하고 있는 도는 동작이면 그대로 둔다. */
   play(name: string, o: PlayOptions = {}): this {
     const clip = this.character.data.clips[name];
     if (!clip) throw new Error(`동작 ${name}이 없어요. 있는 동작: ${this.character.clipNames.join(', ')}`);
+    // 끝난 뒤에 이어 할 동작이 없으면, 끝날 때가 아니라 부를 때 알려 준다.
+    if (o.then !== undefined && !this.character.data.clips[o.then]) throw new Error(`이어서 할 동작 ${o.then}이 없어요. 있는 동작: ${this.character.clipNames.join(', ')}`);
     const loop = o.loop ?? clip.loop;
     if (this.track && this.track.clip === clip && this.track.loop && loop && o.from === undefined) { this.track.speed = o.speed ?? 1; return this; }
     const fade = o.fade ?? 0.12;
@@ -218,7 +228,7 @@ export class Actor {
     if (t) {
       const c = t.clip, dur = clipLength(c), before = t.time;
       t.time += dt * t.speed;
-      if (this.rootMotion && c.speed && !t.ended) this.x += c.speed * t.speed * dt * this.scale * (this.flip ? -1 : 1);
+      if (this.rootMotion && !t.ended) { const go = c.speed ? c.speed * t.speed * dt : clipPath(c, Math.min(dur, t.time) * c.fps) - clipPath(c, before * c.fps); this.x += go * this.scale * (this.flip ? -1 : 1); }
       if (t.loop) {
         // 여러 바퀴를 건너뛰어도 이벤트가 빠지지 않게 한 바퀴씩 센다.
         let a = before, left = t.time - before;
@@ -333,7 +343,7 @@ export class Actor {
       const lim = rigHeight(rig) * 6; // 순간 이동은 바람으로 치지 않는다.
       if (Math.abs(vx) > lim || Math.abs(vy) > lim) { vx = 0; vy = 0; }
       const t = this.track;
-      if (Math.abs(vx) < 1 && t?.clip.speed && !t.ended) vx = t.clip.speed * t.speed;
+      if (Math.abs(vx) < 1 && t) vx = this.pace(t);
     }
     this.lastX = this.x; this.lastY = this.y;
     const settle = !this.springReady;

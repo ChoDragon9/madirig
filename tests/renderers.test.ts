@@ -80,6 +80,14 @@ test('무대: WebGL이 안 되면 2D로 바꾸고, 둘 다 안 되면 까닭을 
   const ctx = fake2D(), cv = fakeCanvas({ ctx }), s = createStage(cv, { pixelRatio: 2 }), a = s.add(ch); a.play('idle'); s.update(0.1); near(a.frame, 3, 1e-6); s.render(); assert.equal(cv.width, 600); assert.ok(ctx.log.length > 5); s.remove(a); ctx.log.length = 0; s.render(); assert.equal(ctx.log.length, 0);
 });
 
+test('무대: WebGL은 있는데 셰이더가 안 되는 기기에서도 2D로 바꿔 그린다', () => {
+  const g = globalThis as { document?: unknown }, had = g.document, W = WebGLPainter as unknown as { works: boolean | null }; const { gl } = fakeGL(), noShader = new Proxy(gl, { get: (t, k: string) => (k === 'getShaderParameter' ? () => false : (t as unknown as Record<string, unknown>)[k]) });
+  try {
+    W.works = null; g.document = { createElement: () => fakeCanvas({ gl: noShader }) }; assert.equal(createStage(fakeCanvas({ gl: noShader, ctx: fake2D() })).renderer, 'canvas'); assert.throws(() => createStage(fakeCanvas({ gl: noShader, ctx: fake2D() }), { renderer: 'webgl' }), /WebGL을 쓸 수 없어요/);
+    W.works = null; g.document = { createElement: () => fakeCanvas({ gl }) }; assert.equal(createStage(fakeCanvas({ gl, ctx: fake2D() })).renderer, 'webgl');
+  } finally { W.works = null; if (had === undefined) delete g.document; else g.document = had; }
+});
+
 test('재생기 한 파일: 외부를 부르지 않고, import와 <script> 두 가지로 쓸 수 있고, 정점이 같다', async () => {
   const ch = await character(), b = await bundlePlayer('9.9'), dir = await mkdtemp(join(tmpdir(), 'madirig-player-'));
   assert.ok(!/\bimport\s*[({'"]|\brequire\(|https?:\/\//.test(b.esm)); assert.match(b.esm, /^\/\/ madirig 재생기 9\.9/);

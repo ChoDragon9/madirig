@@ -19,14 +19,27 @@ export function drawActor(dst: Raster, a: Actor, tex: Raster): void {
 /** 보여 줄 크기에 맞게 미리 줄인 그림. */
 export const atlasFor = (atlas: Raster, characterPx: number, wantPx: number): Raster => { const k = Math.max(1, Math.round(characterPx / wantPx)); return k > 1 && atlas.w % k === 0 && atlas.h % k === 0 ? downscale(atlas, k) : atlas; };
 
-export interface SceneOptions { cell: [number, number]; charPx: number; clips: string[]; seconds?: number; fps?: number; cols?: number; labels?: Record<string, string> }
+/** 동작 하나가 끝날 때까지 몸, 무기, 천이 닿는 범위 (키의 배, 발 사이 바닥이 0). */
+export function clipExtent(ch: Character, name: string): { x0: number; x1: number; y0: number; y1: number } {
+  const a = ch.actor(), c = ch.data.clips[name], e = { x0: 0, x1: 0, y0: -1, y1: 0 }; a.height = 1; a.play(name, { fade: 0 });
+  const steps = Math.ceil(c.frames / c.fps * 30) + (c.loop ? 15 : 8);
+  for (let i = 0; i <= steps; i++) { for (const p of a.visible) for (let k = p.vertexStart * 2; k < (p.vertexStart + p.vertexCount) * 2; k += 2) { const x = a.positions[k], y = a.positions[k + 1]; if (x < e.x0) e.x0 = x; if (x > e.x1) e.x1 = x; if (y < e.y0) e.y0 = y; if (y > e.y1) e.y1 = y; } a.update(1 / 30); }
+  return e;
+}
+/** 여러 동작이 모두 들어가는 칸: 크기와, 칸 안에서 발이 설 자리. */
+function roomFor(ch: Character, names: string[], charPx: number, label = 18): { w: number; h: number; ox: number; oy: number } {
+  const all = names.map(n => clipExtent(ch, n)), x0 = Math.min(...all.map(e => e.x0)), x1 = Math.max(...all.map(e => e.x1)), y0 = Math.min(...all.map(e => e.y0)), y1 = Math.max(...all.map(e => e.y1));
+  return { w: Math.ceil((x1 - x0) * charPx) + 12, h: Math.ceil((y1 - y0) * charPx) + label + 12, ox: Math.round(-x0 * charPx) + 6, oy: Math.round(-y0 * charPx) + label };
+}
+
+export interface SceneOptions { charPx: number; clips: string[]; seconds?: number; fps?: number; cols?: number; labels?: Record<string, string> }
 
 /** 동작들을 칸마다 하나씩, 같이 움직이게 그린다. */
 export function motionGrid(ch: Character, atlas: Raster, atlasCharPx: number, o: SceneOptions): { frames: Raster[]; delay: number } {
-  const [cw, chh] = o.cell, cols = o.cols ?? Math.min(o.clips.length, 5), rows = Math.ceil(o.clips.length / cols), fps = o.fps ?? 15, N = Math.round((o.seconds ?? 2.4) * fps);
+  const room = roomFor(ch, o.clips, o.charPx), cw = room.w, chh = room.h, cols = o.cols ?? Math.min(o.clips.length, 5), rows = Math.ceil(o.clips.length / cols), fps = o.fps ?? 15, N = Math.round((o.seconds ?? 2.4) * fps);
   const tex = atlasFor(atlas, atlasCharPx, o.charPx);
   const actors = o.clips.map((n, i) => {
-    const a = ch.actor(); a.height = o.charPx; a.x = (i % cols) * cw + cw * 0.46; a.y = Math.floor(i / cols) * chh + chh - 14;
+    const a = ch.actor(); a.height = o.charPx; a.x = (i % cols) * cw + room.ox; a.y = Math.floor(i / cols) * chh + room.oy;
     a.play(n, { fade: 0 });
     // 도는 동작은 흔들림이 자리 잡게 한 바퀴 먼저 돌린다.
     if (ch.data.clips[n].loop) for (let t = 0; t < ch.data.clips[n].frames / ch.data.clips[n].fps; t += 1 / 60) a.update(1 / 60);
@@ -36,14 +49,13 @@ export function motionGrid(ch: Character, atlas: Raster, atlasCharPx: number, o:
   for (let f = 0; f < N; f++) {
     const fr = newRaster(cols * cw, rows * chh, BG);
     actors.forEach((s, i) => {
-      const x0 = (i % cols) * cw, y1 = Math.floor(i / cols) * chh + chh - 13;
+      const x0 = (i % cols) * cw, y0 = Math.floor(i / cols) * chh, y1 = y0 + room.oy + 1;
       strokeLine(fr, x0 + 6, y1, x0 + cw - 6, y1, 2, GROUND);
-      drawText(fr, (o.labels?.[s.n] ?? s.n).toUpperCase(), x0 + 8, y1 - chh + 20, 1, [200, 204, 220, 255]);
+      drawText(fr, (o.labels?.[s.n] ?? s.n).toUpperCase(), x0 + 8, y0 + 5, 1, [200, 204, 220, 255]);
       const tile = newRaster(cw, chh);
-      // 칸 밖으로 나간 부분은 자른다.
-      const pos = s.a.positions; for (let k = 0; k < pos.length; k += 2) { pos[k] -= x0; pos[k + 1] -= y1 + 13 - chh; }
-      drawActor(tile, s.a, tex); blit(fr, tile, x0, y1 + 13 - chh);
-      for (let k = 0; k < pos.length; k += 2) { pos[k] += x0; pos[k + 1] += y1 + 13 - chh; }
+      const pos = s.a.positions; for (let k = 0; k < pos.length; k += 2) { pos[k] -= x0; pos[k + 1] -= y0; }
+      drawActor(tile, s.a, tex); blit(fr, tile, x0, y0);
+      for (let k = 0; k < pos.length; k += 2) { pos[k] += x0; pos[k + 1] += y0; }
       // 끝난 동작은 잠깐 멈췄다가 다시 한다.
       if (s.a.ended && ++s.wait > fps * 0.5) { s.wait = 0; s.a.play(s.n, { fade: 0.15, from: 0 }); }
       for (let q = 0; q < 4; q++) s.a.update(1 / fps / 4);
@@ -54,22 +66,26 @@ export function motionGrid(ch: Character, atlas: Raster, atlasCharPx: number, o:
 }
 
 /** 동작마다 프레임을 골라 한 줄로 늘어놓은 정지 그림 (눈으로 훑어보는 용). */
-export function motionStrips(ch: Character, atlas: Raster, atlasCharPx: number, clips: string[], cells: number, cell: [number, number], charPx: number): Raster {
-  const [cw, chh] = cell, out = newRaster(cw * cells, chh * clips.length, BG), tex = atlasFor(atlas, atlasCharPx, charPx);
+export function motionStrips(ch: Character, atlas: Raster, atlasCharPx: number, clips: string[], cells: number, charPx: number): Raster {
+  // 줄마다 그 동작이 다 들어가는 칸을 쓴다: 무기 끝이나 넘어진 머리가 잘리면 눈으로 볼 수 없다.
+  const rooms = clips.map(n => roomFor(ch, [n], charPx)), out = newRaster(Math.max(...rooms.map(q => q.w)) * cells, rooms.reduce((s, q) => s + q.h, 0), BG), tex = atlasFor(atlas, atlasCharPx, charPx);
+  let top = 0;
   clips.forEach((n, r) => {
+    const { w: cw, h: chh, ox, oy } = rooms[r];
     const c = ch.data.clips[n], a = ch.actor(); a.height = charPx; a.play(n, { fade: 0 });
     const dur = c.frames / c.fps; if (c.loop) for (let t = 0; t < dur; t += 1 / 60) a.update(1 / 60);
     let now = 0;
     for (let i = 0; i < cells; i++) {
       const at = dur * i / (c.loop ? cells : cells - 1);
       while (now < at - 1e-6) { const d = Math.min(1 / 60, at - now); a.update(d); now += d; }
-      const tile = newRaster(cw, chh, BG); strokeLine(tile, 0, chh - 13, cw, chh - 13, 1.5, GROUND);
-      const p = a.positions, dx = cw * 0.46, dy = chh - 14; for (let k = 0; k < p.length; k += 2) { p[k] += dx; p[k + 1] += dy; }
+      const tile = newRaster(cw, chh, BG); strokeLine(tile, 0, oy + 1, cw, oy + 1, 1.5, GROUND);
+      const p = a.positions, dx = ox, dy = oy; for (let k = 0; k < p.length; k += 2) { p[k] += dx; p[k + 1] += dy; }
       drawActor(tile, a, tex);
       drawText(tile, i === 0 ? n : String(Math.round(at * c.fps)), 5, 4, 1, [200, 204, 220, 255]);
-      blit(out, tile, i * cw, r * chh);
+      blit(out, tile, i * cw, top);
       for (let k = 0; k < p.length; k += 2) { p[k] -= dx; p[k + 1] -= dy; }
     }
+    top += chh;
   });
   return out;
 }

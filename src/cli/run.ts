@@ -2,7 +2,7 @@
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { loadInput } from '../io/input.js';
-import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File } from '../io/image.js';
+import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
 import { findSkinReference, measurePart } from '../core/measure.js';
 import { nameParts, applyNameAnswers, NamingResult } from '../core/naming.js';
@@ -278,6 +278,8 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 출력.
   t = Date.now();
   const sha = await sha256File(input.hashPath);
+  // 검수를 통과한 그림의 지문. 나중에 파츠를 바꿔치기하면 animate가 알아채고 멈춘다.
+  const partHashes = Object.fromEntries(split.parts.map(p => [labels.get(p.id)!, rasterHash(p.image)]));
   const ver = await version();
   await rm(join(dir, 'candidates'), { recursive: true, force: true });
   const sets: FrameSet[] = [];
@@ -286,7 +288,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const r: SolvedRig = solved.rigs[i], id = i + 1, cdir = join(dir, 'candidates', String(id));
     await mkdir(cdir, { recursive: true });
     r.built.rig.source = { image: o.input, sha256: sha, size: [split.sheet.w, split.sheet.h], ...(refPath ? { reference: refPath } : {}) };
-    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: gate.verdict, attach: answers.attach ?? {} };
+    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: gate.verdict, parts: partHashes, attach: answers.attach ?? {} };
     await writeFile(join(cdir, 'rig.json'), JSON.stringify(r.built.rig));
     await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, pass: r.pass, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
     if (!o.noPreview) {

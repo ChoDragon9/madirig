@@ -6,7 +6,7 @@ import { packCharacter, PackResult } from '../src/motion/pack.js';
 import { Actor, Character } from '../src/player/actor.js';
 import { clipFace, clipFrame, clipLength } from '../src/player/clip.js';
 import { addExtras } from '../src/motion/extras.js';
-import { drawActor, motionGrid, motionStrips } from '../src/render/motion.js';
+import { clipExtent, drawActor, motionGrid, motionStrips } from '../src/render/motion.js';
 import { newRaster } from '../src/core/raster.js';
 
 const near = (a: number, b: number, e: number, what = ''): void => assert.ok(Math.abs(a - b) <= e, `${what} ${a}와 ${b}가 ${e}보다 더 다르다`);
@@ -67,6 +67,14 @@ test('재생기: 걷기는 알려 준 빠르기로 옮기면 발이 제자리에
   a.flip = true; const x1 = a.x; for (let i = 0; i < 30; i++) a.update(1 / 60); near(a.x - x1, -v / 2, 0.01, '뒤집으면 왼쪽으로');
 });
 
+test('재생기: 돌진처럼 한 번에 나아가는 동작은 rootMotion이 끝까지 옮기고, 그동안 디딘 발은 제자리에 있다', async () => {
+  const d = await dressed(), up = (f: number): number => (f > 3 && f < 11 ? -0.12 : 0), m = motion('dash', 16, { 'ankle_R.y': up, 'ankle_L.y': up }, { travel: 1.5 }), clip = d.fitter.fit(m).clip, ch = new Character(packCharacter('p', d.rig, [clip, d.fitter.fit(motion('idle', 30, {}, { loop: true })).clip], d.images, 256, 'p.webp').data);
+  near(clip.travel!, 1.5 * d.leg, 0.02); assert.equal(clip.path!.length, 17); assert.equal(clip.path![0], 0);
+  const a = ch.actor(); a.rootMotion = true; a.play('dash', { fade: 0, then: 'idle' }); assert.equal(a.speed, 0, '발을 떼기 전에는 나아가지 않는다'); a.update(7 / 30); assert.ok(a.speed > 0); for (let i = 0; i < 60; i++) a.update(1 / 60); near(a.x, clip.travel!, 0.5); assert.equal(a.clip, 'idle'); assert.equal(a.speed, 0);
+  const b = ch.actor(); b.play('dash', { fade: 0 }); b.flip = true; b.rootMotion = true; for (let i = 0; i < 60; i++) b.update(1 / 60); near(b.x, -clip.travel!, 0.5, '뒤집으면 왼쪽으로'); const c = ch.actor(); c.play('dash'); c.update(1); assert.equal(c.x, 0, 'rootMotion을 켜지 않으면 옮기지 않는다');
+  assert.throws(() => c.play('dash', { then: 'nope' }), /이어서 할 동작 nope이 없어요.*idle/);
+});
+
 test('재생기: 빠르게 움직이면 망토가 뒤로 밀리고, 멈추면 가라앉고, 순간 이동에는 날리지 않는다', async () => {
   const { ch } = await setup(), a = ch.actor(); a.play('idle'); const tip = (): number => a.bone('cape_B1', 60).x - a.x;
   for (let i = 0; i < 60; i++) a.update(1 / 60); const still = tip();
@@ -97,9 +105,16 @@ test('그림 모으기: 파츠가 서로 겹치지 않고, 2의 거듭제곱 크
   assert.throws(() => new Character({ format: 'other' } as never), /madirig 캐릭터 파일이 아니에요/);
 });
 
+test('미리보기: 무기 끝과 넘어진 몸이 칸 밖으로 잘리지 않는다', async () => {
+  const d = await dressed(), clips = [motion('high', 10, { arm_R_up: -80, arm_R_lo: -85, weapon_R: -90 }), motion('low', 10, { hip: -85, 'hip.y': 0.7 })].map(m => d.fitter.fit(m).clip), pk = packCharacter('p', d.rig, clips, d.images, 256, 'p.webp'), ch = new Character(pk.data);
+  const edge = (r: { w: number; h: number; data: Uint8Array | Uint8ClampedArray }, cw: number, top: number, h: number): number => { let n = 0; for (let x = 0; x < cw; x++) for (const y of [top + 1, top + h - 2]) { const o = (y * r.w + x) * 4; if (r.data[o] !== 38 || r.data[o + 1] !== 40 || r.data[o + 2] !== 52) n++; } return n; };
+  for (const c of clips) { const s = motionStrips(ch, pk.atlas, 256, [c.name], 1, 90), e = clipExtent(ch, c.name); assert.ok(s.h >= (e.y1 - e.y0) * 90 && s.w >= (e.x1 - e.x0) * 90); assert.equal(edge(s, s.w, 0, s.h), 0, c.name); }
+  assert.ok(clipExtent(ch, 'high').y0 < -1.2, '들어 올린 창끝까지 잰다');
+});
+
 test('미리보기 그리기: 재생기 정점으로 그린 캐릭터가 화면에 나오고, 여러 동작을 한 장에 담는다', async () => {
   const { ch, pk } = await setup(), a = ch.actor(), img = newRaster(300, 360); a.x = 150; a.y = 350; a.height = 300; a.seek('idle', 0); drawActor(img, a, pk.atlas);
   let ink = 0; for (let i = 3; i < img.data.length; i += 4) if (img.data[i] > 128) ink++; assert.ok(ink > 300 * 360 * 0.08, `칠한 픽셀 ${ink}`);
-  const s = motionStrips(ch, pk.atlas, 320, ['idle', 'attack_1'], 5, [100, 120], 90); assert.ok(s.w >= 500 && s.h >= 240);
-  const g = motionGrid(ch, pk.atlas, 320, { cell: [100, 120], charPx: 90, clips: ['idle', 'move'], seconds: 0.5, fps: 10 }); assert.equal(g.frames.length, 5);
+  const s = motionStrips(ch, pk.atlas, 320, ['idle', 'attack_1'], 5, 90); assert.ok(s.w >= 300 && s.h >= 200);
+  const g = motionGrid(ch, pk.atlas, 320, { charPx: 90, clips: ['idle', 'move'], seconds: 0.5, fps: 10 }); assert.equal(g.frames.length, 5);
 });

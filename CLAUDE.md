@@ -38,6 +38,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 동작 검사와 그 기준표 (`src/motion/check.ts`의 `MOTION_LIMITS`) | `tests/motion-check.test.ts` |
 | 밖에서 받은 동작 읽기 (`src/motion/bvh.ts`, `gltf.ts`, `skeleton.ts`), `motion` 명령 | `tests/import.test.ts` |
 | `animate` 명령, 동작 묶음 어림 (`src/motion/library.ts`), 결과 보고서 (`src/cli/motionreport.ts`) | `tests/animate.test.ts` |
+| `setup.json`과 명령 옵션 살피기 (`src/motion/setup.ts`, `src/cli/args.ts`), 검수 뒤에 바뀐 그림 막기 (`meta.parts`), 표정 이름 | `tests/setup.test.ts` |
 | 브라우저에서 그리기 (`src/player/webgl.ts`, `canvas.ts`, `stage.ts`), 재생기 한 파일로 잇기 (`src/io/bundle.ts`), 확인용 페이지 (`src/io/demo.ts`) | `tests/renderers.test.ts` |
 | 게임 재생기 (`src/player/actor.ts`, `clip.ts`), 그림 모으기 (`src/motion/pack.ts`), 동작 미리보기 (`src/render/motion.ts`) | `tests/player.test.ts` |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |

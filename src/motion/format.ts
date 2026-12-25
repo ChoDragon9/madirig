@@ -45,6 +45,8 @@ export interface Motion {
   stride?: number;
   /** 동작하는 동안 앞으로 나아가는 거리 (다리 길이의 배). */
   travel?: number;
+  /** 프레임마다 거기까지 나아간 거리 (다리 길이의 배, frames + 1개, 0에서 travel까지). 없으면 두 발이 뜬 동안 나아간다. */
+  path?: number[];
   events?: MotionEvent[];
   /** [프레임, 표정 이름] 이 프레임부터 이 표정. */
   face?: Array<[number, string]>;
@@ -102,6 +104,7 @@ export function validateMotion(x: unknown): string[] {
     if (!Array.isArray(v) || v.length !== n) err.push(`${k}의 값이 ${n}개여야 하는데 ${Array.isArray(v) ? v.length : 0}개예요.`);
     else if (!v.every(q => Number.isFinite(q))) err.push(`${k}에 숫자가 아닌 값이 있어요.`);
   }
+  if (m.path && (!Array.isArray(m.path) || m.path.length !== m.frames + 1 || !m.path.every(q => Number.isFinite(q)))) err.push(`path는 숫자 ${m.frames + 1}개여야 해요.`);
   for (const e of m.events ?? []) if (!(e.f >= 0 && e.f <= m.frames) || !e.name) err.push(`이벤트가 이상해요: ${JSON.stringify(e)}`);
   for (const f of m.face ?? []) if (!Array.isArray(f) || typeof f[1] !== 'string') err.push(`표정이 이상해요: ${JSON.stringify(f)}`);
   return err;

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseArgs, str, num } from './args.js';
+import { parseArgs, str, num, need, onlyOptions } from './args.js';
 import { explain, PROBLEMS } from '../core/problems.js';
 import { doctor } from './doctor.js';
 import { cmdSplit } from './split.js';
@@ -93,10 +93,14 @@ export async function main(argv: string[]): Promise<number> {
       case 'animate': {
         const input = args.positional[0];
         if (!input) { out({ status: 'error', error: '파츠 이미지, run의 결과 폴더, rig.json 중 하나를 주세요. 예: madirig animate lumino_parts.png --style child_lantern' }); return EXIT.ERROR; }
+        onlyOptions(args.options, ['out', 'name', 'style', 'setup', 'motions', 'only', 'candidate', 'height', 'no-preview', 'ref', 'answers', 'no-ask', 'no-vision', 'max-refine', 'key-tolerance']);
+        for (const k of ['out', 'name', 'style', 'setup', 'motions', 'only', 'ref', 'answers']) if (args.options[k] === true) throw new Error(`--${k}에 값을 주세요.`);
+        const height = need(args.options, 'height') ?? 640, candidate = need(args.options, 'candidate') ?? 1;
+        if (!(height >= 64 && height <= 2048)) throw new Error(`--height는 64에서 2048 사이여야 해요 (${height}).`);
         const list = (v: string | boolean | undefined): string[] => (str(v) ?? '').split(',').map(q => q.trim()).filter(Boolean);
         return await cmdAnimate({
           input, out: str(args.options.out), name: str(args.options.name), style: str(args.options.style), setup: str(args.options.setup), motions: list(args.options.motions),
-          only: list(args.options.only).length ? list(args.options.only) : undefined, candidate: num(args.options.candidate, 1), height: Math.max(64, Math.min(2048, num(args.options.height, 640))), noPreview: args.options['no-preview'] === true,
+          only: list(args.options.only).length ? list(args.options.only) : undefined, candidate, height: Math.round(height), noPreview: args.options['no-preview'] === true,
           run: {
             ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, maxRefine: num(args.options['max-refine'], 40),
             keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
@@ -104,7 +108,8 @@ export async function main(argv: string[]): Promise<number> {
         });
       }
       case 'motion': {
-        const [sub, what] = args.positional, opt = (k: string): number | undefined => (str(args.options[k]) !== undefined ? num(args.options[k], 0) : undefined);
+        const [sub, what] = args.positional, opt = (k: string): number | undefined => need(args.options, k);
+        onlyOptions(args.options, sub === 'import' ? ['out', 'clip', 'map', 'name', 'title', 'from', 'to', 'fps', 'loop', 'no-loop', 'turn', 'hit'] : []);
         if (sub === 'list') return await cmdMotionList(what);
         if (sub === 'import' && what) {
           const turn = str(args.options.turn); if (turn && turn !== 'fixed' && turn !== 'follow') { out({ status: 'error', error: '--turn에는 fixed나 follow를 주세요.' }); return EXIT.ERROR; }

@@ -16,7 +16,7 @@ const exists = (p: string): Promise<boolean> => access(p).then(() => true, () =>
 /** 명령을 돌리고 표준 출력의 JSON을 돌려준다. */
 async function cli(...args: string[]): Promise<{ code: number; json: Record<string, any>; lines: number }> {
   let text = ''; const w = process.stdout.write.bind(process.stdout), e = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((t: string) => { text += t; return true; }) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
+  process.stdout.write = ((t: unknown, ...a: unknown[]) => { if (typeof t === 'string' && t.startsWith('{')) { text += t; return true; } return (w as (...q: unknown[]) => boolean)(t, ...a); }) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
   let code: number; try { code = await main(args); } finally { process.stdout.write = w; process.stderr.write = e; }
   return { code, json: JSON.parse(text.split('\n')[0]) as Record<string, any>, lines: text.trim().split('\n').length };
 }

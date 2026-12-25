@@ -63,6 +63,20 @@ test('몸을 많이 돌리는 동작은 알려 주고 몸을 따라 옮긴다', 
   const still = from(makeBvh(Array.from({ length: 11 }, () => ({ s: { armR: 90 } }))), { loop: false }); assert.ok(!still.notes?.some(x => /돌아가요/.test(x)));
 });
 
+test('녹화의 첫 장이 두 팔을 벌린 기준 자세면 빼고, 때리는 때로 잘못 잡지 않는다', () => {
+  const swing = Array.from({ length: 31 }, (_, i) => ({ s: { armR: i < 15 ? -30 : i > 18 ? 90 : -30 + 40 * (i - 15) } })), t = makeBvh([{ s: { armR: 150, armL: 150, legR: 60 } }, ...swing]), m = from(t, { loop: false, hit: 'auto' });
+  assert.ok(m.notes!.some(x => /기준 자세라 빼고/.test(x)), m.notes!.join(' ')); assert.ok(m.events![0].f >= 15 && m.events![0].f <= 18, String(m.events![0].f)); near(m.ch.arm_L_up![0], 90, 2, '처음부터 팔을 늘어뜨리고 있다');
+  assert.ok(!from(makeBvh(swing), { loop: false }).notes?.some(x => /기준 자세라 빼고/.test(x)), '멀쩡한 첫 장은 빼지 않는다');
+});
+
+test('카메라 쪽으로 뻗은 팔은 위로 든 것으로 읽지 않는다', () => {
+  // 처음 다섯 장은 팔이 화면 쪽(옆)을 가리키고, 그 뒤로 앞을 가리킨다.
+  const base = makeBvh(Array.from({ length: 11 }, () => ({}))).split('\n'), at = base.findIndex(l => l.startsWith('Frame Time')) + 1;
+  const rows = base.slice(at).filter(Boolean), arm = 6 + 3 * 5; // 뿌리 6칸, 목, 머리, 왼팔 셋 다음이 오른팔
+  for (let i = 0; i < rows.length; i++) { const v = rows[i].split(' '); if (i < 5) v[arm] = '-88'; rows[i] = v.join(' '); }
+  const m = from([...base.slice(0, at), ...rows, ''].join('\n'), { loop: false, turn: 'fixed' }); near(m.ch.arm_R_up![0], 90, 5, '보이기 시작한 뒤의 방향(아래)을 쓴다');
+});
+
 test('때리는 때: 손이 가장 빠른 때를 어림하거나, 알려 준 때를 쓴다', () => {
   const t = makeBvh(Array.from({ length: 31 }, (_, i) => ({ s: { armR: i < 15 ? -30 : i > 18 ? 90 : -30 + 40 * (i - 15) } })));
   const a = from(t, { loop: false, hit: 'auto' }); assert.ok(a.events![0].f >= 15 && a.events![0].f <= 18); assert.equal(from(t, { loop: false, hit: 0.5 }).events![0].f, 15); assert.equal(from(t, { loop: false }).events, undefined);

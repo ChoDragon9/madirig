@@ -15,6 +15,8 @@ export interface RigClip {
   speed?: number;
   /** 동작하는 동안 나아가는 거리 (리그 px). */
   travel?: number;
+  /** 프레임마다 거기까지 나아간 거리 (리그 px, frames + 1개). 돌진처럼 한 번에 나아가는 동작에 있다. */
+  path?: number[];
   events?: ClipEvent[];
   face?: Array<[number, string]>;
   /** 뼈마다 기본 자세에 더하는 회전(도). 도는 동작은 frames개, 아니면 frames + 1개. */
@@ -38,4 +40,11 @@ export function clipFace(c: RigClip, f: number): string | undefined {
   let out: string | undefined;
   for (const [k, v] of c.face ?? []) { if (k <= f + 1e-6) out = v; else break; }
   return out;
+}
+
+/** 프레임 f까지 나아간 거리 (리그 px). 나아가는 자리가 없는 동작이면 0. */
+export function clipPath(c: RigClip, f: number): number {
+  const p = c.path; if (!p || !p.length) return 0;
+  const g = Math.max(0, Math.min(p.length - 1, f)), i = Math.floor(g), j = Math.min(p.length - 1, i + 1);
+  return p[i] + (p[j] - p[i]) * (g - i);
 }

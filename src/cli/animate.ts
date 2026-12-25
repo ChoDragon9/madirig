@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Raster } from '../core/raster.js';
-import { encodeWebp, readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
+import { encodeWebp, rasterHash, readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
 import { bundlePlayer } from '../io/bundle.js';
 import { demoPage } from '../io/demo.js';
 import { Rig, RigPlayer } from '../player/rig.js';
@@ -14,7 +14,8 @@ import { buildSolids } from '../motion/solid.js';
 import { Fitter } from '../motion/fit.js';
 import { checkClip, checkContext, MotionReport } from '../motion/check.js';
 import { packCharacter } from '../motion/pack.js';
-import { guessStyle, mergeMotions, motionsOf, STYLES } from '../motion/library.js';
+import { FACES, guessStyle, mergeMotions, motionsOf, STYLES } from '../motion/library.js';
+import { validateSetup } from '../motion/setup.js';
 import { Motion } from '../motion/format.js';
 import { motionGrid, motionStrips, setupPicture } from '../render/motion.js';
 import { cmdRun, RunOptions } from './run.js';
@@ -81,14 +82,14 @@ async function findRig(o: AnimateOptions): Promise<{ rig: string } | { code: num
 }
 
 export async function cmdAnimate(o: AnimateOptions): Promise<number> {
+  if (o.name !== undefined && !/^[\w가-힣-]+$/.test(o.name)) throw new Error(`이름은 글자, 숫자, _, -만 쓸 수 있어요: ${o.name}`);
   const found = await findRig(o); if ('code' in found) return found.code;
   const t0 = Date.now(), base = await loadRig(found.rig), meta = (base.meta ?? {}) as Record<string, unknown>;
   if (meta.anatomy !== 'pass') {
     out({ status: 'blocked', reason: 'ANATOMY_NOT_CHECKED', message: '이 리그에는 손과 팔의 방향을 검수했다는 기록이 없어서 동작을 입히지 않아요. 파츠 그림으로 madirig run을 다시 돌려 주세요.', rig: found.rig });
     return EXIT.BLOCKED;
   }
-  const name = o.name ?? base.name, dir = o.out ?? join('out', name), ver = await version();
-  await mkdir(dir, { recursive: true });
+  const name = o.name ?? (base.name.replace(/[^\w가-힣-]+/g, '_') || 'character'), dir = o.out ?? join('out', name), ver = await version();
 
   // 파츠 그림: 리그가 쓰는 것과, 같은 폴더에 있지만 리그에서 빠진 것(망토, 바꿔 든 무기).
   const images = new Map<string, Raster>();
@@ -96,8 +97,21 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   const partsDir = dirname(resolve(dirname(found.rig), base.parts[0].image));
   for (const f of (await readdir(partsDir)).sort()) if (/\.(png|webp)$/i.test(f) && !images.has(basename(f, extname(f)))) images.set(basename(f, extname(f)), await readRaster(join(partsDir, f)));
 
+  // 검수를 통과한 바로 그 그림인지. 손이나 팔을 바꿔 그려 놓고 검수를 건너뛰지 못하게, 하나라도 다르면 입히지 않는다.
+  const seal = (meta.parts ?? null) as Record<string, string> | null, changed = seal ? [...new Set([...Object.keys(seal), ...base.parts.map(p => p.name)])].filter(n => !images.has(n) || rasterHash(images.get(n)!) !== seal[n]) : [];
+  if (!seal || changed.length) {
+    out({
+      status: 'blocked', reason: seal ? 'PARTS_CHANGED' : 'ANATOMY_NOT_CHECKED', rig: found.rig, ...(seal ? { changed } : {}),
+      message: seal ? `검수를 통과한 뒤에 파츠 그림이 바뀌었어요: ${changed.join(', ')}. 바뀐 손과 팔이 정상 방향인지 아직 보지 않았으니 madirig run을 다시 돌려 주세요.` : '이 리그는 어느 그림을 검수했는지 적기 전에 만든 것이라, 지금 그림이 검수를 통과한 그림인지 알 수 없어요. madirig run을 다시 돌려 주세요.',
+    });
+    return EXIT.BLOCKED;
+  }
+  await mkdir(dir, { recursive: true });
+
   // 꾸밈 설정과 표정.
-  const setup = (o.setup ? await readJson(o.setup) : {}) as Setup, faces = new Map<string, Raster>();
+  const setup = (o.setup ? await readJson(o.setup) : {}) as Setup, wrong = validateSetup(setup, new Map([...images].map(([n, r]) => [n, [r.w, r.h]])), [...base.bones.map(b => b.name), 'neck', 'hip', ...['R', 'L'].flatMap(s => ['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle'].map(j => `${j}_${s}`))]);
+  if (wrong.length) throw new Error(`${o.setup}에 잘못된 곳이 있어요. ${wrong.join(' ')}`);
+  const faces = new Map<string, Raster>();
   for (const [k, f] of Object.entries(setup.faces ?? {})) { const im = await readRaster(resolve(dirname(o.setup!), f)); faces.set(k, im); images.set(`face_${k}`, im); }
   const x = addExtras({ rig: base, images, setup, attach: (meta.attach ?? {}) as Record<string, string>, faces });
   for (const n of x.notes) log(`[animate] ${n.message}`);
@@ -108,6 +122,12 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   let motions = await styleMotions(style);
   for (const f of o.motions) motions = mergeMotions(motions, await readMotionFile(f));
   if (o.only) { const miss = o.only.filter(n => !motions.some(m => m.name === n)); if (miss.length) throw new Error(`없는 동작이에요: ${miss.join(', ')}. 있는 것: ${motions.map(m => m.name).join(', ')}`); motions = motions.filter(m => o.only!.includes(m.name)); }
+
+  // 넣어 준 표정 가운데 이 동작들이 부르지 않는 것, 동작이 부르는데 없는 것.
+  if (x.rig.faces?.length) {
+    const used = new Set(motions.flatMap(m => (m.face ?? []).map(q => q[1]))), idle = x.rig.faces.filter(n => !used.has(n));
+    if (idle.length) x.notes.push({ code: 'FACE_UNUSED', message: `표정 ${idle.join(', ')}은 고른 동작이 부르지 않아 저절로 나오지 않아요. 게임에서 hero.face로 직접 켜거나, 동작이 쓰는 이름으로 바꿔 주세요: ${Object.keys(FACES).join(', ')}` });
+  }
 
   // 입히고, 모으고, 검사한다.
   const player = new RigPlayer(x.rig), solids = buildSolids(x.rig, player, images), fitter = new Fitter(x.rig, solids);
@@ -129,9 +149,9 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   await writeWebp(join(dir, 'setup.webp'), setupPicture(ch, pk.atlas, o.height), 88);
   const shown = [join(dir, 'setup.webp')];
   if (!o.noPreview) {
-    const names = clips.map(c => c.name), g2 = motionGrid(ch, pk.atlas, o.height, { cell: [230, 240], charPx: 170, clips: names, cols: Math.min(5, names.length) });
+    const names = clips.map(c => c.name), g2 = motionGrid(ch, pk.atlas, o.height, { charPx: 140, clips: names, cols: Math.min(5, names.length) });
     await writeAnimatedWebp(join(dir, 'motions.webp'), g2.frames, g2.delay, 72);
-    await writeWebp(join(dir, 'strips.webp'), motionStrips(ch, pk.atlas, o.height, names, 10, [170, 190], 135), 80);
+    await writeWebp(join(dir, 'strips.webp'), motionStrips(ch, pk.atlas, o.height, names, 10, 135), 80);
     shown.unshift(join(dir, 'motions.webp'));
   }
 

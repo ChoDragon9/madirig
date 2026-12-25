@@ -65,6 +65,12 @@ export async function writeAnimatedWebp(path: string, frames: Raster[], delayMs:
     .toFile(path);
 }
 
+/** 그림의 내용(px)으로 만든 지문. 파일을 다시 저장해도 그림이 같으면 같다. 투명한 px의 색은 보지 않는다. */
+export function rasterHash(r: { w: number; h: number; data: Uint8Array | Uint8ClampedArray | Buffer }): string {
+  const d = Buffer.from(r.data); for (let i = 3; i < d.length; i += 4) if (!d[i]) d[i - 3] = d[i - 2] = d[i - 1] = 0;
+  return createHash('sha256').update(`${r.w}x${r.h}:`).update(d).digest('hex').slice(0, 32);
+}
+
 export async function sha256File(path: string): Promise<string> {
   return createHash('sha256').update(await readFile(path)).digest('hex');
 }
