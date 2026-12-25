@@ -9,7 +9,8 @@ export interface ProblemDoc {
 }
 
 export const PROBLEMS: Record<string, ProblemDoc> = {
-  BG_NOT_UNIFORM: { kind: 'input', title: '배경이 단색이 아님', meaning: '시트 테두리의 색이 한 가지가 아니에요. 배경 제거가 파츠를 깎거나 배경을 남길 수 있어요.', fix: '배경을 순수한 단색(#00FF00 또는 #FF00FF) 하나로 다시 받거나, 투명 PNG로 주세요.' },
+  BG_NOT_UNIFORM: { kind: 'input', title: '배경이 단색이 아님', meaning: '시트 테두리의 색이 한 가지가 아니에요. 서서히 바뀌는 배경은 자리마다 배경색을 어림해 지우지만, 무늬가 있는 배경(그림으로 박힌 투명 체크무늬)은 지우지 못해 팔이나 손을 잃거나 파츠끼리 붙을 수 있어요.', fix: '배경을 순수한 단색(#00FF00 또는 #FF00FF) 하나로 다시 받거나, 투명 PNG로 주세요.' },
+  BG_LIKE_PART: { kind: 'info', title: '배경과 같은 색인 파츠', meaning: '배경이 흰색 같은 무채색이고, 그림에 둘러싸인 넓은 곳이 배경과 거의 같은 색이에요. 흰 소매 같은 옷으로 보고 지우지 않았어요. 뚫린 구멍인지 흰 옷인지는 색으로 가릴 수 없어요.', fix: 'parts 폴더의 그 파츠를 보고, 뚫려 있어야 할 곳이 희게 채워졌으면 #00FF00이나 #FF00FF 배경으로 다시 받으세요.' },
   PART_TOUCHES_EDGE: { kind: 'input', title: '파츠가 시트 가장자리에 닿음', meaning: '잘린 파츠일 수 있어요.', fix: '파츠 둘레에 여백이 있는 시트를 쓰세요.' },
   PART_TOO_BIG: { kind: 'input', title: '너무 큰 조각', meaning: '파츠끼리 붙었거나 배경이 파츠로 잡혔어요.', fix: '파츠 사이를 띄운 시트를 쓰거나 --key-tolerance 값을 조정하세요.' },
   TOO_FEW_PARTS: { kind: 'input', title: '파츠 수가 너무 적음', meaning: '분리된 조각이 4개 미만이에요.', fix: '파츠가 서로 떨어져 있는지 확인하세요.' },

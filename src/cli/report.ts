@@ -142,7 +142,7 @@ export function buildReport(a: BuildArgs): RunReport {
   const problems: ReportProblem[] = [], notices: ReportProblem[] = [];
   /** 입력 쪽에서 나온 것. 문제 코드의 종류가 알림이고 답할 질문도 없는 것만 알림으로 보낸다. */
   const put = (code: string, where: string, detail: string, ask = false): void => { const d = doc(code), notice = d.kind === 'info' && !ask; (notice ? notices : problems).push({ code, title: d.title, kind: d.kind, where, candidate: 0, detail, fix: d.fix }); };
-  for (const w of a.split.warnings) { const d = doc(w.code); problems.push({ code: w.code, title: d.title, kind: d.kind, where: '시트', candidate: 0, detail: w.message, fix: d.fix }); }
+  for (const w of a.split.warnings) put(w.code, '시트', w.message);
   for (const m of a.names.missing) { const d = doc('ROLE_MISSING'); problems.push({ code: 'ROLE_MISSING', title: d.title, kind: d.kind, where: m, candidate: 0, detail: `${m} 역할의 파츠를 찾지 못했어요.`, fix: d.fix }); }
   // 사전 검수에서 가리지 못해 알리기만 한 것 (방향을 가리지 못한 파츠).
   for (const i of a.anatomy.items) if (!i.blocking && i.verdict === 'unknown' && i.code) put(i.code, partKo(i.part), i.why, i.grade === 'warn');

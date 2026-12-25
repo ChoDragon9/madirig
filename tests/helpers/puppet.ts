@@ -11,6 +11,7 @@ const BOOT: RGBA = [150, 96, 60, 255];
 const GOLD: RGBA = [236, 190, 40, 255];
 const EAR: RGBA = [150, 80, 60, 255];
 const RED: RGBA = [200, 60, 50, 255];
+const WHITE_CLOTH: RGBA = [252, 252, 250, 255];
 const STICK: RGBA = [120, 60, 160, 255];
 // 베이지색 코트의 색. 색상과 채도는 살색 범위 안이지만 붉은 기가 거의 없다.
 const CREAM: RGBA = [224, 216, 200, 255];
@@ -65,6 +66,10 @@ export interface PuppetOptions {
   sheetHandScale?: number;
   /** 앞쪽 손(R)만 시트에 이 배율로 그린다. */
   sheetFrontHandScale?: number;
+  /** 두 소매를 손목까지 거의 흰 천으로 그린다. 흰 배경에서는 소매 색이 배경색과 구별되지 않는다 (맞는 그림). */
+  whiteSleeves?: boolean;
+  /** 시트와 기준 그림의 배경. 안 주면 단색 자홍. white는 순백, gradient는 구석에서 구석으로 밝아지는 초록, checker는 그림으로 박힌 투명 무늬. */
+  background?: 'white' | 'gradient' | 'checker';
   /** 머리만 시트에 이 배율로 그린다 (기준 그림은 그대로). 목 아래 끝은 제자리에 둔다. */
   sheetHeadScale?: number;
 }
@@ -128,7 +133,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       capO(x + 8, 581, x + 8.6, 607, 34); cap(x + 8, 581, x + 8.6, 607, 34, SKIN);
       capO(x, 410, x + 8, 580, 60); cap(x, 410, x + 8, 580, 60, SHIRT);
     } else if (opts.creamClothes) { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, CREAM); }
-    else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, SHIRT); }
+    else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.whiteSleeves ? WHITE_CLOTH : opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, opts.whiteSleeves ? WHITE_CLOTH : SHIRT); }
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
   } else if ((name === 'hand_R' || name === 'hand_L') && opts.slimHands) {
@@ -197,6 +202,30 @@ function stamp(dst: Raster, part: Raster, dx: number, dy: number): void {
   }
 }
 
+/**
+ * 자홍 배경을 다른 배경으로 바꾼다. 가장자리에서 배경과 섞인 색은 외곽선(또는 살)과 자홍이 섞인 만큼을 되짚어 새 배경과 다시 섞는다.
+ */
+function changeBackground(img: Raster, kind: PuppetOptions['background']): Raster {
+  if (!kind) return img;
+  const { w, h, data } = img;
+  const bg = (x: number, y: number): [number, number, number] => {
+    if (kind === 'white') return [255, 255, 255];
+    if (kind === 'checker') return ((x >> 4) + (y >> 4)) % 2 ? [255, 255, 255] : [190, 190, 190];
+    const t = (x / w + y / h) / 2; return [Math.round(200 * t), Math.round(110 + 145 * t), Math.round(180 * t)];
+  };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, b = bg(x, y);
+    for (const c of [INK, SKIN]) {
+      const v = [0, 1, 2].map(k => c[k] - KEY[k]), d = [0, 1, 2].map(k => data[i + k] - KEY[k]);
+      const a = (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / (v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
+      if (a >= 0.999 || a < 0 || [0, 1, 2].some(k => Math.abs(d[k] - v[k] * a) > 4)) continue;
+      for (let k = 0; k < 3; k++) data[i + k] = c[k] * a + b[k] * (1 - a);
+      break;
+    }
+  }
+  return img;
+}
+
 function partList(opts: PuppetOptions): PuppetPart[] {
   const list: PuppetPart[] = ['head', 'hair_front', 'hair_back', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'];
   if (opts.prop) list.push('prop');
@@ -223,7 +252,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
   }
   // 세 번째 팔: 손 아래, 뒤쪽 다리 오른쪽의 빈 곳.
   if (opts.extraArm) stamp(img, drawPart('arm_L', opts, S, W, H), Math.round(290 * S), Math.round(300 * S));
-  return img;
+  return changeBackground(img, opts.background);
 }
 
 /**
@@ -235,7 +264,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, whiteSleeves: opts.whiteSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;
@@ -255,5 +284,6 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
     if (k !== 1) { const hx = name === 'hand_R' ? 740 : 860; stamp(img, drawPart(name, clean, S * k, W, H), Math.round((dx + OX + hx * (1 - k)) * S), Math.round((dy + 412 * (1 - k)) * S)); continue; }
     stamp(img, drawPart(name, clean, S, W, H), Math.round((dx + OX) * S), Math.round(dy * S));
   }
+  changeBackground(img, opts.background);
   return ref.mirrored ? mirrorRaster(img) : img;
 }

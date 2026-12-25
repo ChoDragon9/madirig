@@ -32,6 +32,8 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 바꾼 곳 | 테스트 파일 |
 | :--- | :--- |
 | 분리, 배경 제거, 이름 붙이기, 측정 (`src/core/split.ts`, `naming.ts`, `measure.ts`) | `tests/split.test.ts` |
+| 흰 배경, 한 색이 아닌 배경 지우기 (`findBackdrop()`), 배경 때문에 멈출 때의 안내 | `tests/background.test.ts` |
+| 수정 요청서의 손 표시 그림 (`markHand()`) | `tests/guide.test.ts` |
 | `run` 전체 흐름, 검수와 재시도와 3안 (`src/solve/`), 수정 가이드 (`src/guide/`), 답 파일 왕복, 보고서, zip | `tests/run*.test.ts` |
 | 해부학 사전 검수의 규칙과 기준값 (`src/core/anatomy.ts`), 문제 코드 설명 (`src/core/problems.ts`) | `tests/anatomy.test.ts` (값만 넣는 시험), 끝까지 멈추는지는 `tests/run*.test.ts` |
 | 기준 그림과 견주기: 파츠의 좌우 (`src/core/direction.ts`, `refmatch.ts`), 소품 붙일 곳 (`src/solve/place.ts`) | `tests/direction.test.ts` |
@@ -61,7 +63,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 ### 테스트 입력 만드는 법
 
 - 입력 그림은 `tests/helpers/puppet.ts`의 `drawPuppetSheet()`가 그리는 가짜 파츠 시트와, 같은 옵션으로 `drawPuppetReference()`가 그리는 가짜 기준 그림(조립된 모습)을 써요. 실제 캐릭터 그림은 저장소에 넣지 않고, 테스트는 네트워크를 쓰지 않아요.
-- 새로운 망가진 입력이 필요하면 `PuppetOptions`에 옵션을 더해요 (지금 있는 것: `cutArmTop`, `thinWrist`, `offColorHand`, `prop`, `thumbs`, `bentArm`, `marks`(좌우를 가릴 무늬), `hat`, `mirror`(좌우로 뒤집을 파츠), `taperedArm`, `upsideDownArm`). 기준 그림 쪽은 `PuppetRefOptions`예요 (`hideNearHand`, `noProp`, `floatingProp`, `mirrored`(반대쪽을 보는 기준 그림), `at`(파츠를 다른 자리에)).
+- 새로운 망가진 입력이 필요하면 `PuppetOptions`에 옵션을 더해요 (지금 있는 것: `cutArmTop`, `thinWrist`, `offColorHand`, `prop`, `thumbs`, `bentArm`, `marks`(좌우를 가릴 무늬), `hat`, `mirror`(좌우로 뒤집을 파츠), `taperedArm`, `upsideDownArm`, `whiteSleeves`(흰 소매), `background`(흰색, 그라데이션, 체크무늬 배경)). 기준 그림 쪽은 `PuppetRefOptions`예요 (`hideNearHand`, `noProp`, `floatingProp`, `mirrored`(반대쪽을 보는 기준 그림), `at`(파츠를 다른 자리에)).
 - `run`을 끝까지 돌리는 테스트는 `tests/helpers/run.ts`의 `run()` 도우미를 써요. 합격(종료 코드 0)을 보려면 눈 확인에 답한 `runSeen()`을 써요. 답이 없으면 확인 필요(5)가 맞아요. 임시 폴더에 쓰고, 시트 옆에 가짜 기준 그림을 같이 두고(넷째 인자에 `null`을 주면 기준 그림 없이, 다섯째 인자에 앞선 실행의 폴더를 주면 그 폴더에 다시), 표준 출력을 막고, 빨리 돌도록 손 인식 모델과 미리보기를 꺼요 (`noVision`, `noPreview`). 모델이나 미리보기를 확인하는 테스트에서만 켜요. 엄지가 있는 손(`thumbs`)을 끝까지 돌리려면 `humanHands`로 사용자의 확인을 줘요.
 - 기준 그림에서 찾기는 한 번에 10초쯤 걸려요. 규칙의 경계값은 그림 없이 값만 넣어 시험해요 (사전 검수는 `anatomyGate()`, 소품 붙일 곳은 `chooseAnchor()`, 보는 쪽은 `referenceFacesOtherWay()`). 그림을 쓰는 테스트는 경우마다 하나씩만 둬요.
 - 리깅하지 않고 멈추는 경로를 넣거나 바꾸면, 합격한 결과가 있는 폴더에 다시 돌려 옛 결과가 남지 않는지도 테스트해요 (`'옛 결과: ...'` 테스트).

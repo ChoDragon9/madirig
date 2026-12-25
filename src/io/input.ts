@@ -59,7 +59,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
     for (const p of meta.parts ?? []) known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2 });
     sheetKey = meta.key ?? null;
   } catch { /* 없으면 그대로 */ }
-  const replaced: string[] = [];
+  const replaced: string[] = [], warnings: SplitResult['warnings'] = [];
   for (const f of files) {
     let r = await readRaster(join(dir, f));
     // 투명한 곳이 없는 그림은 단색 배경으로 보고 배경을 지운 뒤 가장 큰 조각을 쓴다.
@@ -67,6 +67,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
     for (let p = 3; p < r.data.length; p += 4 * 97) if (r.data[p] < 250) { opaque = false; break; }
     if (opaque) {
       const sp = splitSheet(r, { minAreaRatio: 0.002 });
+      for (const w of sp.warnings) if (/^BG_/.test(w.code)) warnings.push({ code: w.code, message: `${basename(f, extname(f))}: ${w.message}` });
       const big = sp.parts.slice().sort((x, y) => y.area - x.area)[0];
       if (!big) continue;
       r = big.image;
@@ -102,7 +103,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   }
   const sheet = newRaster(sheetW, y + rowH + gap, [70, 74, 90, 255]);
   for (const p of placed) blit(sheet, p.img, p.x, p.y);
-  const split: SplitResult = { mode: 'alpha', key: sheetKey, sheet: { w: sheet.w, h: sheet.h }, parts, dropped: [], warnings: [] };
+  const split: SplitResult = { mode: 'alpha', key: sheetKey, sheet: { w: sheet.w, h: sheet.h }, parts, dropped: [], warnings };
   let autoRef: string | undefined;
   for (const f of await readdir(dir)) if (/_ref\.(png|webp|jpe?g)$/i.test(f)) { autoRef = join(dir, f); break; }
   // 결과 폴더의 parts 폴더를 그대로 넣었으면 캐릭터 이름은 그 위 폴더 이름.

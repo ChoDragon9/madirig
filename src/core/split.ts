@@ -50,6 +50,95 @@ export function estimateKey(sheet: Raster): { key: [number, number, number]; uni
   return { key, uniform: near / n };
 }
 
+/** 배경색의 세 채널 차가 이 값 이하면 무채색(흰색, 회색, 검정)으로 본다. 흰 옷처럼 그림에도 흔한 색이다. 출처를 찾지 못한 임시 기준. */
+export const NEUTRAL_KEY = 40;
+export const isNeutralKey = (k: readonly number[]): boolean => Math.max(...k) - Math.min(...k) <= NEUTRAL_KEY;
+
+export interface Backdrop {
+  /** 1 = 그림, 0 = 배경. */
+  mask: Uint8Array;
+  /** 배경색과 비슷하지만 그림에 둘러싸여 있어 그림으로 남긴 px (흰 배경 위의 흰 소매). */
+  enclosed: Uint8Array;
+  key: [number, number, number];
+  /** 테두리 px 가운데 배경색과 맞는 몫. */
+  uniform: number;
+  /** 배경이 한 색이 아니라서, 테두리에서 읽은 서서히 바뀌는 색으로 지웠다. */
+  fitted: boolean;
+  /** 그 자리의 배경색. */
+  at: (x: number, y: number) => [number, number, number];
+}
+
+/** 테두리 색을 x, y의 이차식으로 맞춘다 (그라데이션 배경). 테두리의 90%를 60 안으로 설명하지 못하면 null. */
+function fitGradient(sheet: Raster): Backdrop['at'] | null {
+  const { w, h, data } = sheet;
+  const terms = (x: number, y: number): number[] => { const u = x / w * 2 - 1, v = y / h * 2 - 1; return [1, u, v, u * u, v * v, u * v]; };
+  let pts: Array<[number, number]> = [];
+  for (let x = 0; x < w; x += 2) pts.push([x, 1], [x, h - 2]);
+  for (let y = 0; y < h; y += 2) pts.push([1, y], [w - 2, y]);
+  const total = pts.length;
+  let coef: number[][] = [];
+  const at = (x: number, y: number): [number, number, number] => {
+    const t = terms(x, y);
+    return [0, 1, 2].map(c => Math.max(0, Math.min(255, t.reduce((s, v, i) => s + v * coef[i][c], 0)))) as [number, number, number];
+  };
+  const off = ([x, y]: [number, number]): number => { const b = at(x, y), i = (y * w + x) * 4; return Math.abs(data[i] - b[0]) + Math.abs(data[i + 1] - b[1]) + Math.abs(data[i + 2] - b[2]); };
+  // 테두리에 닿은 파츠는 두 번 걸러 낸다.
+  for (let round = 0; round < 3; round++) {
+    const m = Array.from({ length: 6 }, () => new Array<number>(9).fill(0));
+    for (const [x, y] of pts) {
+      const t = terms(x, y), i = (y * w + x) * 4;
+      for (let r = 0; r < 6; r++) { for (let c = 0; c < 6; c++) m[r][c] += t[r] * t[c]; for (let c = 0; c < 3; c++) m[r][6 + c] += t[r] * data[i + c]; }
+    }
+    // 가우스 소거. 테두리만으로는 u², v²가 상수와 겹칠 수 있어 아주 작은 값을 더해 푼다.
+    for (let r = 0; r < 6; r++) m[r][r] += pts.length * 1e-6;
+    for (let c = 0; c < 6; c++) {
+      let best = c; for (let r = c + 1; r < 6; r++) if (Math.abs(m[r][c]) > Math.abs(m[best][c])) best = r;
+      [m[c], m[best]] = [m[best], m[c]];
+      if (Math.abs(m[c][c]) < 1e-9) return null;
+      for (let r = 0; r < 6; r++) if (r !== c) { const f = m[r][c] / m[c][c]; for (let k = c; k < 9; k++) m[r][k] -= f * m[c][k]; }
+    }
+    coef = m.map((row, r) => [row[6] / row[r], row[7] / row[r], row[8] / row[r]]);
+    const near = pts.filter(p => off(p) < 60);
+    if (round === 2) return near.length / total >= 0.9 ? at : null;
+    if (near.length < total / 2) return null;
+    pts = near;
+  }
+  return null;
+}
+
+/**
+ * 불투명한 그림에서 배경을 가려낸다. 파츠 시트와 기준 그림이 같이 쓴다.
+ * 배경이 흰색 같은 무채색이면 시트 테두리와 이어진 곳만 배경으로 지운다. 그림에 둘러싸인 같은 색은 흰 옷일 수 있어 남긴다.
+ * 자홍이나 초록처럼 그림에 없는 색이면, 둘러싸인 곳도 뚫린 구멍이므로 지운다.
+ */
+export function findBackdrop(sheet: Raster, tol = 110): Backdrop {
+  const { w: W, h: H, data } = sheet, N = W * H;
+  const { key, uniform } = estimateKey(sheet);
+  const fit = uniform < 0.9 ? fitGradient(sheet) : null;
+  const at: Backdrop['at'] = fit ?? (() => key);
+  const mask = new Uint8Array(N), enclosed = new Uint8Array(N);
+  for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p++) {
+    const i = p * 4, b = fit ? fit(x, y) : key;
+    mask[p] = Math.abs(data[i] - b[0]) + Math.abs(data[i + 1] - b[1]) + Math.abs(data[i + 2] - b[2]) > tol ? 1 : 0;
+  }
+  if (isNeutralKey(key)) {
+    const out = new Uint8Array(N), stack = new Int32Array(N);
+    let sp = 0;
+    const visit = (p: number): void => { if (!mask[p] && !out[p]) { out[p] = 1; stack[sp++] = p; } };
+    for (let x = 0; x < W; x++) { visit(x); visit(N - W + x); }
+    for (let y = 0; y < H; y++) { visit(y * W); visit(y * W + W - 1); }
+    while (sp) {
+      const p = stack[--sp], x = p % W;
+      if (x > 0) visit(p - 1);
+      if (x < W - 1) visit(p + 1);
+      if (p >= W) visit(p - W);
+      if (p < N - W) visit(p + W);
+    }
+    for (let p = 0; p < N; p++) if (!mask[p] && !out[p]) { mask[p] = 1; enclosed[p] = 1; }
+  }
+  return { mask, enclosed, key, uniform, fitted: !!fit, at };
+}
+
 export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult {
   const { w: W, h: H, data } = sheet;
   const N = W * H;
@@ -63,35 +152,29 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
   for (let p = 0; p < N; p += 7) if (data[p * 4 + 3] < 128) transparent++;
   const alphaMode = transparent / Math.ceil(N / 7) > 0.05;
 
-  const mask = new Uint8Array(N);
-  let key: [number, number, number] | null = null;
-  const dist = new Uint16Array(N); // 배경색과의 거리
-  if (alphaMode) {
-    for (let p = 0; p < N; p++) { mask[p] = data[p * 4 + 3] >= 128 ? 1 : 0; dist[p] = mask[p] ? 765 : 0; }
-  } else {
-    const est = estimateKey(sheet);
-    key = est.key;
-    if (est.uniform < 0.9) warnings.push({ code: 'BG_NOT_UNIFORM', message: `테두리 픽셀의 ${(100 - est.uniform * 100).toFixed(0)}%가 배경색과 달라요. 배경이 단색이 아니면 분리가 틀릴 수 있어요.` });
-    for (let p = 0; p < N; p++) {
-      const i = p * 4;
-      const d = Math.abs(data[i] - key[0]) + Math.abs(data[i + 1] - key[1]) + Math.abs(data[i + 2] - key[2]);
-      dist[p] = d;
-      mask[p] = d > tol ? 1 : 0;
-    }
+  const back = alphaMode ? null : findBackdrop(sheet, tol);
+  const mask = back?.mask ?? new Uint8Array(N);
+  const key = back?.key ?? null;
+  if (!back) for (let p = 0; p < N; p++) mask[p] = data[p * 4 + 3] >= 128 ? 1 : 0;
+  else if (back.uniform < 0.9) {
+    const off = `테두리 픽셀의 ${(100 - back.uniform * 100).toFixed(0)}%가 배경색과 달라요.`;
+    warnings.push({ code: 'BG_NOT_UNIFORM', message: back.fitted
+      ? `${off} 서서히 바뀌는 배경으로 보고 자리마다 배경색을 어림해 지웠어요. debug/numbered.webp에서 빠지거나 잘린 파츠가 없는지 확인해 주세요.`
+      : `${off} 배경이 단색이 아니면 팔이나 손이 배경과 함께 지워지거나 파츠끼리 붙을 수 있어요. 순수한 단색(#00FF00 또는 #FF00FF) 배경으로 다시 받아 주세요.` });
   }
 
   // 8방향 연결 성분
   const label = new Int32Array(N);
   const stack = new Int32Array(N);
-  interface Comp { id: number; area: number; x0: number; y0: number; x1: number; y1: number; sx: number; sy: number }
+  interface Comp { id: number; area: number; x0: number; y0: number; x1: number; y1: number; sx: number; sy: number; inner: number }
   const comps: Comp[] = [];
   for (let s = 0; s < N; s++) {
     if (!mask[s] || label[s]) continue;
-    const c: Comp = { id: comps.length + 1, area: 0, x0: W, y0: H, x1: 0, y1: 0, sx: 0, sy: 0 };
+    const c: Comp = { id: comps.length + 1, area: 0, x0: W, y0: H, x1: 0, y1: 0, sx: 0, sy: 0, inner: 0 };
     let sp = 0; stack[sp++] = s; label[s] = c.id;
     while (sp) {
       const p = stack[--sp]; const x = p % W, y = (p / W) | 0;
-      c.area++; c.sx += x; c.sy += y;
+      c.area++; c.sx += x; c.sy += y; if (back?.enclosed[p]) c.inner++;
       if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy;
@@ -109,6 +192,8 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
     if (c.x0 <= 0 || c.y0 <= 0 || c.x1 >= W - 1 || c.y1 >= H - 1) warnings.push({ code: 'PART_TOUCHES_EDGE', message: `(${Math.round(c.sx / c.area)}, ${Math.round(c.sy / c.area)}) 근처 조각이 시트 가장자리에 닿아 있어요. 잘린 파츠일 수 있어요.` });
     if (c.area > N * 0.35) warnings.push({ code: 'PART_TOO_BIG', message: `시트의 ${(c.area / N * 100).toFixed(0)}%를 차지하는 조각이 있어요. 파츠가 서로 붙었거나 배경 제거가 틀렸을 수 있어요.` });
   }
+  // 넓게 남긴 곳만 알린다 (눈의 흰자 같은 작은 곳은 말하지 않는다).
+  for (const c of kept) if (c.inner >= minArea) warnings.push({ code: 'BG_LIKE_PART', message: `(${Math.round(c.sx / c.area)}, ${Math.round(c.sy / c.area)}) 근처 조각의 ${(c.inner / c.area * 100).toFixed(0)}%가 배경과 거의 같은 색이에요. 그림에 둘러싸여 있어 지우지 않고 파츠로 남겼어요. 흰 옷이 아니라 뚫린 구멍이면 #00FF00이나 #FF00FF 배경으로 다시 받아 주세요.` });
   if (kept.length < 4) warnings.push({ code: 'TOO_FEW_PARTS', message: `파츠가 ${kept.length}개만 나왔어요. 파츠가 서로 붙어 있는지 확인해 주세요.` });
 
   // 읽는 순서: 세로로 겹치는 것끼리 한 줄로 묶고, 줄 안에서는 왼쪽부터.
@@ -130,15 +215,16 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
     const x = Math.max(0, c.x0 - pad), y = Math.max(0, c.y0 - pad);
     const w = Math.min(W, c.x1 + pad + 1) - x, h = Math.min(H, c.y1 + pad + 1) - y;
     const pm = new Uint8Array(w * h);
-    const img = newRaster(w, h);
+    const img = newRaster(w, h), inner = new Uint8Array(w * h);
     for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
       const p = (y + yy) * W + (x + xx);
       if (label[p] !== c.id) continue;
       const q = yy * w + xx;
       pm[q] = 1;
+      if (back?.enclosed[p]) inner[q] = 1;
       img.data[q * 4] = data[p * 4]; img.data[q * 4 + 1] = data[p * 4 + 1]; img.data[q * 4 + 2] = data[p * 4 + 2]; img.data[q * 4 + 3] = 255;
     }
-    if (key) defringe(img, pm, key);
+    if (back) defringe(img, pm, inner, (xx, yy) => back.at(x + xx, y + yy));
     return { id: idx + 1, box: { x, y, w, h }, image: img, mask: pm, area: c.area, cx: c.sx / c.area, cy: c.sy / c.area };
   });
 
@@ -168,22 +254,24 @@ export function insideDistance(mask: Uint8Array, w: number, h: number, cap = 255
 /**
  * 가장자리 2px 띠의 색 번짐을 없앤다.
  * 띠의 픽셀은 "안쪽 색 F와 배경색 K가 섞인 것"으로 보고, F는 가장 가까운 안쪽 픽셀에서 가져와 알파를 푼다.
+ * 배경과 같은 색이라 둘러싸여 남은 곳(inner)은 그대로 두고, 안쪽 색으로도 쓰지 않는다 (흰 소매의 외곽선이 희게 바뀌지 않게).
  */
-function defringe(img: Raster, mask: Uint8Array, key: [number, number, number]): void {
+function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backdrop['at']): void {
   const { w, h, data } = img;
   const depth = insideDistance(mask, w, h, 8);
   const src = new Uint8ClampedArray(data);
   const R = 3;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const p = y * w + x;
-    if (!mask[p] || depth[p] > 2) continue;
+    if (!mask[p] || inner[p] || depth[p] > 2) continue;
+    const key = keyAt(x, y);
     // 가장 깊은 이웃을 찾는다.
     let best = -1, bestDepth = depth[p], bestDist = 1e9;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const q = ny * w + nx;
-      if (!mask[q]) continue;
+      if (!mask[q] || inner[q]) continue;
       const dd = dx * dx + dy * dy;
       if (depth[q] > bestDepth || (depth[q] === bestDepth && depth[q] > depth[p] && dd < bestDist)) { best = q; bestDepth = depth[q]; bestDist = dd; }
     }

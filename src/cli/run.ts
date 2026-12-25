@@ -13,6 +13,7 @@ import { fingerprint } from '../core/verdict.js';
 import { directionGate, referenceFacesOtherWay, needsFacingCheck, DIR_MARGIN } from '../core/direction.js';
 import { mirrorRaster } from '../core/raster.js';
 import { classifyHandBothWays, handDirection } from '../vision/handside.js';
+import { isNeutralKey } from '../core/split.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { SCALE_GAP, measureProportions } from '../solve/proportion.js';
@@ -173,6 +174,16 @@ function sheetJoints(r: SolvedRig, a: Analysis): Record<string, Record<string, [
   return o;
 }
 
+/**
+ * 배경 때문에 파츠를 잃었을 수 있을 때 할 말. 리깅까지 못 가고 멈추면 보고서의 문제 목록이 없으므로 여기서 알린다.
+ * lost는 찾지 못한 부위가 있는지. 무채색 배경은 외곽선이 끊긴 흰 옷을 말없이 지울 수 있어, 부위를 잃었을 때 함께 의심한다.
+ */
+export function backgroundHints(split: { key: [number, number, number] | null; mode: 'key' | 'alpha'; warnings: Array<{ code: string; message: string }> }, lost: boolean): string[] {
+  const hints = split.warnings.filter(w => w.code === 'BG_NOT_UNIFORM').map(w => w.message);
+  if (lost && split.mode === 'key' && split.key && isNeutralKey(split.key)) hints.push('배경이 흰색이나 회색, 검정이라, 배경과 같은 색인 옷이 배경과 함께 지워져 부위를 잃었을 수 있어요. debug/numbered.webp를 보고, 그림에는 있는데 번호가 없는 부위가 있으면 #00FF00이나 #FF00FF 배경으로 다시 받아 주세요.');
+  return hints;
+}
+
 /** 확인 안 된 소품을 어떻게 풀지. 기준 그림에서 찾지 못한 소품은 붙는 곳을 적어도 놓을 자리를 알 수 없어서 none만 받는다. */
 const attachHow = (options: string[]): string => options.length === 1 && options[0] === 'none'
   ? '붙는 곳을 적어도 놓을 자리를 알 수 없어요. 이 소품이 보이는 기준 그림을 주거나, answers.json의 attach에 none이라고 적어 빼 주세요.'
@@ -304,6 +315,8 @@ export async function cmdRun(o: RunOptions): Promise<number> {
 
   // 답이 꼭 필요한지.
   const firstQs = buildQuestions(names, answers, null, askHands, [], rosterBad);
+  const hints = backgroundHints(split, names.missing.length > 0 || rosterBad.some(r => r.state === 'missing')), warned = hints.length ? { warnings: hints } : {};
+  if (hints.length) for (const q of firstQs) if (q.type === 'name_parts') q.ask += ` ${hints.join(' ')}`;
   /** 답 틀. 빠진 부위는 absent에 자리를 만들어 둔다. 까닭이 비어 있으면 여전히 빠진 것으로 친다. */
   const rosterTemplate = (): Answers => {
     const tpl = answerTemplate(firstQs, answers);
@@ -315,7 +328,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. --no-ask를 주면 지금 추정대로 끝까지 가요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(rosterTemplate(), null, 1));
     log('[run] 파츠 이름에 답이 필요해서 멈춰요');
-    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), show: [join(dir, 'debug', 'numbered.webp')], reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
+    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), show: [join(dir, 'debug', 'numbered.webp')], ...warned, reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
     return EXIT.NEEDS_INPUT;
   }
   // 이름을 다 정하고도(또는 --no-ask로 묻지 않고) 부위가 없거나 겹치면 리깅하지 않는다.
@@ -323,7 +336,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const items = rosterItems(bodyRoster, '');
     const bad = items.filter(i => i.verdict === 'fail');
     const verdict = `있어야 할 부위가 맞지 않아 리깅을 하지 않았어요. ${bad.map(i => i.why).join(' ')}`;
-    const next: string[] = [];
+    const next: string[] = [...hints];
     if (bad.some(i => i.code === 'PART_MISSING')) next.push('빠뜨린 부위면 그려서 시트에 넣고 다시 실행하세요. 이름이 잘못 붙은 것이면 answers.json의 parts에서 고치세요. 가려서 그리지 않은 부위면 answers.json의 absent에 { "부위 이름": "까닭" }을 적으세요 (리그에서 빠져요). 반대쪽과 같은 그림을 쓰려면 same_as에 { "hand_L": "hand_R" }처럼 적으세요.');
     if (bad.some(i => i.code === 'PART_DUPLICATE')) next.push('같은 이름이 두 조각에 붙어 있어요. answers.json의 parts에서 하나만 남기고 고친 뒤 다시 실행하세요.');
     const show = ['debug/numbered.webp'];
@@ -335,7 +348,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
     await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
     log('[run] 있어야 할 부위가 없거나 겹쳐서 리깅하지 않아요');
-    out({ status: 'blocked', reason: 'PARTS_INCOMPLETE', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), anatomy: bad.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), fix_guide: null, show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
+    out({ status: 'blocked', reason: 'PARTS_INCOMPLETE', out: dir, message: verdict, ...warned, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), anatomy: bad.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), fix_guide: null, show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
     return EXIT.BLOCKED;
   }
 
@@ -368,7 +381,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       const attachAlso = placed?.attachIssues ?? [];
       if (attachAlso.length) said.push(`소품을 붙일 곳 ${attachAlso.length}건(${attachAlso.map(i => i.part).join(', ')})도 같은 questions.json에 있어요. 함께 답하면 다시 멈추지 않아요.`);
       const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${said.join(' ')}`;
-      const next: string[] = [];
+      const next: string[] = [...hints];
       if (handNeed.length) next.push('debug/hands.webp를 크게 보고 questions.json의 손 질문(보이는 면, 엄지 쪽, 오른손인지 왼손인지)에 답하고, 사용자에게도 그 그림을 보여 주고 물어보세요. 비서의 답만으로는 통과하지 않아요.', `사용자가 정한 쪽을 --human-hand로 주어 다시 실행하세요: --human-hand ${handNeed.map(i => `${i.id}=<right|left>`).join(',')}. 사용자가 확인하지 않은 쪽을 비서가 적으면 안 돼요.`);
       if (lookNeed.length) next.push('questions.json의 질문마다 적힌 그림을 보고, answers.json의 checks에 ok(문제없음), problem(문제 있음), unsure(모름)로 답한 뒤 --answers로 다시 실행하세요. problem이라고 답하면 리깅하지 않고 그 파츠의 수정 요청서를 내요.');
       next.push('가릴 수 없으면 어림으로 답하지 말고 사람에게 물어보세요.');
@@ -392,7 +405,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const misnamed = bad.filter(i => i.code === 'TORSO_MISNAMED');
     const guide = facing.length || sheetFlipped || misnamed.length ? null : await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
     const verdict = `해부학 사전 검수에서 떨어져 리깅을 하지 않았어요. ${(facing.length ? facing : bad).map(i => `${i.part}: ${i.why}`).join(' ')}`;
-    const next: string[] = [];
+    const next: string[] = [...hints];
     if (facing.some(i => i.code === 'FACING_LEFT')) next.push('왼쪽을 보는 시트예요. 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집은 뒤(한쪽만 뒤집으면 안 돼요) 다시 실행하세요. 그러면 오른쪽을 보는 캐릭터로 리깅돼요.');
     else if (facing.length) next.push('파츠 시트와 기준 그림이 서로 반대쪽을 보고 있어요. 오른쪽을 보는 그림은 그대로 두고, 왼쪽을 보는 그림만 좌우로 뒤집어 다시 실행하세요. 파츠를 다시 그릴 필요는 없어요.');
     if (facing.length && bad.length > facing.length) next.push('다른 불합격 항목은 그림을 뒤집은 뒤에 다시 검수해요.');

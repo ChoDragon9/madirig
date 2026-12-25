@@ -1,6 +1,6 @@
 // 조립된 기준 그림에서 파츠가 어디에 어떤 크기로 있는지 찾는다 (색 맞추기, 거친 것에서 고운 것으로). 파일 입출력 없음.
 import { Raster, downscale } from './raster.js';
-import { PartPiece, estimateKey } from './split.js';
+import { PartPiece, findBackdrop } from './split.js';
 import { Xf } from './assemble.js';
 
 export interface RefImage {
@@ -56,12 +56,9 @@ export function prepareRef(ref: Raster, tolerance = 110): RefImage {
   let transparent = 0;
   for (let p = 0; p < w * h; p += 7) if (data[p * 4 + 3] < 128) transparent++;
   if (transparent / Math.ceil(w * h / 7) <= 0.05) {
-    const { key } = estimateKey(ref);
-    for (let p = 0; p < w * h; p++) {
-      const i = p * 4;
-      const d = Math.abs(data[i] - key[0]) + Math.abs(data[i + 1] - key[1]) + Math.abs(data[i + 2] - key[2]);
-      img.data[i + 3] = d > tolerance ? 255 : 0;
-    }
+    // 시트와 같은 방법으로 지운다: 흰 배경이면 테두리와 이어진 곳만 배경이다 (흰 옷을 뚫지 않는다).
+    const { mask } = findBackdrop(ref, tolerance);
+    for (let p = 0; p < w * h; p++) img.data[p * 4 + 3] = mask[p] ? 255 : 0;
   }
   // 작은 조각(워터마크)은 지운다: 가장 큰 덩어리와 그 3% 이상인 덩어리만 남긴다.
   const N = w * h, label = new Int32Array(N), stack = new Int32Array(N), areas: number[] = [0];
