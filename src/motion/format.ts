@@ -4,6 +4,8 @@
 // 팔은 가리키는 방향, 몸통과 머리는 선 자세에서 기운 만큼, 발은 바닥에서의 자리, 길이는 다리 길이의 배.
 // 캐릭터는 오른쪽을 본다. x는 앞(오른쪽)이 +, y는 아래가 +, 각도는 시계 방향이 + (0 앞, 90 아래, -90 위).
 
+import { Allowance, validateAllow } from './rules.js';
+
 export const MOTION_FORMAT = 'madirig-motion-1';
 
 export type Side = 'R' | 'L';
@@ -48,6 +50,10 @@ export interface Motion {
   /** 프레임마다 거기까지 나아간 거리 (다리 길이의 배, frames + 1개, 0에서 travel까지). 없으면 두 발이 뜬 동안 나아간다. */
   path?: number[];
   events?: MotionEvent[];
+  /** 발마다 디딘 프레임들 [처음, 끝]. 없으면 입힐 때 발의 높이로 어림한다. */
+  plant?: Partial<Record<Side, Array<[number, number]>>>;
+  /** 일부러 한 과장과 그 까닭. 여기 적은 것만 검사가 봐주고, 봐준 것은 결과에 모두 나온다. */
+  allow?: Allowance[];
   /** [프레임, 표정 이름] 이 프레임부터 이 표정. */
   face?: Array<[number, string]>;
   /** 채널마다 프레임별 값. 도는 동작은 frames개, 아니면 frames + 1개. */
@@ -106,6 +112,9 @@ export function validateMotion(x: unknown): string[] {
   }
   if (m.path && (!Array.isArray(m.path) || m.path.length !== m.frames + 1 || !m.path.every(q => Number.isFinite(q)))) err.push(`path는 숫자 ${m.frames + 1}개여야 해요.`);
   for (const e of m.events ?? []) if (!(e.f >= 0 && e.f <= m.frames) || !e.name) err.push(`이벤트가 이상해요: ${JSON.stringify(e)}`);
+  for (const s of Object.keys(m.plant ?? {})) if (!SIDES.includes(s as Side)) err.push(`plant에는 R과 L만 쓸 수 있어요: ${s}`);
+  for (const s of SIDES) for (const q of m.plant?.[s] ?? []) if (!Array.isArray(q) || q.length !== 2 || !q.every(Number.isInteger) || q[0] < 0 || q[1] < q[0] || q[1] > m.frames) err.push(`plant의 ${s}가 이상해요: ${JSON.stringify(q)}. [처음 프레임, 끝 프레임]으로 적어 주세요.`);
+  err.push(...validateAllow(m.allow));
   for (const f of m.face ?? []) if (!Array.isArray(f) || typeof f[1] !== 'string') err.push(`표정이 이상해요: ${JSON.stringify(f)}`);
   return err;
 }
@@ -131,7 +140,7 @@ export function swapLegs(m: Motion): Motion {
     if (b) ch[r] = b; else delete ch[r];
     if (a) ch[l] = a; else delete ch[l];
   }
-  return { ...m, ch };
+  return { ...m, ch, ...(m.plant ? { plant: { ...(m.plant.L ? { R: m.plant.L } : {}), ...(m.plant.R ? { L: m.plant.R } : {}) } } : {}) };
 }
 
 /**
@@ -140,7 +149,8 @@ export function swapLegs(m: Motion): Motion {
  */
 export function uncrossLegs(set: Motion[]): Motion[] {
   const idle = set.find(m => m.name === 'idle'), r = idle?.ch['ankle_R.x']?.[0], l = idle?.ch['ankle_L.x']?.[0];
-  return r !== undefined && l !== undefined && r > l ? set.map(swapLegs) : set;
+  // 걷기와 달리기는 두 발이 번갈아 나오니 꼬일 일이 없다. 다리만 바꾸면 같은 쪽 팔과 다리가 함께 나가게 된다.
+  return r !== undefined && l !== undefined && r > l ? set.map(m => (m.stride ? m : swapLegs(m))) : set;
 }
 
 /** 한 프레임만 크게 튀었다 돌아온 각도를 이웃 사이 값으로 바꾼다 (한 바퀴를 두세 프레임에 돌다가 놓친 자리). */

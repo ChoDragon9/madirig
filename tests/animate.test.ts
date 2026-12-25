@@ -30,21 +30,21 @@ const setup = { weapons: [{ part: 'spear', hand: 'R', grip: [20, 250], tip: [20,
 test('animate: 리그 폴더에서 게임 폴더, 확인용 페이지, 보고서를 만들고, 게임 자료가 바로 재생된다', async () => {
   const at = await ready(), out = join(at, '..', 'out'); await writeFile(join(at, 'setup.json'), JSON.stringify(setup));
   const r = await cli('animate', at, '--setup', join(at, 'setup.json'), '--out', out, '--height', '256', '--only', 'idle,move,attack_1');
-  assert.equal(r.lines, 1, '표준 출력에는 JSON 한 줄만'); assert.equal(r.code, 0, JSON.stringify(r.json)); assert.equal(r.json.status, 'ok'); assert.deepEqual(r.json.motions, ['idle', 'move', 'attack_1']); assert.deepEqual(r.json.failed, []);
+  assert.equal(r.lines, 1, '표준 출력에는 JSON 한 줄만'); assert.equal(r.code, 5, JSON.stringify(r.json)); assert.equal(r.json.status, 'review'); assert.deepEqual(r.json.motions, ['idle', 'move', 'attack_1']); assert.deepEqual(r.json.look.map((l: { motion: string }) => l.motion), ['idle', 'move', 'attack_1'], '동작마다 그림을 보고 답할 것이 하나씩'); assert.deepEqual(r.json.failed, []);
   for (const f of ['game/puppet.json', 'game/puppet.webp', 'game/madirig-player.mjs', 'game/madirig-player.js', 'demo.html', 'MOTION.md', 'motion-report.json', 'setup.json', 'setup.webp', 'motions.webp', 'strips.webp']) assert.ok(await exists(join(out, f)), f);
   const data = JSON.parse(await readFile(join(out, 'game/puppet.json'), 'utf8')) as CharacterData, a = new Character(data).actor(), hits: string[] = []; a.onEvent = n => hits.push(n); a.play('attack_1', { then: 'idle' }); for (let i = 0; i < 90; i++) a.update(1 / 60); assert.deepEqual(hits, ['hit']); assert.equal(a.clip, 'idle');
   assert.equal(data.rig.weapons![0].part, 'spear'); assert.ok(data.rig.springs!.some(s => s.name.startsWith('cape')), '이름으로 알 수 있는 망토는 알아서 단다'); assert.ok(r.json.guessed.includes('cape'));
-  const md = await readFile(join(out, 'MOTION.md'), 'utf8'); assert.match(md, /임시 기준/); assert.match(md, /재지 않는 것/); assert.match(md, /Ryu/); assert.ok(!/undefined|NaN/.test(md));
+  const md = await readFile(join(out, 'MOTION.md'), 'utf8'); assert.match(md, /임시 기준/); assert.match(md, /검사하지 않는 것/); assert.match(md, /아직 합격이 아니에요/); assert.match(md, /Beighton/); assert.match(md, /차4/); assert.ok(!/undefined|NaN/.test(md));
   assert.ok(!(await readFile(join(out, 'game/puppet.json'), 'utf8')).includes(tmpdir()), '게임 자료에 내 컴퓨터의 경로가 없다');
   // 남긴 설정으로 다시 돌리면 같은 결과가 나온다.
-  const again = join(at, '..', 'again'), s = await cli('animate', at, '--setup', join(out, 'setup.json'), '--out', again, '--height', '256', '--only', 'idle,move,attack_1', '--no-preview'); assert.equal(s.code, 0); assert.ok(!s.json.guessed.includes('style'));
+  const again = join(at, '..', 'again'), s = await cli('animate', at, '--setup', join(out, 'setup.json'), '--out', again, '--height', '256', '--only', 'idle,move,attack_1', '--no-preview'); assert.equal(s.code, 5); assert.ok(!s.json.guessed.includes('style'));
   assert.equal(await readFile(join(again, 'game/puppet.json'), 'utf8'), await readFile(join(out, 'game/puppet.json'), 'utf8')); assert.ok(!await exists(join(again, 'motions.webp')));
 });
 
 test('animate: 그림에서 바로 시작하면 리깅부터 하고, 손 검수에서 멈추면 동작을 입히지 않는다', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'madirig-animate-')), good = join(dir, 'doll_parts.png'), bad = join(dir, 'bent_parts.png'), thumb = join(dir, 'thumb_parts.png');
   await writePng(good, drawPuppetSheet({})); await writePng(bad, drawPuppetSheet({ bentArm: 'backward' })); await writePng(thumb, drawPuppetSheet({ thumbs: true }));
-  const r = await cli('animate', good, '--no-ask', '--no-preview', '--no-vision', '--only', 'idle', '--out', join(dir, 'good')); assert.equal(r.code, 0); assert.equal(r.lines, 1); assert.ok(await exists(join(dir, 'good/game/doll.json'))); assert.ok(await exists(join(dir, 'good/rig/REPORT.md')));
+  const r = await cli('animate', good, '--no-ask', '--no-preview', '--no-vision', '--only', 'idle', '--out', join(dir, 'good')); assert.equal(r.code, 5); assert.equal(r.lines, 1); assert.ok(await exists(join(dir, 'good/game/doll.json'))); assert.ok(await exists(join(dir, 'good/rig/REPORT.md')));
   const b = await cli('animate', bad, '--no-ask', '--no-preview', '--no-vision', '--out', join(dir, 'bad')); assert.equal(b.code, 4, '거꾸로 꺾인 팔'); assert.equal(b.json.status, 'blocked'); assert.ok(!await exists(join(dir, 'bad/game')));
   const t = await cli('animate', thumb, '--no-ask', '--no-preview', '--no-vision', '--out', join(dir, 'thumb')); assert.equal(t.code, 3, '손을 확인하지 않음'); assert.ok(!await exists(join(dir, 'thumb/game')));
   // 멈춘 결과 폴더를 그대로 주어도 넘어가지 않는다.
@@ -58,7 +58,7 @@ test('animate: 검수 기록이 없는 리그에는 동작을 입히지 않는�
 
 test('animate: 동작 파일로 더하거나 갈아 끼우고, 틀린 입력은 무엇이 있는지 알려 준다', async () => {
   const at = await ready(), out = join(at, '..', 'o'), own = join(at, 'own.json'); await writeFile(own, JSON.stringify({ ...thrust('poke'), title: '콕 찌르기' }));
-  const r = await cli('animate', at, '--motions', own, '--only', 'poke,idle', '--out', out, '--no-preview', '--height', '200'); assert.equal(r.code, 0); assert.deepEqual(r.json.motions, ['idle', 'poke']); assert.match(await readFile(join(out, 'MOTION.md'), 'utf8'), /콕 찌르기/);
+  const r = await cli('animate', at, '--motions', own, '--only', 'poke,idle', '--out', out, '--no-preview', '--height', '200'); assert.equal(r.code, 5); assert.deepEqual(r.json.motions, ['idle', 'poke']); assert.match(await readFile(join(out, 'MOTION.md'), 'utf8'), /콕 찌르기/);
   const e = async (...a: string[]): Promise<string> => { const q = await cli('animate', ...a); assert.equal(q.code, 1); return String(q.json.error); };
   assert.match(await e(at, '--style', '없음'), /spear/); assert.match(await e(at, '--only', '춤'), /idle/); assert.match(await e(join(at, 'nope')), /찾지 못했어요/); assert.match(await e(at, '--candidate', '9'), /9번째 안이 없어요/); assert.match(await e(), /주세요/);
   await writeFile(own, '{"format":"madirig-motion-1"}'); assert.match(await e(at, '--motions', own), /쓸 수 없어요/); await copyFile(own, join(at, 'x.txt')); assert.match(await e(at, '--motions', join(at, 'x.txt')), /읽을 수 없는 동작 파일/);
@@ -69,6 +69,24 @@ test('animate: 출처 있는 기준을 어긴 동작이 있으면 종료 코드 
   await writeFile(join(at, 'bad.json'), JSON.stringify(bad)); const r = await cli('animate', at, '--motions', join(at, 'bad.json'), '--only', 'drag_run', '--out', join(at, '..', 'b'), '--no-preview', '--height', '200');
   // 디딘 발이 하나도 없거나 미끄러지거나: 둘 다 통과하면 안 된다.
   assert.equal(r.code, 2, JSON.stringify(r.json)); assert.equal(r.json.status, 'below'); assert.equal(r.json.failed[0].motion, 'drag_run'); assert.match(r.json.failed[0].checks.join(' '), /발 미끄러짐/);
+});
+
+test('animate: 경고와 묻기는 그림을 보고 답해야 합격이고, 문제가 있다고 답하거나 동작이 바뀌면 합격이 아니다', async () => {
+  const at = await ready(), run = (...a: string[]) => cli('animate', at, '--setup', join(at, 'setup.json'), '--only', 'idle,attack_1', '--no-preview', '--height', '200', '--out', join(at, '..', 'q'), ...a); await writeFile(join(at, 'setup.json'), JSON.stringify(setup));
+  const r = await run(); assert.equal(r.code, 5); const t = JSON.parse(await readFile(r.json.answer_template, 'utf8')) as { checks: Record<string, string> }, ids = Object.keys(t.checks); assert.equal(ids.length, 2); assert.ok(Object.values(t.checks).every(v => v === 'unsure'));
+  const answer = async (v: Record<string, string>, ...a: string[]) => { await writeFile(join(at, 'answers.json'), JSON.stringify({ checks: v })); return run('--answers', join(at, 'answers.json'), ...a); }, ok = Object.fromEntries(ids.map(i => [i, 'ok']));
+  assert.equal((await answer(t.checks)).code, 5, '모르겠다는 답은 답이 아니다'); const good = await answer(ok); assert.equal(good.code, 0, JSON.stringify(good.json)); assert.equal(good.json.status, 'ok'); assert.match(await readFile(join(at, '..', 'q', 'MOTION.md'), 'utf8'), /합격이에요/);
+  const no = await answer({ ...ok, [ids[1]]: 'problem' }); assert.equal(no.code, 2); assert.equal(no.json.failed[0].motion, 'attack_1');
+  // 같은 이름의 동작을 갈아 끼우면 그 동작의 옛 답은 쓰이지 않는다.
+  await writeFile(join(at, 'own.json'), JSON.stringify(thrust('attack_1'))); const other = await answer(ok, '--motions', join(at, 'own.json')); assert.equal(other.code, 5); assert.deepEqual(other.json.look.map((l: { motion: string }) => l.motion), ['attack_1']);
+});
+
+test('animate: 일부러 한 과장은 동작 파일에 까닭과 함께 적은 것만 봐주고, 결과에 목록으로 남는다', async () => {
+  const at = await ready(), jump = { ...thrust('hop'), allow: [{ rule: 'float', why: '점프 공격' }] }; for (const c of ['hip.y', 'ankle_R.y', 'ankle_L.y'] as const) jump.ch[c] = new Array(19).fill(-0.25);
+  const go = async (m: object) => { await writeFile(join(at, 'hop.json'), JSON.stringify(m)); return cli('animate', at, '--motions', join(at, 'hop.json'), '--only', 'hop', '--no-preview', '--height', '200', '--out', join(at, '..', 'hop')); };
+  const r = await go(jump); assert.equal(r.code, 5); assert.ok(r.json.allowed.some((a: { motion: string; why: string; check: string }) => a.motion === 'hop' && a.why === '점프 공격' && /아3/.test(a.check)), JSON.stringify(r.json.allowed)); assert.ok(!r.json.look[0].checks.some((c: string) => c.startsWith('아3'))); assert.match(await readFile(join(at, '..', 'hop', 'MOTION.md'), 'utf8'), /봐준 것[\s\S]*점프 공격/);
+  const plain = await go({ ...jump, allow: undefined }); assert.equal(plain.code, 5); assert.ok(plain.json.look[0].checks.some((c: string) => c.startsWith('아3')), '적지 않으면 봐주지 않는다');
+  const bad = await go({ ...jump, allow: [{ rule: 'float' }] }); assert.equal(bad.code, 1); assert.match(bad.json.error, /까닭/); const odd = await go({ ...jump, allow: [{ rule: 'all', why: '그냥' }] }); assert.equal(odd.code, 1); assert.match(odd.json.error, /모르는 이름/);
 });
 
 test('동작 묶음 어림: 무기 수와 길이로 고르고, 형식 설명이 있다', async () => {

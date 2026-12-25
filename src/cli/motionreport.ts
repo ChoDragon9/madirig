@@ -2,7 +2,9 @@
 import { RigClip } from '../player/clip.js';
 import { RigWeapon } from '../player/rig.js';
 import { ExtrasNote } from '../motion/extras.js';
-import { MOTION_LIMITS, MOTION_MEASURES, MotionCheckKey, MotionLimit, MotionReport } from '../motion/check.js';
+import { MotionReport, openLines } from '../motion/check.js';
+import { lineText, Look, Verdict } from '../motion/look.js';
+import { CheckLine, GRADE_NAMES, MOTION_LIMITS, MOTION_MEASURES, MOTION_RULES, MotionLimit, RULE_IDS } from '../motion/rules.js';
 
 export interface AnimateSummary {
   tool: string; version: string; name: string; style: string; main: string; guessed: string[];
@@ -10,17 +12,22 @@ export interface AnimateSummary {
   notes: ExtrasNote[]; weapons: RigWeapon[]; springs: string[]; faces: string[];
   files: Record<'character' | 'image' | 'player' | 'script' | 'demo' | 'setup', string>;
   size: { atlas: [number, number]; json: number; image: number; player: number };
-  clips: RigClip[]; motions: MotionReport[];
+  clips: RigClip[]; motions: MotionReport[]; whole: CheckLine[];
+  verdict: Verdict; /** 아직 보고 답하지 않은 것과, 보고 문제가 있다고 답한 것. */ looks: Look[]; problems: Look[];
 }
 const kb = (n: number): string => `${Math.round(n / 1024)}KB`;
 
 export function motionReport(s: AnimateSummary): string {
-  const bad = s.motions.filter(m => !m.pass), watch = s.motions.filter(m => m.watch.length), L: string[] = [];
+  const bad = s.motions.filter(m => m.result === 'fail'), wrong = openLines(s.whole).filter(c => c.grade === 'error'), L: string[] = [], names = (v: Array<{ title?: string | null; name?: string; motion?: string | null }>): string => v.map(m => m.title ?? m.name ?? m.motion).join(', ');
   L.push(`# ${s.name}에 동작 입힌 결과`, '');
-  L.push(bad.length ? `동작 ${s.motions.length}개 중 ${bad.length}개가 출처 있는 기준에서 걸렸어요: ${bad.map(m => m.title ?? m.name).join(', ')}.` : `동작 ${s.motions.length}개 가운데 출처 있는 기준에 걸린 것은 없어요.`);
-  L.push('', '**이 결과만 보고 동작이 자연스럽다고 여기면 안 돼요.** 합격을 가르는 기준은 손목 꺾임과 발이 밀린 거리 둘뿐이고, 손목은 입힐 때 이미 30도 안으로 줄이므로 여기서는 걸리지 않아요. 뒤집힌 몸, 거꾸로 걷기, 엉뚱한 자세 같은 것은 재지 않으니 `strips.webp`와 `motions.webp`를 눈으로 꼭 봐 주세요.');
-  if (watch.length) L.push('', `임시 기준을 넘은 동작이 ${watch.length}개 있어요: ${watch.map(m => m.title ?? m.name).join(', ')}. 임시 기준은 근거를 아직 찾지 못한 값이라, 미리보기를 눈으로 보고 정해 주세요.`);
+  L.push(s.verdict === 'fail' ? `**불합격이에요.** ${[bad.length ? `동작 ${s.motions.length}개 중 ${bad.length}개에 오류가 있어요: ${names(bad)}.` : '', wrong.length ? `내보낸 파일에 오류가 있어요.` : '', s.problems.length ? `그림을 보고 문제가 있다고 답한 동작이 있어요: ${names(s.problems)}.` : ''].filter(Boolean).join(' ')}`
+    : s.verdict === 'review' ? `**아직 합격이 아니에요.** 오류는 없지만, 그림을 보고 답해야 하는 동작이 ${s.looks.length}개 남았어요: ${names(s.looks)}.` : `**합격이에요.** 동작 ${s.motions.length}개에 오류가 없고, 경고와 묻기는 모두 그림을 보고 괜찮다고 답했어요.`);
+  L.push('', '검사하지 않는 것: 그 동작답게 자연스러운지, 표정, 천과 머리카락이 흔들리는 세기, 맞는 순간과 반응의 박자, 몸을 돌리는 동작이 옆모습에서 맞는지. 숫자로 재지 못하는 것이라 눈으로 봐야 해요.');
   if (!s.rig.pass) L.push('', `리그 자체가 합격선 아래예요 (${s.rig.score?.toFixed(1) ?? '?'}점). 이음매는 리깅 보고서를 먼저 봐 주세요.`);
+  for (const [title, list] of [['고쳐야 할 것', [...bad.flatMap(m => openLines(m.checks).filter(c => c.grade === 'error').map(c => `**${m.title ?? m.name}:** ${lineText(c)}`)), ...wrong.map(c => `**내보낸 파일:** ${lineText(c)}`)]], ['그림을 보고 답할 것', s.looks.map(l => `**${l.title}** (\`${l.id}\`): ${l.lines.join(' / ')}`)]] as Array<[string, string[]]>) if (list.length) L.push('', `## ${title}`, '', ...list.map(t => `- ${t}`));
+  if (s.looks.length) L.push('', '`strips.webp`와 `motions.webp`를 보고 `answers.template.json`의 값을 `ok`, `problem`, `unsure` 중 하나로 고친 뒤 `--answers`로 넘겨 다시 실행해요. 동작이나 그림이 바뀌면 다시 물어요.');
+  const okd = s.motions.flatMap(m => m.checks.filter(c => c.allowed !== undefined).map(c => `**${m.title ?? m.name}:** ${lineText(c)}. 까닭: ${c.allowed}`));
+  L.push('', '## 일부러 한 것으로 보고 봐준 것', '', ...(okd.length ? okd.map(t => `- ${t}`) : ['없어요.']), '', '동작 파일의 `allow`에 까닭과 함께 적힌 것만 봐줘요. 적힌 까닭이 맞는지 확인해 주세요.');
   L.push('', '## 확인할 것', '');
   L.push(`- **움직임:** \`demo.html\`을 더블클릭해 브라우저에서 열거나 \`motions.webp\`를 봐요.`);
   L.push(`- **무기와 흔들리는 곳:** \`setup.webp\`에서 쥔 자리(노란 점), 무기 끝(빨간 점), 흔들리는 뼈(하늘색 선)가 맞는지 봐요. 틀리면 \`setup.json\`을 고쳐 \`--setup\`으로 다시 돌려요.`);
@@ -34,22 +41,22 @@ export function motionReport(s: AnimateSummary): string {
   const go = s.clips.filter(c => c.path); if (go.length) L.push(`${go.map(c => c.title ?? c.name).join(', ')}은 앞으로 나아가는 동작이에요. \`hero.rootMotion = true\`로 두면 재생기가 x를 옮기고, 게임이 직접 옮기려면 \`hero.speed\`만큼 옮겨요.`, '');
   L.push('## 동작', '', '| 동작 | 이름 | 길이 | 알림 | 결과 |', '| :--- | :--- | ---: | :--- | :--- |');
   for (const m of s.motions) {
-    const c = s.clips.find(q => q.name === m.name)!, ev = (c.events ?? []).map(e => `${e.name} ${(e.f / c.fps).toFixed(2)}초`).join(', ');
-    const over = m.checks.filter(q => !q.pass).map(q => `${q.label}${q.provisional ? '(임시)' : ''}${q.where ? ` ${q.where}` : ''}`).join(', ');
-    L.push(`| ${c.title ?? c.name} | \`${c.name}\` | ${(c.frames / c.fps).toFixed(2)}초${c.loop ? ', 반복' : ''} | ${ev || '없음'} | ${m.pass ? (over ? `볼 것: ${over}` : '걸린 것 없음') : `불합격: ${over}`} |`);
+    const c = s.clips.find(q => q.name === m.name)!, ev = (c.events ?? []).map(e => `${e.name} ${(e.f / c.fps).toFixed(2)}초`).join(', '), open = openLines(m.checks).filter(q => q.grade !== 'info'), look = s.looks.some(l => l.motion === m.name), no = s.problems.some(l => l.motion === m.name);
+    L.push(`| ${c.title ?? c.name} | \`${c.name}\` | ${(c.frames / c.fps).toFixed(2)}초${c.loop ? ', 반복' : ''} | ${ev || '없음'} | ${m.result === 'fail' ? '불합격' : no ? '보고 문제가 있다고 답함' : look ? '확인 필요' : '합격'}${open.length ? `: ${open.map(q => q.label).join(', ')}` : ''} |`);
   }
-  L.push('', '## 검사한 값', '', '항목마다 모든 동작에서 가장 나쁜 값이에요.', '', '| 항목 | 가장 나쁜 값 | 동작 |', '| :--- | :--- | :--- |');
-  for (const key of ['wrist', 'grip', 'cut', 'slide', 'skate', 'floor', 'face', 'fold', 'jump', 'snap', 'knee', 'windup'] as MotionCheckKey[]) {
-    const all = s.motions.flatMap(m => m.checks.filter(c => c.key === key && !(c.info && key === 'slide')).map(c => ({ m, c }))); if (!all.length) continue;
-    const low = key === 'knee' || key === 'windup', w = all.reduce((a, b) => ((a.c.pass !== b.c.pass ? !b.c.pass : low ? b.c.value < a.c.value : b.c.value > a.c.value) ? b : a));
-    L.push(`| ${w.c.label} | ${w.c.text} | ${w.m.title ?? w.m.name} |`);
+  L.push('', '## 검사한 값', '', '검사마다 모든 동작에서 가장 나쁜 줄이에요. 번호는 기준표의 번호예요.', '', '| 검사 | 판정 | 가장 나쁜 값 | 동작 | 벗어난 동작 |', '| :--- | :--- | :--- | :--- | ---: |');
+  const rank = (c: CheckLine): number => (c.skipped ? -1 : c.pass ? 0 : c.allowed !== undefined ? 1 : { info: 1, ask: 2, warn: 3, error: 4 }[c.grade]);
+  for (const id of RULE_IDS) {
+    const all = [...s.motions.flatMap(m => m.checks.filter(c => c.id === id).map(c => ({ m: m.title ?? m.name, c }))), ...s.whole.filter(c => c.id === id).map(c => ({ m: '전체', c }))]; if (!all.length) continue;
+    const w = all.reduce((a, b) => (rank(b.c) > rank(a.c) || (rank(b.c) === rank(a.c) && b.c.value > a.c.value) ? b : a));
+    L.push(`| ${id} ${w.c.label} | ${GRADE_NAMES[MOTION_RULES[id].grade]} | ${w.c.text.replace(/\|/g, '/')} | ${w.m} | ${all.filter(q => !q.c.pass && q.c.allowed === undefined).length} |`);
   }
-  const skipped = s.motions.filter(m => m.checks.some(c => c.key === 'slide' && c.info));
-  if (skipped.length) L.push('', `발 미끄러짐을 재지 못한 동작: ${skipped.map(m => m.title ?? m.name).join(', ')}. 발이 바닥에 닿지 않거나 몸이 눕는 동작이에요.`);
+  const skipped = s.motions.flatMap(m => m.checks.filter(c => c.skipped && !/않음/.test(c.text)).map(c => `${m.title ?? m.name}: ${c.id} ${c.text}`));
+  if (skipped.length) L.push('', '재지 못한 것:', '', ...skipped.map(t => `- ${t}`));
   L.push('', '## 기준의 출처', '');
-  for (const l of Object.values(MOTION_LIMITS) as MotionLimit[]) L.push(`- **${l.about}** ${l.value}${l.unit}. ${l.source ?? `임시 기준이라 합격을 가르지 않아요. ${l.basis ?? '출처를 찾지 못했어요.'}`}`);
+  for (const l of Object.values(MOTION_LIMITS) as MotionLimit[]) L.push(`- **${l.rule} ${l.about}** ${+l.value.toFixed(6)}${l.unit}. ${l.source ?? `임시 기준이라 불합격을 내지 않아요. ${l.basis ?? '출처를 찾지 못했어요.'}`}`);
   L.push('', '재는 방법을 정하는 값:', '');
-  for (const l of Object.values(MOTION_MEASURES) as MotionLimit[]) L.push(`- **${l.about}** ${l.value}${l.unit}. ${l.source ?? '출처를 찾지 못해 우리가 정한 값이에요.'}`);
-  L.push('', '재지 않는 것: 자세가 그 동작답게 보이는지, 움직이는 동안의 무게중심, 팔과 다리의 엇갈림, 디딘 발이 떠 있는지, 자세에 따라 달라지는 관절 한계.', '');
+  for (const l of Object.values(MOTION_MEASURES) as MotionLimit[]) L.push(`- **${l.about}** ${l.value}${l.unit}. ${l.source ?? l.basis ?? '출처를 찾지 못해 우리가 정한 값이에요.'}`);
+  L.push('');
   return L.join('\n');
 }

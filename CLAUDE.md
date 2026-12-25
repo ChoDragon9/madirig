@@ -35,7 +35,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | `run` 전체 흐름, 검수와 재시도와 3안 (`src/solve/`), 해부학 사전 검수 (`src/core/anatomy.ts`), 수정 가이드 (`src/guide/`), 답 파일 왕복, 보고서, zip | `tests/run.test.ts` |
 | 손 인식 모델과 실행기 (`src/vision/`), 모델 판정을 쓰는 사전 검수 | `tests/vision.test.ts` |
 | 동작 형식과 기본 동작(`src/motion/format.ts`, `motions/`), 무기와 흔들리는 천(`extras.ts`), 동작 입히기(`fit.ts`) | `tests/motion.test.ts` |
-| 동작 검사와 그 기준표 (`src/motion/check.ts`의 `MOTION_LIMITS`) | `tests/motion-check.test.ts` |
+| 동작 검사(`src/motion/check*.ts`), 기준표와 봐주는 과장(`rules.ts`), 보고 답하기(`look.ts`) | `tests/motion-check.test.ts`. 검사마다 기준표의 틀린 예와 맞는 예를 넣어요 |
 | 밖에서 받은 동작 읽기 (`src/motion/bvh.ts`, `gltf.ts`, `skeleton.ts`), `motion` 명령 | `tests/import.test.ts` |
 | `animate` 명령, 동작 묶음 어림 (`src/motion/library.ts`), 결과 보고서 (`src/cli/motionreport.ts`) | `tests/animate.test.ts` |
 | `setup.json`과 명령 옵션 살피기 (`src/motion/setup.ts`, `src/cli/args.ts`), 검수 뒤에 바뀐 그림 막기 (`meta.parts`), 표정 이름 | `tests/setup.test.ts` |

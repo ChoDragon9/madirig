@@ -18,6 +18,10 @@ export interface RigClip {
   /** 프레임마다 거기까지 나아간 거리 (리그 px, frames + 1개). 돌진처럼 한 번에 나아가는 동작에 있다. */
   path?: number[];
   events?: ClipEvent[];
+  /** 발마다 디딘 프레임들 [처음, 끝]. 발소리나 먼지를 낼 때도 쓸 수 있다. */
+  plant?: Record<'R' | 'L', Array<[number, number]>>;
+  /** 일부러 한 과장과 그 까닭. 검사가 봐준 것이다. */
+  allow?: Array<{ rule: string; why: string }>;
   face?: Array<[number, string]>;
   /** 뼈마다 기본 자세에 더하는 회전(도). 도는 동작은 frames개, 아니면 frames + 1개. */
   rot: Record<string, number[]>;

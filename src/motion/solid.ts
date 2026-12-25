@@ -79,3 +79,15 @@ export const moveWith = (player: RigPlayer, world: Mat[], bone: string, p: [numb
   const x = inv[0] * p[0] + inv[2] * p[1] + inv[4], y = inv[1] * p[0] + inv[3] * p[1] + inv[5];
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 };
+
+/** 다리 파츠의 윤곽 점 가운데 발목 아래(발)인 것. */
+export function footPoints(rig: Rig, player: RigPlayer, solids: Solids): Record<Side, boolean[]> {
+  return Object.fromEntries(SIDES.map(s => { const o = solids.outline.get(`leg_${s}`), leg = rig.parts.find(p => p.name === `leg_${s}`), y = player.index.has(`foot_${s}`) ? player.bonePoint(`foot_${s}`, player.restWorld)[1] : 0; return [s, o && leg ? Array.from({ length: o.n }, (_, i) => solidAt(o, i, leg.vertices)[1] > y) : []]; })) as Record<Side, boolean[]>;
+}
+/** 그려진 발의 가장 낮은 점이 디뎌야 하는 높이. 발바닥의 가운데가 뒤꿈치와 발끝보다 낮게 그려진 만큼 ground보다 낮다. */
+export function footFloors(rig: Rig, solids: Solids, ground: Record<Side, number>, foot: Record<Side, boolean[]>): Record<Side, number> {
+  return Object.fromEntries(SIDES.map(s => { const o = solids.outline.get(`leg_${s}`), leg = rig.parts.find(p => p.name === `leg_${s}`), q = solids.sole[s]; let low = -1e9; if (o && leg) for (let i = 0; i < o.n; i++) if (foot[s][i]) low = Math.max(low, solidAt(o, i, leg.vertices)[1]); return [s, ground[s] + (q && low > -1e9 ? Math.max(0, low - Math.max(q.heel[1], q.toe[1])) : 0)]; })) as Record<Side, number>;
+}
+
+/** 재생기가 쓰는 발 정보. */
+export const rigFeet = (solids: Solids, ground: Record<Side, number>): NonNullable<Rig['feet']> => { const r = (v: number): number => Math.round(v * 100) / 100; return SIDES.flatMap(s => { const o = solids.sole[s]; return o ? [{ bone: `foot_${s}`, heel: [r(o.heel[0]), r(o.heel[1])] as [number, number], toe: [r(o.toe[0]), r(o.toe[1])] as [number, number], ground: r(ground[s]) }] : []; }); };

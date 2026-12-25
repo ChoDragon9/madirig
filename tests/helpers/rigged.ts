@@ -9,7 +9,7 @@ import { loadRig } from '../../src/cli/rigfile.js';
 import { Raster, newRaster, strokeLine, RGBA } from '../../src/core/raster.js';
 import { Rig, RigPlayer } from '../../src/player/rig.js';
 import { addExtras, Setup, ExtrasResult } from '../../src/motion/extras.js';
-import { buildSolids, Solids } from '../../src/motion/solid.js';
+import { buildSolids, rigFeet, Solids } from '../../src/motion/solid.js';
 import { Fitter } from '../../src/motion/fit.js';
 import { Channel, Motion, MOTION_FORMAT, sampleCount } from '../../src/motion/format.js';
 
@@ -58,7 +58,7 @@ export async function dressed(setup: Setup = {}): Promise<Dressed> {
       place: { cape: { at: [75, 10], on: 'neck', layer: 'back' } }, ...setup,
     },
   });
-  const player = new RigPlayer(x.rig), solids = buildSolids(x.rig, player, images), fitter = new Fitter(x.rig, solids);
+  const player = new RigPlayer(x.rig), solids = buildSolids(x.rig, player, images), fitter = new Fitter(x.rig, solids); x.rig.feet = rigFeet(solids, fitter.ground);
   return { ...x, images, solids, fitter, player, leg: fitter.leg, H: -x.rig.bounds.y0 };
 }
 
@@ -91,7 +91,7 @@ export function walk(name = 'move', frames = 24, stride = 1.2): Motion {
 export function thrust(name = 'attack_1'): Motion {
   const key = (f: number, k: Array<[number, number]>): number => { for (let i = 1; i < k.length; i++) if (f <= k[i][0]) { const t = (f - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * t * t * (3 - 2 * t); } return k[k.length - 1][1]; };
   return motion(name, 18, {
-    arm_R_up: f => key(f, [[0, 80], [6, 150], [9, 20], [12, 20], [18, 80]]), arm_R_lo: f => key(f, [[0, 60], [6, 40], [9, 5], [12, 5], [18, 60]]),
+    arm_R_up: f => key(f, [[0, 80], [6, 138], [9, 20], [12, 20], [18, 80]]), arm_R_lo: f => key(f, [[0, 60], [6, 40], [9, 5], [12, 5], [18, 60]]),
     weapon_R: f => key(f, [[0, -20], [6, -5], [9, 0], [12, 0], [18, -20]]), chest: f => key(f, [[0, 0], [6, -6], [9, 10], [12, 10], [18, 0]]),
   }, { events: [{ f: 9, name: 'hit' }] });
 }

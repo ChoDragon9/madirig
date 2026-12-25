@@ -3,16 +3,17 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Raster } from '../core/raster.js';
-import { encodeWebp, rasterHash, readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
+import { decodeImage, encodeWebp, rasterHash, readRaster, writeAnimatedWebp, writeWebp } from '../io/image.js';
 import { bundlePlayer } from '../io/bundle.js';
 import { demoPage } from '../io/demo.js';
 import { Rig, RigPlayer } from '../player/rig.js';
-import { Character } from '../player/actor.js';
+import { Character, CharacterData } from '../player/actor.js';
 import { RigClip } from '../player/clip.js';
 import { addExtras, Setup } from '../motion/extras.js';
-import { buildSolids } from '../motion/solid.js';
+import { buildSolids, rigFeet } from '../motion/solid.js';
 import { Fitter } from '../motion/fit.js';
-import { checkClip, checkContext, MotionReport } from '../motion/check.js';
+import { checkContext, checkMotions, openLines } from '../motion/check.js';
+import { judge, lineText, looksOf } from '../motion/look.js';
 import { packCharacter } from '../motion/pack.js';
 import { FACES, guessStyle, mergeMotions, motionsOf, STYLES } from '../motion/library.js';
 import { validateSetup } from '../motion/setup.js';
@@ -130,17 +131,19 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   }
 
   // 입히고, 모으고, 검사한다.
-  const player = new RigPlayer(x.rig), solids = buildSolids(x.rig, player, images), fitter = new Fitter(x.rig, solids);
+  const player = new RigPlayer(x.rig), solids = buildSolids(x.rig, player, images), fitter = new Fitter(x.rig, solids); x.rig.feet = rigFeet(solids, fitter.ground);
   const main = setup.main ?? (x.rig.weapons?.length && !x.rig.weapons.some(w => w.hand === 'R') ? 'L' : 'R');
   const fits = motions.map(m => fitter.fit(m, { main })), clips: RigClip[] = fits.map(f => f.clip);
   const pk = packCharacter(name, x.rig, clips, images, o.height, `${name}.webp`), ch = new Character(pk.data);
-  const cx = checkContext(x.rig, ch, solids, images, fitter.ground), reports: MotionReport[] = fits.map(f => checkClip(cx, f.clip, f.stats));
-  log(`[animate] 동작 ${clips.length}개를 입히고 검사했어요 (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
 
   // 게임 폴더.
   const game = join(dir, 'game'), atlas = await encodeWebp(pk.atlas, 90), bundle = await bundlePlayer(ver);
   await mkdir(game, { recursive: true });
   await writeFile(join(game, `${name}.json`), JSON.stringify(pk.data)); await writeFile(join(game, `${name}.webp`), atlas);
+  // 게임에 넘길 파일을 다시 읽어서 검사한다. 적는 동안 달라진 것도 잡게.
+  const shipped = { data: JSON.parse(await readFile(join(game, `${name}.json`), 'utf8')) as CharacterData, atlas: await decodeImage(await readFile(join(game, `${name}.webp`))) };
+  const cx = checkContext(x.rig, ch, solids, images, fitter.ground), set = checkMotions(cx, fits, shipped), reports = set.motions;
+  log(`[animate] 동작 ${clips.length}개를 입히고 검사했어요 (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
   await writeFile(join(game, 'madirig-player.mjs'), bundle.esm); await writeFile(join(game, 'madirig-player.js'), bundle.classic);
   await writeFile(join(dir, 'demo.html'), demoPage({ title: name, player: bundle.classic, data: pk.data, image: `data:image/webp;base64,${atlas.toString('base64')}` }));
 
@@ -155,21 +158,26 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
     shown.unshift(join(dir, 'motions.webp'));
   }
 
+  // 경고와 묻기에 대한 답. run의 답 파일과 같은 파일의 checks에 적는다.
+  const answers = o.run.answers ? ((await readJson(o.run.answers)) as { checks?: Record<string, unknown> }).checks ?? {} : {};
+  const looks = looksOf(set, clips, JSON.stringify([seal, x.rig.bones.length])), judged = judge(set, looks, answers);
   const summary: AnimateSummary = {
     tool: 'madirig', version: ver, name, style, main, guessed: x.guessed, rig: { file: found.rig, candidate: meta.candidate as number | undefined, score: meta.score as number | undefined, pass: meta.pass !== false },
     notes: x.notes, weapons: x.rig.weapons ?? [], springs: (x.rig.springs ?? []).map(s => s.name), faces: x.rig.faces ?? [],
     files: { character: `game/${name}.json`, image: `game/${name}.webp`, player: 'game/madirig-player.mjs', script: 'game/madirig-player.js', demo: 'demo.html', setup: 'setup.json' },
-    size: { atlas: pk.data.imageSize, json: JSON.stringify(pk.data).length, image: atlas.length, player: bundle.esm.length }, clips, motions: reports,
+    size: { atlas: pk.data.imageSize, json: JSON.stringify(pk.data).length, image: atlas.length, player: bundle.esm.length }, clips, motions: reports, whole: set.whole, verdict: judged.verdict, looks: judged.open, problems: judged.problems,
   };
   await writeFile(join(dir, 'motion-report.json'), JSON.stringify({ ...summary, clips: clips.map(c => ({ name: c.name, title: c.title, seconds: c.frames / c.fps, loop: c.loop, events: c.events ?? [], speed: c.speed, travel: c.travel })) }, null, 1));
   await writeFile(join(dir, 'MOTION.md'), motionReport(summary));
-  const failed = reports.filter(r => !r.pass), ok = !failed.length && summary.rig.pass;
+  if (judged.open.length) await writeFile(join(dir, 'answers.template.json'), JSON.stringify({ checks: { ...answers, ...Object.fromEntries(judged.open.map(l => [l.id, 'unsure'])) } }, null, 1));
+  const failed = reports.filter(r => r.result === 'fail'), badWhole = openLines(set.whole).filter(c => c.grade === 'error'), status = judged.verdict === 'fail' || !summary.rig.pass ? 'below' : judged.verdict === 'review' ? 'review' : 'ok';
+  const allowed = reports.flatMap(r => r.checks.filter(c => c.allowed !== undefined).map(c => ({ motion: r.name, check: `${c.id} ${c.label}`, why: c.allowed })));
   out({
-    status: ok ? 'ok' : 'below', out: dir, character: join(game, `${name}.json`), demo: join(dir, 'demo.html'), style, guessed: x.guessed, motions: clips.map(c => c.name),
-    failed: failed.map(r => ({ motion: r.name, checks: r.checks.filter(c => !c.pass && !c.provisional).map(c => `${c.label}: ${c.text}${c.where ? ` (${c.where})` : ''}`) })),
-    watch: reports.filter(r => r.watch.length).map(r => ({ motion: r.name, checks: r.checks.filter(c => !c.pass && c.provisional).map(c => `${c.label}: ${c.text}${c.where ? ` (${c.where})` : ''}`) })),
+    status, out: dir, character: join(game, `${name}.json`), demo: join(dir, 'demo.html'), style, guessed: x.guessed, motions: clips.map(c => c.name),
+    failed: [...failed.map(r => ({ motion: r.name, checks: openLines(r.checks).filter(c => c.grade === 'error').map(lineText) })), ...(badWhole.length ? [{ motion: null, checks: badWhole.map(lineText) }] : []), ...judged.problems.map(l => ({ motion: l.motion, checks: [`그림을 보고 문제가 있다고 답함: ${l.title}`] }))],
+    look: judged.open.map(l => ({ id: l.id, motion: l.motion, checks: l.lines })), ...(judged.open.length ? { answer_template: join(dir, 'answers.template.json'), how: 'strips.webp와 motions.webp를 보고 checks의 값을 ok, problem, unsure 중 하나로 고친 뒤 --answers로 넘겨 다시 실행하세요.' } : {}), allowed,
     rig: { score: summary.rig.score ?? null, pass: summary.rig.pass }, notes: x.notes.map(n => n.message), show: shown, report: join(dir, 'MOTION.md'), setup: join(dir, 'setup.json'),
   });
-  return ok ? EXIT.OK : EXIT.BELOW;
+  return status === 'ok' ? EXIT.OK : status === 'review' ? EXIT.REVIEW : EXIT.BELOW;
 }
 export type { Rig };

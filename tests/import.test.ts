@@ -60,7 +60,7 @@ test('제자리에서 걷는 게임용 동작은 디딘 발의 빠르기로 나�
   const m = from(makeBvh(walkFrames(37, 36, 0)), { loop: true, from: 0 }); near(m.stride!, 4 * Math.sin(28 * D), 0.35, '두 발이 번갈아 뒤로 간 거리');
   // 흔드는 다리의 빠르기는 고르지 않고, 디딘 발도 바닥에서 조금 떠 있다. 그래도 걷는 동안 한 발은 늘 바닥에 붙어 있어야 한다.
   const d = await dressed(), ch = new Character(packCharacter('p', d.rig, [], d.images, 256, 'p.webp').data), cx = checkContext(d.rig, ch, d.solids, d.images, d.fitter.ground);
-  for (const lift of [0, 0.08]) { const q = structuredClone(m); q.name = `w${lift * 100}`; for (const s of ['R', 'L'] as const) q.ch[`ankle_${s}.y`] = q.ch[`ankle_${s}.y`]!.map(v => v - lift); const r = checkClip(cx, d.fitter.fit(q).clip), k = r.checks.find(c => c.key === 'slide')!; assert.equal(k.info, undefined); assert.equal(k.pass, true, `${lift} ${k.text} ${k.where}`); }
+  for (const lift of [0, 0.08]) { const q = structuredClone(m); q.name = `w${lift * 100}`; for (const s of ['R', 'L'] as const) q.ch[`ankle_${s}.y`] = q.ch[`ankle_${s}.y`]!.map(v => v - lift); const r = checkClip(cx, d.fitter.fit(q).clip), k = r.checks.find(c => c.id === '사4')!; assert.equal(k.skipped, undefined); assert.equal(k.pass, true, `${lift} ${k.text} ${k.where}`); }
 });
 
 test('몸을 많이 돌리는 동작은 알려 주고 몸을 따라 옮긴다', () => {

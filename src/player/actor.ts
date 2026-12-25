@@ -163,6 +163,10 @@ export class Actor {
   private springReady = false;
   private lastX = 0; private lastY = 0;
   private shownFace: string | undefined | null = null;
+  /** 섞는 동안 발이 바닥을 뚫지 않게 보는 값: 발마다 [뼈 번호, 그 뼈에서 본 발바닥 두 점, 디디는 높이]. */
+  private readonly feet: Array<{ i: number; points: number[]; ground: number }>;
+  private readonly hipIdx: number;
+  private fromSink = 0;
   private readonly trackIdx = new Map<RigClip, { rot: Array<[number, number[]]>; move: Array<[number, number[], number[]]> }>();
 
   constructor(ch: Character) {
@@ -179,6 +183,8 @@ export class Actor {
     this.followIdx = bones.map(b => b.follow ? b.follow.map(f => [index.get(f.bone) ?? -1, f.mix] as [number, number]).filter(f => f[0] >= 0) : null);
     this.positions = new Float32Array(ch.vertexCount * 2);
     this.indices = new Uint32Array(0);
+    this.hipIdx = index.get('hip') ?? -1;
+    this.feet = (ch.rig.feet ?? []).filter(f => index.has(f.bone)).map(f => { const i = index.get(f.bone)!, m = ch.player.restInv[i], at = (p: [number, number]): number[] => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]]; return { i, points: [...at(f.heel), ...at(f.toe)], ground: f.ground }; });
     this.solve(0);
     this.showFace(undefined);
     this.skin();
@@ -213,7 +219,7 @@ export class Actor {
     const loop = o.loop ?? clip.loop;
     if (this.track && this.track.clip === clip && this.track.loop && loop && o.from === undefined) { this.track.speed = o.speed ?? 1; return this; }
     const fade = o.fade ?? 0.12;
-    this.fromPose.set(this.pose);
+    this.fromPose.set(this.pose); this.fromSink = this.sink();
     this.fade = this.fadeDur = this.track && fade > 0 ? fade : 0;
     this.track = { clip, time: (o.from ?? 0) / clip.fps, speed: o.speed ?? 1, loop, ended: false, then: o.then, onEnd: o.onEnd };
     this.fire(this.track, (o.from ?? 0) - 1e-6, o.from ?? 0);
@@ -285,6 +291,7 @@ export class Actor {
   private refresh(dt: number): void {
     const t = this.track;
     this.samplePose();
+    if (this.fade > 0 && this.feet.length && this.hipIdx >= 0) this.keepFeet();
     this.solve(dt);
     this.showFace(this.face ?? (t ? clipFace(t.clip, this.trackFrame(t)) : undefined));
     this.skin();
@@ -320,6 +327,24 @@ export class Actor {
         P[i + 1] += (F[i + 1] - P[i + 1]) * k; P[i + 2] += (F[i + 2] - P[i + 2]) * k;
       }
     }
+  }
+
+  /** 지금 잡힌 뼈 자리에서 발바닥이 바닥 아래로 내려간 깊이 (리그 px). */
+  private sink(): number {
+    const W = this.wm; let d = 0;
+    for (const f of this.feet) for (let k = 0; k < 4; k += 2) { const o = f.i * 6; d = Math.max(d, W[o + 1] * f.points[k] + W[o + 3] * f.points[k + 1] + W[o + 5] - f.ground); }
+    return d;
+  }
+  /**
+   * 두 자세를 각도로 섞으면 가운데에서 발이 바닥을 뚫을 수 있다. 뚫은 만큼 몸을 올린다.
+   * 앞뒤 동작이 원래 내려가 있던 깊이(무릎 꿇은 발끝)는 그대로 두어, 섞기가 끝날 때 툭 튀지 않는다.
+   */
+  private keepFeet(): void {
+    const P = this.pose, mixed = P.slice(), x = this.lastX, y = this.lastY, ready = this.springReady, k0 = this.fade / this.fadeDur, k = k0 * k0 * (3 - 2 * k0), fade = this.fade;
+    this.fade = 0; this.samplePose(); this.solve(0); const own = this.sink(); this.fade = fade;
+    P.set(mixed); this.solve(0); const lift = this.sink() - (own + (this.fromSink - own) * k);
+    if (lift > 0) P[this.hipIdx * 3 + 2] -= lift;
+    this.lastX = x; this.lastY = y; this.springReady = ready;
   }
 
   private setBone(i: number, p: number, lx: number, ly: number, deg: number): void {

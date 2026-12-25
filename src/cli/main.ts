@@ -13,7 +13,7 @@ import { cmdAnimate } from './animate.js';
 import { cmdMotionImport, cmdMotionList } from './motion.js';
 import { SCHEMAS } from './schema.js';
 
-export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4 } as const;
+export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4, REVIEW: 5 } as const;
 
 export async function version(): Promise<string> {
   const here = dirname(fileURLToPath(import.meta.url));

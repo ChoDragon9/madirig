@@ -101,6 +101,8 @@ export interface Rig {
   weapons?: RigWeapon[];
   /** 갈아 끼울 수 있는 표정 이름. */
   faces?: string[];
+  /** 발바닥의 두 끝(기본 자세의 자리)과 디디는 높이. 재생기가 동작을 섞는 동안 발이 바닥을 뚫지 않게 하는 데 쓴다. */
+  feet?: Array<{ bone: string; heel: [number, number]; toe: [number, number]; ground: number }>;
   source?: { image: string; sha256: string; size: [number, number]; reference?: string };
   meta?: Record<string, unknown>;
 }
