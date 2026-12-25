@@ -24,6 +24,9 @@ export function checkAct(cx: CheckContext, p: Probe, out: Lines): void {
     const fc = clip.loop ? [...frames.face, ...frames.face] : frames.face; let run = 0, best = 0, from = 0; fc.forEach((s, f) => { if (s >= Q.faceShare.value) { run++; if (run > best) { best = run; from = f - run + 1; } } else run = 0; });
     const t = Math.min(best, n) / clip.fps; out.put('차2', t <= L.face.value + 1e-6, 'warn', t, `얼굴의 절반 넘게 가린 채 이어진 시간 ${t.toFixed(2)}초`, ['face'], t > L.face.value + 1e-6 ? `${from % n}프레임부터` : '');
   }
+  // 차4: 움직이는 동안의 앞뒤는 숫자로 재지 못한다. 팔이나 무기가 몸과 가장 많이 겹치는 순간을 골라, 그 그림을 보고 답하게 한다.
+  const most = frames.cross.reduce((b, v, f) => (v > frames.cross[b] ? f : b), 0);
+  out.put('차4', false, 'ask', frames.cross[most], frames.cross[most] > 0 ? `팔이나 무기가 머리와 몸통의 ${pct(frames.cross[most])}와 겹치는 순간. 무엇이 앞이고 무엇이 뒤인지 맞는지 overlaps.webp에서 봐 주세요` : '팔과 무기가 몸과 겹치지 않는 동작. 머리카락과 옷의 앞뒤가 맞는지 overlaps.webp에서 봐 주세요', [], `${most}프레임`);
   // 차3: 손잡이가 손 그림 안에 있고, 움직이는 동안 손안의 같은 자리에 있는지.
   const px = H / Q.view.value;
   // 손이 아니라 팔 뼈에 붙은 무기는 손목을 꺾는 순간 손에서 벗어난다. setup.json의 weapons에 적지 않고 place로 붙였을 때 생긴다.

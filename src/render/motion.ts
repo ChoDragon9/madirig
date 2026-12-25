@@ -90,6 +90,20 @@ export function motionStrips(ch: Character, atlas: Raster, atlasCharPx: number, 
   return out;
 }
 
+/** 동작마다 고른 한 순간을 크게 그려 한 장에 모은다 (팔과 무기의 앞뒤를 보는 용). */
+export function overlapSheet(ch: Character, atlas: Raster, atlasCharPx: number, picks: Array<{ name: string; f: number }>, charPx = 250, cols = 5): Raster {
+  const cw = Math.round(charPx * 1.15), chh = Math.round(charPx * 1.3), out = newRaster(cw * Math.min(cols, picks.length), chh * Math.ceil(picks.length / cols), BG), tex = atlasFor(atlas, atlasCharPx, charPx);
+  picks.forEach(({ name, f }, i) => {
+    const c = ch.data.clips[name], a = ch.actor(); a.height = charPx; a.play(name, { fade: 0 });
+    // 흔들리는 곳이 자리 잡게 처음부터 그 순간까지 돌린다. 도는 동작은 한 바퀴를 먼저 돌린다.
+    const end = (f + (c.loop ? c.frames : 0)) / c.fps; for (let now = 0; now < end - 1e-6;) { const d = Math.min(1 / 60, end - now); a.update(d); now += d; }
+    // 몸의 가운데가 칸의 가운데에 오게 한다. 멀리 뻗은 무기 끝은 잘려도 된다.
+    const at = a.bone('hip'), tile = newRaster(cw, chh, BG), p = a.positions, dx = cw / 2 - at.x, dy = Math.min(chh - 14, chh * 0.56 - at.y); for (let k = 0; k < p.length; k += 2) { p[k] += dx; p[k + 1] += dy; }
+    drawActor(tile, a, tex); drawText(tile, `${name} ${f}`, 6, 5, 1, [200, 204, 220, 255]); blit(out, tile, (i % cols) * cw, Math.floor(i / cols) * chh);
+  });
+  return out;
+}
+
 /** 무기를 쥔 자리와 끝, 흔들리는 뼈를 기본 자세 위에 그린다 (설정이 맞는지 보는 용). */
 export function setupPicture(ch: Character, atlas: Raster, atlasCharPx: number, charPx = 460): Raster {
   const w = Math.round(charPx * 1.7), h = Math.round(charPx * 1.45), out = newRaster(w, h, BG), a = ch.actor(), tex = atlasFor(atlas, atlasCharPx, charPx);

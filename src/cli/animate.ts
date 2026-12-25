@@ -18,7 +18,7 @@ import { packCharacter } from '../motion/pack.js';
 import { FACES, guessStyle, mergeMotions, motionsOf, STYLES } from '../motion/library.js';
 import { validateSetup } from '../motion/setup.js';
 import { Motion } from '../motion/format.js';
-import { motionGrid, motionStrips, setupPicture } from '../render/motion.js';
+import { motionGrid, motionStrips, overlapSheet, setupPicture } from '../render/motion.js';
 import { cmdRun, RunOptions } from './run.js';
 import { loadRig } from './rigfile.js';
 import { motionReport, AnimateSummary } from './motionreport.js';
@@ -155,7 +155,8 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
     const names = clips.map(c => c.name), g2 = motionGrid(ch, pk.atlas, o.height, { charPx: 140, clips: names, cols: Math.min(5, names.length) });
     await writeAnimatedWebp(join(dir, 'motions.webp'), g2.frames, g2.delay, 72);
     await writeWebp(join(dir, 'strips.webp'), motionStrips(ch, pk.atlas, o.height, names, 10, 135), 80);
-    shown.unshift(join(dir, 'motions.webp'));
+    await writeWebp(join(dir, 'overlaps.webp'), overlapSheet(ch, pk.atlas, o.height, reports.map(r => ({ name: r.name, f: parseInt(r.checks.find(c => c.id === '차4')?.where ?? '0', 10) }))), 86);
+    shown.unshift(join(dir, 'motions.webp'), join(dir, 'overlaps.webp'));
   }
 
   // 경고와 묻기에 대한 답. run의 답 파일과 같은 파일의 checks에 적는다.
@@ -175,7 +176,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   out({
     status, out: dir, character: join(game, `${name}.json`), demo: join(dir, 'demo.html'), style, guessed: x.guessed, motions: clips.map(c => c.name),
     failed: [...failed.map(r => ({ motion: r.name, checks: openLines(r.checks).filter(c => c.grade === 'error').map(lineText) })), ...(badWhole.length ? [{ motion: null, checks: badWhole.map(lineText) }] : []), ...judged.problems.map(l => ({ motion: l.motion, checks: [`그림을 보고 문제가 있다고 답함: ${l.title}`] }))],
-    look: judged.open.map(l => ({ id: l.id, motion: l.motion, checks: l.lines })), ...(judged.open.length ? { answer_template: join(dir, 'answers.template.json'), how: 'strips.webp와 motions.webp를 보고 checks의 값을 ok, problem, unsure 중 하나로 고친 뒤 --answers로 넘겨 다시 실행하세요.' } : {}), allowed,
+    look: judged.open.map(l => ({ id: l.id, motion: l.motion, checks: l.lines })), ...(judged.open.length ? { answer_template: join(dir, 'answers.template.json'), how: 'overlaps.webp, strips.webp, motions.webp를 보고 checks의 값을 ok, problem, unsure 중 하나로 고친 뒤 --answers로 넘겨 다시 실행하세요.' } : {}), allowed,
     rig: { score: summary.rig.score ?? null, pass: summary.rig.pass }, notes: x.notes.map(n => n.message), show: shown, report: join(dir, 'MOTION.md'), setup: join(dir, 'setup.json'),
   });
   return status === 'ok' ? EXIT.OK : status === 'review' ? EXIT.REVIEW : EXIT.BELOW;

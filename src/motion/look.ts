@@ -13,7 +13,7 @@ export const unmeasured = (c: CheckLine): boolean => c.skipped === true && /^재
 /** 보고 답할 것들. seal은 리그와 파츠 그림의 지문. */
 export function looksOf(set: SetReport, clips: RigClip[], seal: string): Look[] {
   const mark = (x: unknown): string => createHash('sha256').update(seal).update(JSON.stringify(x)).digest('hex').slice(0, 8), open = (m: { checks: CheckLine[] }): CheckLine[] => [...openLines(m.checks).filter(c => c.grade !== 'error' && c.grade !== 'info'), ...m.checks.filter(unmeasured)];
-  const out: Look[] = set.motions.filter(m => open(m).length).map((m: MotionReport) => { const c = clips.find(q => q.name === m.name)!, l = open(m); return { id: `motion_${m.name}_${mark([c, l.map(q => q.id)])}`, motion: m.name, title: m.title ?? m.name, ask: `${m.title ?? m.name} 동작이 괜찮아 보이나요? strips.webp와 motions.webp에서 이 동작을 보고, 아래에 적힌 곳을 하나씩 확인해 주세요.`, lines: l.map(lineText) }; });
+  const out: Look[] = set.motions.filter(m => open(m).length).map((m: MotionReport) => { const c = clips.find(q => q.name === m.name)!, l = open(m); return { id: `motion_${m.name}_${mark([c, l.map(q => q.id)])}`, motion: m.name, title: m.title ?? m.name, ask: `${m.title ?? m.name} 동작이 괜찮아 보이나요? overlaps.webp, strips.webp, motions.webp에서 이 동작을 보고, 아래에 적힌 곳을 하나씩 확인해 주세요.`, lines: l.map(lineText) }; });
   const w = open({ checks: set.whole }); if (w.length) out.push({ id: `motion_file_${mark(w.map(q => [q.id, q.text]))}`, motion: null, title: '내보낸 파일', ask: '내보낸 그림이 원래 파츠 그림과 같아 보이나요? demo.html이나 motions.webp를 봐 주세요.', lines: w.map(lineText) });
   return out;
 }

@@ -30,6 +30,8 @@ export interface CheckContext {
   soft: Set<string>; held: Set<string>;
   /** 얼굴을 가릴 수 있는 파츠 (얼굴보다 앞에 그리는 팔과 무기). */
   covers: RigPart[];
+  /** 앞에 있든 뒤에 있든 팔, 손, 무기 전부와, 겹치는지 볼 머리와 몸통의 점. */
+  limbs: RigPart[]; trunk: Array<{ part: string; points: SolidPoints }>;
   /** 무게중심을 재는 점: 몸의 파츠마다 고르게 뽑은 점과 그 점이 맡은 넓이. */
   mass: Array<{ part: string; points: SolidPoints; each: number }>;
   /** 다리 파츠의 윤곽 점 가운데 발목 아래(발)인 것. */
@@ -97,7 +99,9 @@ export function checkContext(rig: Rig, character: Character, solids: Solids, ima
   const footPoint = footPoints(rig, player, solids);
   const floor = footFloors(rig, solids, ground, footPoint);
   const d = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]), leg = SIDES.reduce((q, s) => q + d(at(`leg_${s}_up`), at(`leg_${s}_lo`)) + d(at(`leg_${s}_lo`), at(`foot_${s}`)), 0) / 2;
-  return { rig, player, character, solids, images, ground, H: rigHeight(rig), leg, face: head && him ? facePoints(head, him) : null, drawn, dirs: limbDirections(player), partAt: new Map(character.parts.map(p => [p.name, p])), soft, held, covers, mass, footPoint, floor };
+  const limbs = rig.parts.filter(p => !p.face && (/^(arm_|hand_)/.test(p.name) || held.has(p.name)));
+  const trunk = ['head', 'torso'].flatMap(n => { const p = rig.parts.find(q => q.name === n), im = images.get(n); return p && im ? [{ part: n, points: bindPoints(p, innerPoints(im, 60)) }] : []; });
+  return { rig, player, character, solids, images, ground, limbs, trunk, H: rigHeight(rig), leg, face: head && him ? facePoints(head, him) : null, drawn, dirs: limbDirections(player), partAt: new Map(character.parts.map(p => [p.name, p])), soft, held, covers, mass, footPoint, floor };
 }
 
 /** 뼈마디: [이름, 시작 뼈, 끝 뼈]. */
@@ -125,6 +129,8 @@ export interface Frames {
   /** 뒤집힌 삼각형: 몸과 천에서 넓이의 몫이 가장 큰 파츠, 관절 밖에서 뒤집힌 몸의 삼각형. */
   fold: Array<{ body: { share: number; part: string }; soft: { share: number; part: string }; away: { count: number; part: string } }>;
   face: number[];
+  /** 머리와 몸통에서 팔이나 무기와 겹친 몫. */
+  cross: number[];
 }
 export interface Probe { clip: RigClip; /** 서로 다른 프레임 수. */ n: number; H: number; fine: Fine; frames: Frames }
 
@@ -135,7 +141,7 @@ export function probeClip(cx: CheckContext, clip: RigClip): Probe {
   const n = clip.loop ? clip.frames : clip.frames + 1, sub = Math.max(1, Math.round(120 / clip.fps)), dt = 1 / clip.fps / sub, total = clip.loop ? n * sub : (n - 1) * sub + 1, a: Actor = character.actor();
   a.play(clip.name, { fade: 0 });
   if (clip.loop) for (let f = 0; f < n * 2; f++) a.update(1 / clip.fps); // 흔들림이 자리 잡게 두 바퀴 돌린다.
-  const fine: Fine = { sub, rate: clip.fps * sub, joints: [], soles: [], turns: [], gone: [] }, fr: Frames = { world: [], low: [], touch: [], com: [], fold: [], face: [] };
+  const fine: Fine = { sub, rate: clip.fps * sub, joints: [], soles: [], turns: [], gone: [] }, fr: Frames = { world: [], low: [], touch: [], com: [], fold: [], face: [], cross: [] };
   const names = JOINTS.filter(j => player.index.has(j)), T = MOTION_MEASURES.touch.value * H, near = Math.max(cx.floor.R, cx.floor.L);
   for (let i = 0; i < total; i++) {
     if (i > 0) a.update(dt);
@@ -164,6 +170,8 @@ export function probeClip(cx: CheckContext, clip: RigClip): Probe {
     for (const s of SIDES) for (const k of ['heel', 'toe'] as const) { const q = soles[s]?.[k]; if (q && q[1] > cx.ground[s] - T) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); } }
     let sx = 0, sw = 0; for (const m of cx.mass) { const p = partAt.get(m.part); if (!p) continue; const v = a.positions.subarray(p.vertexStart * 2, (p.vertexStart + p.vertexCount) * 2); for (let k = 0; k < m.points.n; k++) { sx += solidAt(m.points, k, v)[0] * m.each; sw += m.each; } }
     let hit = 0; if (cx.face?.n) { const hp = partAt.get('head')!, hv = a.positions.subarray(hp.vertexStart * 2, (hp.vertexStart + hp.vertexCount) * 2); for (let k = 0; k < cx.face.n; k++) { const [x, y] = solidAt(cx.face, k, hv); if (cx.covers.some(c => insidePart(c, partAt.get(c.name)!, a.positions, images.get(c.name), x, y))) hit++; } }
+    let over = 0, all = 0; for (const t of cx.trunk) { const p = partAt.get(t.part); if (!p) continue; const v = a.positions.subarray(p.vertexStart * 2, (p.vertexStart + p.vertexCount) * 2); for (let k = 0; k < t.points.n; k++) { const [x, y] = solidAt(t.points, k, v); all++; if (cx.limbs.some(c => insidePart(c, partAt.get(c.name)!, a.positions, images.get(c.name), x, y))) over++; } }
+    fr.cross.push(all ? over / all : 0);
     fr.low.push(low); fr.touch.push(x1 >= x0 ? [x0, x1] : null); fr.com.push(sw ? sx / sw : 0); fr.fold.push(fold); fr.face.push(cx.face?.n ? hit / cx.face.n : 0);
   }
   return { clip, n, H, fine, frames: fr };

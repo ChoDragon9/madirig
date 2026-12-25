@@ -39,6 +39,9 @@ export function checkPose(cx: CheckContext, p: Probe, out: Lines, fit?: Fitted):
     const say = [q.slide > 0.003 ? `디딘 발이 밀리던 키의 ${pct(q.slide)}를 붙듦` : '', q.up > 0.003 ? `묻힌 발을 ${pct(q.up)} 올림` : '', q.down > 0.003 ? `뜬 발을 ${pct(q.down)} 내림` : '', laid > 0.003 ? `누운 몸을 ${pct(laid)} 내림` : '', Math.abs(q.body) > 0.01 && !(laid > 0.003) ? `골반을 ${pct(Math.abs(q.body))} ${q.body > 0 ? '내림' : '올림'}` : '', q.ratio !== undefined && Math.abs(q.ratio - 1) > 0.01 ? `걷는 빠르기가 받은 발의 ${q.ratio.toFixed(2)}배라 발을 다시 맞춤` : ''].filter(Boolean);
     if (say.length) out.put('바2', !bad, bad ? 'warn' : 'info', high, `맞추면서 고친 양: ${say.join(', ')}`, bad ? ['fixSlide', 'fixHeight', 'fixSlow', 'fixFast'] : [], bad ? q.at : '');
   }
+  // 다9: 리그가 이음매와 굽힘을 확인한 범위 안에서만 그렸는지. 발목처럼 조금만 더 쓰자고 봐주면, 아무도 본 적 없는 모양이 게임에 나간다.
+  let far = { v: 0, where: '' }; for (const [b, l] of Object.entries(cx.rig.limits)) p.clip.rot[b]?.forEach((q, f) => { const d = normDeg(q), v = Math.max(l[0] - d, d - l[1]); if (v > far.v) far = { v, where: `${b} ${f}프레임` }; });
+  out.put('다9', far.v <= L.range.value, 'error', far.v, far.v <= L.range.value ? '모두 리그가 확인한 관절 범위 안' : `리그가 확인한 범위보다 ${far.v.toFixed(0)}도 더 돌아감`, ['range'], far.v > L.range.value ? far.where : '');
   // 바3: 거꾸로 꺾인 팔꿈치와 무릎. 때리는 동작의 팔꿈치는 옆으로 벌린 것일 수 있어 묻는다.
   const hit = strikes(p), back = (j: 'elbow' | 'knee') => scan((a, k) => -a[k], k => k.startsWith(j)), e = back('elbow'), k = back('knee');
   const eBad = e.v > L.elbowBack.value, kBad = k.v > L.kneeBack.value, eWarn = e.v > L.backWarn.value, kWarn = k.v > L.backWarn.value, w = (kBad || kWarn) && !(eBad && !hit) ? k : e, which = w === k ? '무릎' : '팔꿈치';

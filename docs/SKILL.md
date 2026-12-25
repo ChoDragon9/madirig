@@ -102,7 +102,7 @@ node bin/madirig.js run out/<이름>/parts --ref <전신 그림>
    - 무기를 거꾸로 쥐었거나 자리가 어긋나면 `setup.json`의 `weapons`에서 `grip`과 `tip`을 `parts/<무기>.png`의 px로 고쳐요.
    - 겹쳐 나온 파츠(접은 우산과 편 우산)는 `drop`에 적어요. 흔들리면 안 되는 것은 `soft`에 `"none"`.
    - 고친 뒤 `--setup <그 파일>`을 붙여 다시 돌려요. 형식은 `madirig schema setup`.
-3. **`strips.webp`와 `motions.webp`로 동작을 하나씩 보고 답해요.** 종료 코드 5(`review`)는 오류는 없지만 볼 것이 남았다는 뜻이에요. `look`에 동작마다 볼 곳이 적혀 있어요.
+3. **`overlaps.webp`, `strips.webp`, `motions.webp`로 동작을 하나씩 보고 답해요.** `overlaps.webp`는 동작마다 팔이나 무기가 몸과 가장 많이 겹치는 순간이에요. 얼굴 앞에 있어야 할 팔이 뒤로 가지 않았는지 봐요. 종료 코드 5(`review`)는 오류는 없지만 볼 것이 남았다는 뜻이에요. `look`에 동작마다 볼 곳이 적혀 있어요.
    - `answers.template.json`을 베껴 `checks`의 값을 `ok`, `problem`, `unsure`로 고치고 `--answers`로 다시 돌려요. 리깅 때 쓴 답 파일이 있으면 같은 파일에 더해요.
    - 보지 않고 `ok`로 적지 마세요. 잘 모르겠으면 `unsure`로 두고 그 그림을 사용자에게 보여 줘요.
    - `failed`는 오류라서 답으로 넘길 수 없어요. 동작 파일을 고치거나 다른 동작을 써요.

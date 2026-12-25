@@ -49,8 +49,6 @@ export function checkMotions(cx: CheckContext, fits: Fitted[], shipped?: { data:
     if (q.level === null && q.away === null) continue; const d = q.level === null || base?.level === null || base === undefined ? 0 : q.level - base.level, off = Math.abs(d) > MOTION_LIMITS.groundShift.value, gone = q.away !== null && Math.abs(q.away) > MOTION_LIMITS.comeBack.value;
     add(q.name, l => l.put('자5', !off && !gone, 'warn', gone && !off ? Math.abs(q.away!) : Math.abs(d), `디딘 바닥이 ${base.name}보다 ${Math.abs(d).toFixed(1)}px ${d < 0 ? '높음' : '낮음'}${q.away === null ? '' : `, 끝난 자리가 키의 ${(Math.abs(q.away) * 100).toFixed(1)}% 벗어남`}`, off ? ['groundShift'] : gone ? ['comeBack'] : ['groundShift', 'comeBack'], off ? '디딘 동안' : gone ? '끝난 자세' : ''));
   }
-  // 차4: 움직이는 동안의 앞뒤는 숫자로 재지 못한다. 동작마다 그림을 보고 답해야 한다.
-  for (const m of motions) add(m.name, l => l.put('차4', false, 'ask', 0, '팔, 무기, 머리카락의 앞뒤가 움직이는 동안에도 맞는지 그림으로 봐 주세요', []));
   // 마4: 내보낸 파일.
   if (shipped) {
     const e = exportShift(cx.rig, clips, shipped.data), px = e.shift * MOTION_MEASURES.view.value, a = atlasMismatch(cx.rig, shipped.data, cx.images, shipped.atlas), bad = e.missing.length > 0 || px > MOTION_LIMITS.exportShift.value;

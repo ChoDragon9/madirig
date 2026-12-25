@@ -31,7 +31,7 @@ const caught = (r: MotionReport, id: RuleId, grade: string, msg?: string): void 
 const fine = (r: MotionReport, id: RuleId): void => { const c = line(r, id); assert.equal(c.pass, true, `${id} 통과해야 한다: ${c.text} ${c.where ?? ''}`); };
 
 test('맞는 예: 제대로 된 서기, 걷기, 공격은 모든 검사를 통과한다', async () => {
-  for (const m of [idle(), walk(), thrust()]) { const r = await check(m); assert.deepEqual(r.checks.filter(c => !c.pass).map(c => `${c.id} ${c.text} ${c.where}`), [], m.name); assert.equal(r.result, 'pass'); }
+  for (const m of [idle(), walk(), thrust()]) { const r = await check(m); assert.deepEqual(r.checks.filter(c => !c.pass && c.id !== '차4').map(c => `${c.id} ${c.text} ${c.where}`), [], m.name); assert.equal(r.result, 'look', '앞뒤는 늘 그림을 보고 답한다'); assert.equal(resultOf(r.checks.filter(c => c.id !== '차4')), 'pass'); }
 });
 
 test('마3 먼 길로 도는 키: 170도에서 -170도로 적힌 팔은 경고, 한 바퀴 돈다고 적은 것은 봐준다', async () => {
@@ -80,6 +80,12 @@ test('바2 말없이 잘라 낸 각도: 리그가 못 하는 자세는 얼마를
   const slip = fixes(await check(motion('slide', 30, { 'ankle_R.x': f => 0.35 * Math.sin(f / 4) }, { plant: { R: [[0, 30]], L: [[0, 30]] } }))); assert.equal(slip[0].grade, 'warn'); assert.match(slip[0].text, /밀리던/); const sunk = fixes(await check(motion('sunk', 20, { 'hip.y': 0.15, 'ankle_R.y': 0.15, 'ankle_L.y': 0.15 }))); assert.equal(sunk[0].pass, false); assert.match(sunk[0].text, /묻힌 발을/); assert.deepEqual(fixes(await check(idle())), []);
   // 받은 동작을 모르면 모른다고 적는다.
   const { cx } = await setup(), only = checkClip(cx, (await fit(idle())).clip); assert.equal(line(only, '바2').skipped, true); assert.match(line(only, '바2').text, /재지 못함/);
+});
+
+test('다9 리그가 확인한 범위 밖으로 그린 각도는 불합격, 범위 안은 통과', async () => {
+  const { d } = await setup(), top = d.rig.limits.foot_R![1], foot = (over: number) => spoil(idle(), c => every(c, 'foot_R', () => top + over)); caught(await foot(10), '다9', 'error'); assert.match(line(await foot(10), '다9').where!, /foot_R/); fine(await foot(-1), '다9'); caught(await foot(1), '다9', 'error');
+  // 맞추기는 어떤 동작이든 범위 안으로 담는다.
+  fine(await check(motion('wild', 12, { arm_R_up: f => 80 + f * 25, foot_R: 70, foot_L: -60, head: 80 })), '다9');
 });
 
 test('바3 거꾸로 꺾인 팔꿈치와 무릎: 불합격이고 적어도 봐주지 않는다. 5도 젖혀진 다리는 통과, 때리는 팔은 묻는다', async () => {
@@ -185,7 +191,7 @@ test('아1 멈춘 자세의 무게중심: 발끝보다 앞으로 나간 몸은 �
 
 test('아3 까닭 없이 뜬 몸: 때리는 내내 두 발이 떠 있으면 경고, 뛰는 공격이라고 적으면 봐주고 목록에 남는다', async () => {
   const float = (allow?: Motion['allow']): Motion => { const t = thrust(); return { ...t, ch: { ...t.ch, 'hip.y': new Array(19).fill(-0.2), 'ankle_R.y': new Array(19).fill(-0.2), 'ankle_L.y': new Array(19).fill(-0.2) }, ...(allow ? { allow } : {}) }; };
-  const r = await check(float()); caught(r, '아3', 'warn'); assert.equal(r.result, 'look'); const ok = await check(float([{ rule: 'float', why: '점프 공격' }])); assert.equal(line(ok, '아3').allowed, '점프 공격'); assert.equal(line(ok, '아3').pass, false, '봐준 것도 벗어난 것으로 남는다'); assert.equal(ok.result, 'pass');
+  const r = await check(float()); caught(r, '아3', 'warn'); assert.equal(r.result, 'look'); const ok = await check(float([{ rule: 'float', why: '점프 공격' }])); assert.equal(line(ok, '아3').allowed, '점프 공격'); assert.equal(line(ok, '아3').pass, false, '봐준 것도 벗어난 것으로 남는다'); assert.deepEqual(openLines(ok.checks).map(c => c.id), ['차4']);
   const brief = (n: number, up: number) => spoil(idle(30, false), hop(n, up)); fine(await brief(4, 0.05), '아3'); caught(await brief(7, 0.05), '아3', 'warn'); fine(await brief(20, 0.006), '아3');
 });
 
@@ -266,6 +272,10 @@ test('차3 손에 쥔 무기: 손이 아니라 아래팔을 따라다니거나 �
   const apart = await clip(other('hand_R', cx.H * 0.2)); caught(apart, '차3', 'warn'); assert.match(line(apart, '차3').text, /벗어남/);
 });
 
+test('차4 팔이나 무기가 몸과 가장 많이 겹치는 순간을 동작마다 하나 고른다', async () => {
+  const over = await check(motion('cross', 20, { arm_R_up: f => (f === 12 ? 60 : 170), arm_R_lo: f => (f === 12 ? -40 : 170), arm_L_up: 10, arm_L_lo: 0, weapon_R: 90 })), c = over.checks.find(q => q.id === '차4')!; assert.equal(c.grade, 'ask'); assert.equal(c.where, '12프레임', c.text); assert.ok(c.value > 0.05); assert.equal((await check(idle())).checks.filter(q => q.id === '차4').length, 1);
+});
+
 test('차4와 답: 그림을 보고 답하지 않으면 합격이 아니다. 오류는 답으로 넘길 수 없고, 동작이 바뀌면 옛 답은 쓰이지 않는다', async () => {
   const { d, cx } = await setup(), fits = [idle(), thrust()].map(m => d.fitter.fit(m)), clips = fits.map(f => f.clip), set = checkMotions(cx, fits); assert.ok(set.motions.every(m => m.checks.some(c => c.id === '차4' && c.grade === 'ask' && !c.pass))); assert.equal(set.result, 'look');
   const looks = looksOf(set, clips, 'seal'); assert.deepEqual(looks.map(l => l.motion), ['idle', 'attack_1']); assert.equal(judge(set, looks).verdict, 'review'); const ok = Object.fromEntries(looks.map(l => [l.id, 'ok']));
@@ -276,9 +286,9 @@ test('차4와 답: 그림을 보고 답하지 않으면 합격이 아니다. 오
 
 test('기준표: 모든 검사와 기준에 설명이 있고, 출처 없는 기준은 불합격을 내지 않는다. 값은 여기 못 박는다', () => {
   const keys = Object.entries(L) as Array<[string, MotionLimit]>; for (const [k, v] of keys) { assert.ok(v.about && v.unit && v.rule && RULE_IDS.includes(v.rule), k); if (MOTION_RULES[v.rule!].grade === 'error' && !['atlas', 'fold'].includes(k)) assert.ok(v.source && v.source.length > 10, `${k}는 불합격을 가르니 출처가 있어야 한다`); }
-  for (const [k, v] of Object.entries(MOTION_MEASURES) as Array<[string, MotionLimit]>) assert.ok(v.about && v.unit, k); assert.deepEqual(RULE_IDS.filter(id => MOTION_RULES[id].grade === 'error'), ['마4', '바3', '사4', '라2', '자1']);
+  for (const [k, v] of Object.entries(MOTION_MEASURES) as Array<[string, MotionLimit]>) assert.ok(v.about && v.unit, k); assert.deepEqual(RULE_IDS.filter(id => MOTION_RULES[id].grade === 'error'), ['마4', '바3', '사4', '다9', '라2', '자1']);
   assert.deepEqual(Object.fromEntries(keys.map(([k, v]) => [k, +v.value.toFixed(6)])), {
-    turn: 180, exportShift: 1, exportFine: 0.000056, atlas: 0.2, elbowFlex: 166, kneeFlex: 164, hipFlex: 159, hipBack: 42, shoulderUp: 192, ankleUp: 48, ankleDown: 90, neck: 45, trunkFront: 90, trunkBack: 30, cut: 0.5, backWarn: 10, elbowBack: 22, kneeBack: 19, straightLeg: 115, wristFlex: 80, wristExt: 70,
+    turn: 180, exportShift: 1, exportFine: 0.000056, atlas: 0.2, elbowFlex: 166, kneeFlex: 164, hipFlex: 159, hipBack: 42, shoulderUp: 192, ankleUp: 48, ankleDown: 90, neck: 45, trunkFront: 90, trunkBack: 30, cut: 0.5, range: 0.5, backWarn: 10, elbowBack: 22, kneeBack: 19, straightLeg: 115, wristFlex: 80, wristExt: 70,
     flight: 0.06, armPhase: 90, slowWarn: 0.016, fastWarn: 0.028, slowBad: 0.029, fastBad: 0.115, soleGap: 0.003, soleSink: 0.003, floor: 0.02, floorSoft: 0.12, thighWalk: 60, thighRun: 90, bob: 0.01, uneven: 0.13, slideSpeed: 0.118, slideTotal: 0.0124, fixSlide: 0.12, fixHeight: 0.04, fixSlow: 0.65, fixFast: 1.15, foldBody: 0, fold: 0.02, lean: 0, float: 0.01, floatTime: 0.2, lieGap: 0.003,
     lengthWarn: 0.027, stretchBad: 0.069, shrinkBad: 0.197, jump: 30, jumpFast: 45, snap: 60, snapArm: 120, snapMove: 0.2, seam: 1.5, groundShift: 1, comeBack: 0.05, windup: 0.03, face: 0.3, grip: 1,
   });
