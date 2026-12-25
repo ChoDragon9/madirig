@@ -113,7 +113,7 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
     const onlyNone = is.options.length === 1;
     qs.push({
       id: `attach_${is.part}`, type: 'attach', blocking: true, show: 'debug/reference.webp', options: is.options, guess: is.guess ? { [is.part]: is.guess } : undefined, answered: false,
-      ask: `${is.part}: ${is.why} debug/reference.webp와 기준 그림을 보고, answers.json의 attach에 { "${is.part}": "붙는 곳" } 꼴로 적어 주세요. ${onlyNone ? '이 소품 없이 리깅하려면 none이라고 적어 주세요. 꼭 있어야 하는 소품이면 이 소품이 또렷이 보이는 기준 그림으로 다시 실행하세요.' : `고를 수 있는 곳: ${is.options.join(', ')}. none은 이 소품을 리그에서 빼라는 뜻이에요.`}${is.guess ? ` 도구의 어림은 ${is.guess}예요. 그림을 보지 않고 어림을 그대로 적지 마세요.` : ''}`,
+      ask: `${is.part}: ${is.why} debug/reference.webp와 기준 그림을 보고, answers.json의 attach에 { "${is.part}": "붙는 곳" } 꼴로 적어 주세요. ${onlyNone ? '이 소품 없이 리깅하려면 none이라고 적어 주세요. 꼭 있어야 하는 소품이면 이 소품이 또렷이 보이는 다른 기준 그림으로 바꿔 다시 실행하세요.' : `고를 수 있는 곳: ${is.options.join(', ')}. none은 이 소품을 리그에서 빼라는 뜻이에요.`}${is.guess ? ` 도구의 어림은 ${is.guess}예요. 그림을 보지 않고 어림을 그대로 적지 마세요.` : ''}`,
     });
   }
   if (place) for (const pl of place.placements) if (pl.source === 'heuristic' || pl.confidence < 0.62) {
@@ -186,7 +186,7 @@ export function backgroundHints(split: { key: [number, number, number] | null; m
 
 /** 확인 안 된 소품을 어떻게 풀지. 기준 그림에서 찾지 못한 소품은 붙는 곳을 적어도 놓을 자리를 알 수 없어서 none만 받는다. */
 const attachHow = (options: string[]): string => options.length === 1 && options[0] === 'none'
-  ? '붙는 곳을 적어도 놓을 자리를 알 수 없어요. 이 소품이 보이는 기준 그림을 주거나, answers.json의 attach에 none이라고 적어 빼 주세요.'
+  ? '붙는 곳을 적어도 놓을 자리를 알 수 없어요. 지금 준 기준 그림에는 이 소품이 또렷이 보이지 않아요. 이 소품이 보이는 다른 기준 그림으로 바꾸거나, answers.json의 attach에 none이라고 적어 빼 주세요.'
   : 'answers.json의 attach에 붙는 곳을 적으면 확인됨으로 바뀌어요.';
 
 export async function cmdRun(o: RunOptions): Promise<number> {

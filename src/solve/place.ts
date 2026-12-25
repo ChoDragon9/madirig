@@ -135,9 +135,9 @@ export function placeWithoutReference(a: Analysis): PlaceResult {
   const notes: PlaceResult['notes'] = [];
   for (const [part, shift, lift] of [['hair_front', 0, 0.06], ['hair_back', -0.03, 0.05]] as Array<[string, number, number]>) {
     const pl = hairHeuristic(a, part, shift, lift, 0.3);
-    if (pl) { placements.push(pl); notes.push({ code: 'REF_MATCH_WEAK', part, message: `${eunNeun(part)} 기준 그림 없이 머리 꼭대기에 맞춰 놓았어요. 자리가 어긋날 수 있어요.` }); }
+    if (pl) { placements.push(pl); notes.push({ code: 'REF_MATCH_WEAK', part, message: `${eunNeun(part)} 기준 그림과 견주지 못해 머리 꼭대기에 맞춰 놓았어요. 자리가 어긋날 수 있어요.` }); }
   }
-  for (const [name, info] of a.parts) if (info.named.role === 'prop' && info.named.name === name) notes.push({ code: 'PROP_UNPLACED', part: name, message: `${eunNeun(name)} 기준 그림이 없어 자리를 찾지 못해 리그에서 뺐어요.` });
+  for (const [name, info] of a.parts) if (info.named.role === 'prop' && info.named.name === name) notes.push({ code: 'PROP_UNPLACED', part: name, message: `${eunNeun(name)} 몸통이 없어 기준 그림과 견주지 못해 자리를 찾지 못했고, 리그에서 뺐어요.` });
   return { placements, scaleHints: null, refCentres: {}, matches: {}, found: {}, layerConflicts: [], notes, attachIssues: [] };
 }
 

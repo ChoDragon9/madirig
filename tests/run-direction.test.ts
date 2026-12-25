@@ -117,6 +117,7 @@ test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합�
   assert.ok(a.report!.candidates[0].global.some(g => g.key === 'attach' && !g.pass));
   // 기준 그림에서 못 찾은 소품은 붙는 곳을 적어도 놓을 수 없으므로, 된다고 안내하지 않는다.
   const said = await readFile(join(a.dir, 'REPORT.md'), 'utf8');
+  assert.doesNotMatch(said, /기준 그림을 주거나/);
   assert.match(said, /놓을 자리를 알 수 없어요.*none/); assert.doesNotMatch(said, /붙는 곳을 적으면 확인됨/);
   // 같은 보고서의 고치는 법도 반대로 말하지 않는다: 고를 곳이 none뿐인 소품에는 붙는 곳을 적으라고만 하지 않는다.
   assert.match(said, /고를 수 있는 곳이 none뿐인 소품은 붙는 곳을 적어도 놓을 수 없/); assert.doesNotMatch(said, /적으세요\. 붙는 곳은 head/);
@@ -146,6 +147,9 @@ test('소품 붙일 곳: 가리지 못한 소품이 있으면 답 없이는 합�
   assert.equal(both.code, EXIT.NEEDS_INPUT);
   assert.equal(both.out.reason, 'ANATOMY_CHECK_NEEDED');
   assert.equal(both.out.attach?.[0].part, 'stick');
+  const bothAsk = (JSON.parse(await readFile(join(both.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; ask: string }> }).questions.find(x => x.id === 'attach_stick')!.ask;
+  // 기준 그림을 이미 줬으니 "기준 그림을 주세요"가 아니라 다른 그림으로 바꾸라고 한다.
+  assert.match(bothAsk, /다른 기준 그림으로 바꿔/);
   assert.match(both.out.message ?? '', /소품을 붙일 곳 1건\(stick\)도 같은 questions\.json에 있어요/);
   const bq = JSON.parse(await readFile(join(both.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean }> };
   assert.ok(bq.questions.some(x => x.id === 'attach_stick' && x.blocking) && bq.questions.some(x => /^look_나5_arm_R_/.test(x.id) && x.blocking), '소품 질문과 방향 질문이 한 파일에 있다');
