@@ -178,6 +178,7 @@ out/<이름>/
 | `check <rig.json> [--answers]` | 리그 파일의 뼈, 숫자, 웨이트, 굽힌 메시, 검사한 각도, 가만히 세운 그림을 검사. 이음매는 `run`에서만 재므로, `run`이 적어 둔 판정이 더 나쁘면 그것을 따름 |
 | `preview <rig.json> [--out 파일.webp] [--poses 파일.webp]` | 리그 파일에서 미리보기를 다시 만듦 |
 | `export <rig.json> --format joints\|bones` | 관절 자리(입력 그림 px)나 뼈 위치를 JSON으로 |
+| `quad <네발동작.json> [--answers 답.json]` | 네발 동물(개, 고양이, 말)의 옆모습 동작 검사. 리깅은 아직 못 함 (`docs/QUAD.md`) |
 | `doctor` | 실행 환경 점검 |
 | `schema [rig\|report\|answers\|setup\|motion\|character\|exit_codes]` | 파일 형식 설명 |
 | `explain <문제 코드>` | 문제 코드의 뜻과 고치는 법 |

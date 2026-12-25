@@ -14,6 +14,7 @@ import { cmdMotionImport, cmdMotionList } from './motion.js';
 import { SCHEMAS } from './schema.js';
 import { cmdBundle } from './bundle.js';
 import { cmdOverview } from './overview.js';
+import { cmdQuad } from './quad.js';
 
 export const EXIT = { OK: 0, ERROR: 1, BELOW: 2, NEEDS_INPUT: 3, BLOCKED: 4, REVIEW: 5, UNJUDGED: 6 } as const;
 
@@ -56,6 +57,7 @@ const HELP = `madirig <명령> [옵션]
       --axis는 손목에서 손끝으로 가는 방향 (0 오른쪽, 90 아래, 270 위). 없으면 윤곽에서 찾는다
   split <파츠 이미지> [--out 폴더]      파츠만 나누고 번호 그림을 낸다
   check <rig.json> [--answers 답.json]  리그 파일의 뼈, 숫자, 웨이트, 굽힌 메시, 검사한 각도, 가만히 세운 그림을 검사한다
+  quad <네발동작.json> [--answers 답.json]  네발 동물(개, 고양이, 말, 옆모습) 동작을 검사한다. 리깅은 하지 않는다 (형식은 docs/QUAD.md)
   preview <rig.json> [--out 파일.webp] [--poses 파일.webp]  리그의 동작 미리보기를 만든다
   export <rig.json> --format joints|bones  관절 자리(입력 그림 px)나 뼈 위치를 내보낸다
   doctor                                실행 환경을 점검한다
@@ -151,6 +153,11 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdHandside(args.positional[0], need(args.options, 'axis'));
       case 'check':
         return await cmdCheck(args.positional[0], str(args.options.answers));
+      case 'quad':
+        onlyOptions(args.options, ['answers']);
+        if (args.options.answers === true) throw new Error('--answers에 값을 주세요.');
+        if (args.positional.length > 1) throw new Error('quad는 한 번에 파일 하나만 검사해요.');
+        return await cmdQuad(args.positional[0], str(args.options.answers));
       case 'preview':
         return await cmdPreview(args.positional[0], str(args.options.out), str(args.options.poses), need(args.options, 'width') ?? 340, need(args.options, 'height') ?? 440);
       case 'export':
