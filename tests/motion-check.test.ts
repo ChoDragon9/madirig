@@ -12,6 +12,8 @@ import { judge, looksOf } from '../src/motion/look.js';
 import { ALLOWS, MOTION_LIMITS as L, MOTION_MEASURES, MOTION_RULES, MotionLimit, RuleId, RULE_IDS, validateAllow } from '../src/motion/rules.js';
 import { Motion, validateMotion } from '../src/motion/format.js';
 import { FitResult } from '../src/motion/fit.js';
+import { STYLES } from '../src/motion/library.js';
+import { styleMotions } from '../src/cli/animate.js';
 
 let ready: Promise<{ d: Dressed; cx: CheckContext }> | null = null;
 const context = (d: Dressed): CheckContext => checkContext(d.rig, new Character(packCharacter('puppet', d.rig, [], d.images, 320, 'puppet.webp').data), d.solids, d.images, d.fitter.ground);
@@ -32,6 +34,12 @@ const fine = (r: MotionReport, id: RuleId): void => { const c = line(r, id); ass
 
 test('맞는 예: 제대로 된 서기, 걷기, 공격은 모든 검사를 통과한다', async () => {
   for (const m of [idle(), walk(), thrust()]) { const r = await check(m); assert.deepEqual(r.checks.filter(c => !c.pass && c.id !== '차4').map(c => `${c.id} ${c.text} ${c.where}`), [], m.name); assert.equal(r.result, 'look', '앞뒤는 늘 그림을 보고 답한다'); assert.equal(resultOf(r.checks.filter(c => c.id !== '차4')), 'pass'); }
+});
+
+test('맞는 예: 함께 넣어 둔 기본 동작은 어느 것도 오류로 막히지 않는다', async () => {
+  const bad: string[] = []; let n = 0;
+  for (const style of Object.keys(STYLES)) for (const m of await styleMotions(style)) { n++; const r = await check(m); for (const c of r.checks) if (!c.pass && c.grade === 'error' && !c.allowed) bad.push(`${style} ${m.name}: ${c.id} ${c.text} ${c.where ?? ''}`); }
+  assert.ok(n >= 19 * 11, `${n}개`); assert.deepEqual(bad, []);
 });
 
 test('마3 먼 길로 도는 키: 170도에서 -170도로 적힌 팔은 경고, 한 바퀴 돈다고 적은 것은 봐준다', async () => {
@@ -84,6 +92,8 @@ test('바2 말없이 잘라 낸 각도: 리그가 못 하는 자세는 얼마를
 
 test('다9 리그가 확인한 범위 밖으로 그린 각도는 불합격, 범위 안은 통과', async () => {
   const { d } = await setup(), top = d.rig.limits.foot_R![1], foot = (over: number) => spoil(idle(), c => every(c, 'foot_R', () => top + over)); caught(await foot(10), '다9', 'error'); assert.match(line(await foot(10), '다9').where!, /foot_R/); fine(await foot(-1), '다9'); caught(await foot(1), '다9', 'error');
+  // 골반이 도는 것은 몸 전체가 눕는 것이라 막지 않는다.
+  fine(await check(motion('down', 12, { hip: 85 }, { hold: true })), '다9');
   // 맞추기는 어떤 동작이든 범위 안으로 담는다.
   fine(await check(motion('wild', 12, { arm_R_up: f => 80 + f * 25, foot_R: 70, foot_L: -60, head: 80 })), '다9');
 });

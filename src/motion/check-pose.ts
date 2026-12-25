@@ -40,7 +40,8 @@ export function checkPose(cx: CheckContext, p: Probe, out: Lines, fit?: Fitted):
     if (say.length) out.put('바2', !bad, bad ? 'warn' : 'info', high, `맞추면서 고친 양: ${say.join(', ')}`, bad ? ['fixSlide', 'fixHeight', 'fixSlow', 'fixFast'] : [], bad ? q.at : '');
   }
   // 다9: 리그가 이음매와 굽힘을 확인한 범위 안에서만 그렸는지. 발목처럼 조금만 더 쓰자고 봐주면, 아무도 본 적 없는 모양이 게임에 나간다.
-  let far = { v: 0, where: '' }; for (const [b, l] of Object.entries(cx.rig.limits)) p.clip.rot[b]?.forEach((q, f) => { const d = normDeg(q), v = Math.max(l[0] - d, d - l[1]); if (v > far.v) far = { v, where: `${b} ${f}프레임` }; });
+  // 골반은 몸 전체를 돌리는 것이라 이음매가 벌어지지 않는다. 누운 몸과 공중제비를 막지 않게 뺀다.
+  let far = { v: 0, where: '' }; for (const [b, l] of Object.entries(cx.rig.limits)) if (b !== 'hip') p.clip.rot[b]?.forEach((q, f) => { const d = normDeg(q), v = Math.max(l[0] - d, d - l[1]); if (v > far.v) far = { v, where: `${b} ${f}프레임` }; });
   out.put('다9', far.v <= L.range.value, 'error', far.v, far.v <= L.range.value ? '모두 리그가 확인한 관절 범위 안' : `리그가 확인한 범위보다 ${far.v.toFixed(0)}도 더 돌아감`, ['range'], far.v > L.range.value ? far.where : '');
   // 바3: 거꾸로 꺾인 팔꿈치와 무릎. 때리는 동작의 팔꿈치는 옆으로 벌린 것일 수 있어 묻는다.
   const hit = strikes(p), back = (j: 'elbow' | 'knee') => scan((a, k) => -a[k], k => k.startsWith(j)), e = back('elbow'), k = back('knee');
