@@ -118,6 +118,13 @@ export interface PlayOptions {
   onEnd?: (clip: string) => void;
 }
 
+/** 끝이 바닥 아래로 내려가면 바닥에 눕힌 각도, 아니면 그대로. 흔들림의 폭은 절반까지만 더 넘긴다: 더 넘기면 넓은 천의 한쪽만 꺾여 접힌다. */
+function onFloor(s: RigSpring, len: number, y: number, th: number, goal: number): number {
+  if (s.hang || Math.sin(th * RAD) <= 0 || y + len * Math.sin(th * RAD) <= 0) return th;
+  const a = Math.asin(Math.max(0, Math.min(1, -y / len))) / RAD, side = Math.cos(th * RAD) >= 0 ? a : 180 - a;
+  return Math.max(goal - s.limit * 1.5, Math.min(goal + s.limit * 1.5, th + normDeg(side - th)));
+}
+
 interface Track { clip: RigClip; time: number; speed: number; loop: boolean; ended: boolean; then?: string; onEnd?: (clip: string) => void }
 
 export class Actor {
@@ -152,6 +159,10 @@ export class Actor {
   private readonly wa: Float64Array;
   private readonly theta: Float64Array;
   private readonly omega: Float64Array;
+  /** 앞 화면에서 흔들리는 뼈가 향하던 제자리 각도. */
+  private readonly aim: Float64Array;
+  /** 이번 화면 동안 동작이 실제로 나아간 빠르기 (리그 px/초). 모르면 null. */
+  private went: number | null = null;
   private readonly springOf: Int16Array;
   private readonly springs: RigSpring[];
   private readonly restLocal: Float64Array;
@@ -174,7 +185,7 @@ export class Actor {
     const bones = ch.rig.bones, n = this.n = bones.length, index = ch.player.index;
     this.pose = new Float32Array(n * 3); this.fromPose = new Float32Array(n * 3);
     this.wm = new Float64Array(n * 6); this.wa = new Float64Array(n);
-    this.theta = new Float64Array(n); this.omega = new Float64Array(n);
+    this.theta = new Float64Array(n); this.omega = new Float64Array(n); this.aim = new Float64Array(n);
     this.springOf = new Int16Array(n).fill(-1);
     this.springs = (ch.rig.springs ?? []).filter(s => s.bones.every(b => index.has(b)));
     this.springs.forEach((s, k) => s.bones.forEach(b => { this.springOf[index.get(b)!] = k; }));
@@ -221,6 +232,8 @@ export class Actor {
     const fade = o.fade ?? 0.12;
     this.fromPose.set(this.pose); this.fromSink = this.sink();
     this.fade = this.fadeDur = this.track && fade > 0 ? fade : 0;
+    // 처음 시작하는 동작이면 천을 그 동작의 첫 자세에서 시작한다. 기본 자세에 두면 몸이 가만히 있어도 천이 저절로 흔들린다.
+    if (!this.track) this.springReady = false;
     this.track = { clip, time: (o.from ?? 0) / clip.fps, speed: o.speed ?? 1, loop, ended: false, then: o.then, onEnd: o.onEnd };
     this.fire(this.track, (o.from ?? 0) - 1e-6, o.from ?? 0);
     this.refresh(0);
@@ -234,6 +247,7 @@ export class Actor {
     if (t) {
       const c = t.clip, dur = clipLength(c), before = t.time;
       t.time += dt * t.speed;
+      if (dt > 0 && c.path && !c.speed && !t.loop) this.went = (clipPath(c, Math.min(dur, t.time) * c.fps) - clipPath(c, before * c.fps)) / dt;
       if (this.rootMotion && !t.ended) { const go = c.speed ? c.speed * t.speed * dt : clipPath(c, Math.min(dur, t.time) * c.fps) - clipPath(c, before * c.fps); this.x += go * this.scale * (this.flip ? -1 : 1); }
       if (t.loop) {
         // 여러 바퀴를 건너뛰어도 이벤트가 빠지지 않게 한 바퀴씩 센다.
@@ -250,7 +264,7 @@ export class Actor {
       } else t.time = dur;
     }
     if (this.fade > 0) this.fade = Math.max(0, this.fade - dt);
-    this.refresh(dt);
+    this.refresh(dt); this.went = null;
     return this;
   }
 
@@ -270,6 +284,12 @@ export class Actor {
     const o = i * 6, W = this.wm, s = this.scale, d = this.flip ? -1 : 1;
     const a = this.wa[i];
     return { x: this.x + (W[o] * along + W[o + 4]) * s * d, y: this.y + (W[o + 1] * along + W[o + 5]) * s, angle: this.flip ? normDeg(180 - a) : normDeg(a) };
+  }
+  /** 흔들리는 뼈의 지금 각도(도)와 도는 빠르기(도/초). 천이 멈췄는지 볼 때 쓴다. */
+  swing(name: string): { angle: number; speed: number } {
+    const i = this.character.player.index.get(name);
+    if (i === undefined) throw new Error(`뼈 ${name}가 없어요.`);
+    return { angle: this.theta[i], speed: this.omega[i] };
   }
   /** 무기 끝의 화면 자리. */
   weaponTip(hand: 'R' | 'L' = 'R'): { x: number; y: number; angle: number } | null {
@@ -368,7 +388,7 @@ export class Actor {
       const lim = rigHeight(rig) * 6; // 순간 이동은 바람으로 치지 않는다.
       if (Math.abs(vx) > lim || Math.abs(vy) > lim) { vx = 0; vy = 0; }
       const t = this.track;
-      if (Math.abs(vx) < 1 && t) vx = this.pace(t);
+      if (Math.abs(vx) < 1 && t) vx = this.went ?? this.pace(t);
     }
     this.lastX = this.x; this.lastY = this.y;
     const settle = !this.springReady;
@@ -388,29 +408,28 @@ export class Actor {
         for (const q of this.pushIdx[k]) { const v = normDeg(P[q * 3]); e = s.push.dir < 0 ? Math.min(e, v) : Math.max(e, v); }
         goal += e * s.push.share;
       }
-      if (settle) { this.theta[i] = goal; this.omega[i] = 0; }
+      const o = i * 6, q = p * 6;
+      const hx = p < 0 ? lx : W[q] * lx + W[q + 2] * ly + W[q + 4], hy = p < 0 ? ly : W[q + 1] * lx + W[q + 3] * ly + W[q + 5];
+      if (settle) { this.aim[i] = goal; this.theta[i] = onFloor(s, b.len, hy, goal, goal); this.omega[i] = 0; }
       else if (dt > 0) {
-        const o = i * 6, q = p * 6;
-        const hx = p < 0 ? lx : W[q] * lx + W[q + 2] * ly + W[q + 4], hy = p < 0 ? ly : W[q + 1] * lx + W[q + 3] * ly + W[q + 5];
         const L = Math.max(8, b.len), pvx = (hx - W[o + 4]) / dt + vx, pvy = (hy - W[o + 5]) / dt + vy;
         const w = 2 * Math.PI * s.freq, w2 = w * w, c = 2 * s.damp * w;
         // 각도는 goal 가까이로 펴 둔다.
         let th = goal + normDeg(this.theta[i] - goal), om = this.omega[i];
-        const steps = Math.min(12, Math.max(1, Math.ceil(dt * 120))), h = Math.min(dt, 0.1) / steps;
+        const steps = Math.min(12, Math.max(1, Math.ceil(dt * 120 - 1e-6))), h = Math.min(dt, 0.1) / steps, turn = normDeg(goal - this.aim[i]);
         for (let j = 0; j < steps; j++) {
-          const r = th * RAD;
+          // 몸이 돈 만큼을 화면 사이에 고르게 나눠 따라간다. 한 번에 넘기면 화면이 느릴수록 천이 앞서 나가, 30fps와 60fps가 다르게 흔들린다.
+          const r = th * RAD, g = goal - turn * (1 - (j + 1) / steps);
           // 앞으로 가면 뒤로 밀린다: 맞바람을 뼈에 직각인 쪽으로만 받는다.
           const wind = s.drag * (Math.cos(r) * -pvy - Math.sin(r) * -pvx) / L / RAD;
-          om += (w2 * (goal - th) - c * om + wind * w) * h;
+          om += (w2 * (g - th) - c * om + wind * w) * h;
           th += om * h;
+          const low = g - s.limit, high = g + s.limit;
+          if (th < low) { th = low; if (om < 0) om = 0; } else if (th > high) { th = high; if (om > 0) om = 0; }
+          const laid = onFloor(s, b.len, hy + (W[o + 5] - hy) * (1 - (j + 1) / steps), th, g);
+          if (laid !== th) { th = laid; om = 0; }
         }
-        const low = goal - s.limit, high = goal + s.limit;
-        if (th < low) { th = low; if (om < 0) om = 0; } else if (th > high) { th = high; if (om > 0) om = 0; }
-        // 끝이 바닥 아래로 내려가면 바닥에 눕힌다. 흔들림의 폭은 절반까지만 더 넘긴다: 더 넘기면 넓은 천의 한쪽만 꺾여 접힌다.
-        if (!s.hang && hy + b.len * Math.sin(th * RAD) > 0 && Math.sin(th * RAD) > 0) {
-          const a = Math.asin(Math.max(0, Math.min(1, -hy / b.len))) / RAD, side = Math.cos(th * RAD) >= 0 ? a : 180 - a;
-          th = Math.max(low - s.limit * 0.5, Math.min(high + s.limit * 0.5, th + normDeg(side - th))); om = 0;
-        }
+        this.aim[i] = goal;
         this.theta[i] = th; this.omega[i] = om;
       }
       this.setBone(i, p, lx, ly, this.theta[i] - pa);

@@ -7,7 +7,7 @@ import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
 import { GAIT2_LIMITS, GAIT2_RULES } from './rules-later-gait.js';
 import { ACT2_LIMITS, ACT2_RULES } from './rules-later-act.js';
 import { FACE_LIMITS, FACE_RULES } from './rules-face.js';
-import { CLOTH_LIMITS, CLOTH_RULES } from './rules-cloth.js';
+import { CLOTH_LIMITS, CLOTH_MEASURES, CLOTH_RULES } from './rules-cloth.js';
 /** 틀렸을 때 어떻게 하는지. 리그 검사와 같은 등급을 쓴다: error 불합격, warn과 ask 그림을 보고 답해야 합격, info 숫자만 적기. */
 export type { Grade };
 export const GRADE_NAMES = GRADE_KO;
@@ -164,6 +164,7 @@ export const MOTION_MEASURES = {
   runSplit: { value: 2.6, unit: '다리 길이/초', about: '이보다 빠르면 달리기로 본다' },
   armSwing: { value: 3, unit: '도', about: '팔이 이보다 적게 흔들리면 엇갈림을 판정하지 않는다' },
   strikeMove: { value: 0.04, unit: '키', about: '때리는 순간 세 프레임 동안 이만큼 움직인 손과 무기만 준비 동작을 잰다' },
+  ...CLOTH_MEASURES,
 } as const satisfies Record<string, MotionLimit>;
 
 /** 검사한 결과 한 줄. */

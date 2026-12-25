@@ -60,6 +60,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 붙인 소품이 몸에 닿는지 (`src/solve/contact.ts`) | `tests/contact.test.ts` |
 | 보고서에서 문제와 알림을 나누기 (`src/cli/report.ts`의 `lineProblems()`) | `tests/report.test.ts` |
 | 얼굴 검사 표1~표14: 표정, 눈 깜빡임, 입 모양, 소리와 입 (`src/motion/check-face.ts`, `face-parts.ts`, `rules-face.ts`), 얼굴 파츠를 머리에 놓고 갈아 끼우기 (`extras.ts`의 `faceSlots()`) | `tests/face.test.ts` (얼굴은 테스트 안에서 도형으로 그림) |
+| 천과 머리카락 검사(천1~천12: `src/motion/check-cloth.ts`, `rules-cloth.ts`), 재생기의 흔들림 계산이 화면 빠르기에 따라 달라지지 않는지 (`src/player/actor.ts`) | `tests/cloth.test.ts` |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |
 
 - 파일 이름은 `tests/*.test.ts`여야 `npm test`가 찾아요. 여러 테스트가 같이 쓰는 코드는 `tests/helpers/`에 둬요.

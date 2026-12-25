@@ -13,6 +13,7 @@ export const SCHEMAS: Record<string, unknown> = {
       ik: '[{name, bones:[위 뼈, 아래 뼈], end(끝 뼈), bend(+1이면 아래 뼈가 시계 방향으로 굽음)}]',
       limits: '{뼈 이름: [최소, 최대]} 기본 자세에서 돌 수 있는 범위(도)',
       joints: '[{name, bone, x, y, kind: "rigid"|"mesh", parentPart, childPart, width}] 검수한 관절 자리',
+      bodies: '없어도 됨. [{bone, from:[x, y], to?:[x, y], r, springs?:[줄 이름]}] 천이 뚫으면 안 되는 몸 모양(원이나 캡슐, 기본 자세의 좌표). 적어 두어야 천이 몸을 뚫는지(천8) 잰다. 줄 이름은 animate가 붙이는 이름(망토는 cape_F, cape_B)',
       source: '{image, sha256, size, reference?} 입력 그림',
       meta: '{tool, version, candidate, score, pass, verdict, checked(뼈마다 검사한 각도), screen_height, variant, scale, blend, summary, sheet_joints, anatomy, attach}. sheet_joints는 파츠별 관절 자리(입력 그림 px), anatomy는 손과 팔 사전 검수의 결과("pass"여야 동작을 입힌다), attach는 답 파일에서 소품이 붙는 곳',
     },

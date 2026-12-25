@@ -59,6 +59,9 @@ export interface RigSpring {
   push?: { bones: string[]; share: number; dir: 1 | -1 };
 }
 
+/** 천이 뚫으면 안 되는 몸 모양: 원, 또는 두 점을 잇는 캡슐. 자리는 기본 자세의 좌표이고 bone을 따라 움직인다. 검사(천8)에만 쓰고 재생기는 막지 않는다. */
+export interface RigBody { bone: string; from: [number, number]; to?: [number, number]; r: number; /** 막을 줄의 이름 (springs의 name). 없으면 모든 줄. */ springs?: string[] }
+
 /** 손에 쥔 무기. */
 export interface RigWeapon { part: string; bone: string; hand: 'R' | 'L'; /** 쥔 자리에서 끝까지의 길이. */ reach: number }
 
@@ -102,6 +105,7 @@ export interface Rig {
   limits: Record<string, [number, number]>;
   joints: RigJoint[];
   springs?: RigSpring[];
+  bodies?: RigBody[];
   weapons?: RigWeapon[];
   /** 갈아 끼울 수 있는 표정 이름. */
   faces?: string[];
