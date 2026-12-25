@@ -57,6 +57,7 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 계속 시도와 안 고르기: 굽는 관절 옮기기, 점수 묶기, 서로 다른 안, 모자란 까닭, 다음에 할 일 (`src/solve/candidates.ts`) | `tests/candidates.test.ts` |
 | 몸 비율: 위아래 뼈, 좌우 길이, 발 높이, 등신, 기준 그림과 닮음의 기준값 (`src/solve/bodycheck.ts`) | `tests/bodycheck.test.ts` (값만 넣는 시험) |
 | 받은 그림 검사: 배경, 시트 끝, 큰 조각, 이름, 앞뒤 순서, 파츠 배율 (`src/core/received.ts`) | `tests/received.test.ts` |
+| 가장자리에 남은 배경색(가10), 관절을 가로지르는 선(다8) (`src/solve/edgeline.ts`) | `tests/edgeline.test.ts` |
 | 붙인 소품이 몸에 닿는지 (`src/solve/contact.ts`) | `tests/contact.test.ts` |
 | 보고서에서 문제와 알림을 나누기 (`src/cli/report.ts`의 `lineProblems()`) | `tests/report.test.ts` |
 | 얼굴 검사 표1~표14: 표정, 눈 깜빡임, 입 모양, 소리와 입 (`src/motion/check-face.ts`, `face-parts.ts`, `rules-face.ts`), 얼굴 파츠를 머리에 놓고 갈아 끼우기 (`extras.ts`의 `faceSlots()`) | `tests/face.test.ts` (얼굴은 테스트 안에서 도형으로 그림) |

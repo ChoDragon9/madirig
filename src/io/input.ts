@@ -21,6 +21,8 @@ export interface LoadedInput {
   hashPath: string;
   /** 폴더 입력에서 단색 배경을 지워 넣은(다시 받은) 파츠 이름. */
   replaced?: string[];
+  /** 그 파츠마다 지운 배경색 (가10). */
+  replacedKeys?: Record<string, [number, number, number]>;
 }
 
 async function exists(p: string): Promise<boolean> { try { await access(p); return true; } catch { return false; } }
@@ -59,7 +61,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
     for (const p of meta.parts ?? []) known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2 });
     sheetKey = meta.key ?? null;
   } catch { /* 없으면 그대로 */ }
-  const replaced: string[] = [], warnings: SplitResult['warnings'] = [];
+  const replaced: string[] = [], replacedKeys: Record<string, [number, number, number]> = {}, warnings: SplitResult['warnings'] = [];
   for (const f of files) {
     let r = await readRaster(join(dir, f));
     // 투명한 곳이 없는 그림은 단색 배경으로 보고 배경을 지운 뒤 가장 큰 조각을 쓴다.
@@ -78,6 +80,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
         if (Math.abs(k - 1) > 0.03) r = await resizeRaster(r, Math.max(8, Math.round(r.w * k)), Math.max(8, Math.round(r.h * k)));
       }
       replaced.push(basename(f, extname(f)));
+      if (sp.key) replacedKeys[basename(f, extname(f))] = sp.key;
     }
     let x0 = r.w, y0 = r.h, x1 = -1, y1 = -1, area = 0, sx = 0, sy = 0;
     for (let yy = 0; yy < r.h; yy++) for (let xx = 0; xx < r.w; xx++) if (r.data[(yy * r.w + xx) * 4 + 3] >= 128) {
@@ -109,5 +112,5 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   // 결과 폴더의 parts 폴더를 그대로 넣었으면 캐릭터 이름은 그 위 폴더 이름.
   const full = resolve(dir);
   const name = basename(full) === 'parts' ? basename(dirname(full)) : basename(full);
-  return { kind: 'folder', sheet, split, nameHints, name, autoRef, hashPath: join(dir, files[0]), replaced };
+  return { kind: 'folder', sheet, split, nameHints, name, autoRef, hashPath: join(dir, files[0]), replaced, replacedKeys };
 }

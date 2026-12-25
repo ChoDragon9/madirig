@@ -81,6 +81,10 @@ export interface PuppetOptions {
   background?: 'white' | 'gradient' | 'checker';
   /** 머리만 시트에 이 배율로 그린다 (기준 그림은 그대로). 목 아래 끝은 제자리에 둔다. */
   sheetHeadScale?: number;
+  /** 시트의 이 파츠들 가장자리에 배경색으로 물든 테를 남긴다 (망가뜨린 입력, 가10). 기준 그림은 깨끗하다. */
+  keyFringe?: PuppetPart[];
+  /** 앞쪽 팔의 팔꿈치 둘레에 폭 전체를 가로지르는 선을 긋는다 (망가뜨린 입력, 다8). 기준 그림에는 없다. */
+  elbowLine?: boolean;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
@@ -151,6 +155,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.whiteSleeves ? WHITE_CLOTH : opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, opts.whiteSleeves ? WHITE_CLOTH : SHIRT); }
     if (!first && opts.redFarArm) cap(x, 410, x + 3, 490, 52, RED);
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
+    if (first && opts.elbowLine) cap(x - 20, 530, x + 28, 530, 5, INK);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
   } else if ((name === 'hand_R' || name === 'hand_L') && opts.slimHands) {
     const x = first ? 740 : 860;
@@ -208,6 +213,16 @@ function flipInPlace(r: Raster, vertical: boolean): void {
     const sx = x0 + x1 - x, sy = vertical ? y0 + y1 - y : y;
     const d = (y * r.w + x) * 4, s = (sy * r.w + sx) * 4;
     r.data[d] = src[s]; r.data[d + 1] = src[s + 1]; r.data[d + 2] = src[s + 2]; r.data[d + 3] = src[s + 3];
+  }
+}
+
+/** 그려진 곳의 가장자리 d px를 배경색이 섞인 색으로 칠한다. */
+function dirtyEdge(r: Raster, d: number): void {
+  const src: Raster = { w: r.w, h: r.h, data: new Uint8ClampedArray(r.data) };
+  for (let y = d; y < r.h - d; y++) for (let x = d; x < r.w - d; x++) {
+    const i = (y * r.w + x) * 4; if (isKey(src, i)) continue;
+    let near = false; for (let dy = -d; dy <= d && !near; dy++) for (let dx = -d; dx <= d && !near; dx++) near = dx * dx + dy * dy <= d * d && isKey(src, i + (dy * r.w + dx) * 4);
+    if (near) { r.data[i] = 205; r.data[i + 1] = 50; r.data[i + 2] = 200; }
   }
 }
 
@@ -275,6 +290,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
     if (opts.mirror?.includes(name)) flipInPlace(part, false);
     // 두 팔은 시트에서 140 떨어져 있다.
     const to = opts.swapArms && /^arm_/.test(name) ? (name === 'arm_R' ? 140 : -140) : 0;
+    if (opts.keyFringe?.includes(name)) dirtyEdge(part, Math.round(7 * S));
     stamp(img, part, Math.round(to * S), 0);
   }
   // 세 번째 팔: 손 아래, 뒤쪽 다리 오른쪽의 빈 곳.

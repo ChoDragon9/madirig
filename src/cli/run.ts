@@ -578,6 +578,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
     namesOpen: openNames(names, answers).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined,
     refView: { ref: refRaster, found: place.found, score: Object.fromEntries(Object.entries(place.matches).map(([n, m]) => [n, m.score])) },
+    sheetKey: { key: split.key, own: input.replacedKeys },
     progress: m => log(`[solve] ${m}`),
   });
   const solved: SolveResult = solver.solve();

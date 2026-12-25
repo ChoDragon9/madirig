@@ -74,7 +74,7 @@ const HELP = `madirig <명령> [옵션]
 const RUN = ['out', 'name', 'ref', 'answers', 'no-ask', 'no-preview', 'no-vision', 'human-hand', 'max-refine', 'key-tolerance'];
 /** 명령마다 쓸 수 있는 옵션. motion은 하위 명령마다 달라서 따로 본다. */
 const OPTIONS: Record<string, string[]> = {
-  run: RUN, animate: [...RUN, 'style', 'setup', 'motions', 'only', 'candidate', 'height'], split: ['out'], check: ['answers'], preview: ['out', 'poses', 'width', 'height'], export: ['format'],
+  run: RUN, animate: [...RUN, 'style', 'setup', 'motions', 'only', 'candidate', 'height'], split: ['out'], check: ['answers'], quad: ['answers'], preview: ['out', 'poses', 'width', 'height'], export: ['format'],
   handside: ['axis'], bundle: ['out', 'candidate', 'motion'], overview: ['out'], doctor: [], explain: [], schema: [],
 };
 
@@ -154,8 +154,6 @@ export async function main(argv: string[]): Promise<number> {
       case 'check':
         return await cmdCheck(args.positional[0], str(args.options.answers));
       case 'quad':
-        onlyOptions(args.options, ['answers']);
-        if (args.options.answers === true) throw new Error('--answers에 값을 주세요.');
         if (args.positional.length > 1) throw new Error('quad는 한 번에 파일 하나만 검사해요.');
         return await cmdQuad(args.positional[0], str(args.options.answers));
       case 'preview':

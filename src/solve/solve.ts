@@ -12,6 +12,7 @@ import { measureStep, StepResult } from './seam.js';
 import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, sweep, flippedAt } from './meshcheck.js';
 import { restLine } from './restcheck.js';
 import { contactLines } from './contact.js';
+import { SheetKey, acrossLines, fringeLines } from './edgeline.js';
 import { LIKE_LIMIT, evenAnkles, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
@@ -161,6 +162,8 @@ export interface SolveOptions {
   refCentres?: Record<string, [number, number]>;
   /** 기준 그림과, 거기서 찾은 파츠의 변환(시트 → 기준 그림)과 맞은 점수. 색과 관절점을 견준다. */
   refView?: { ref: Raster; found: Record<string, Xf>; score: Record<string, number> };
+  /** 시트에서 지운 배경색 (가10). 없으면 모르는 것으로 친다. */
+  sheetKey?: SheetKey;
   progress?: (msg: string) => void;
   /** 받은 그림을 본 결과 줄 (가1, 2, 3, 5, 7). 어느 안에나 똑같이 들어간다. */
   received?: CheckLine[];
@@ -1002,6 +1005,7 @@ export class Solver {
       for (const r of todo) {
         const q = this.finish(r.variant, r.choice, assemble(this.opt.analysis, r.choice, this.opt.placements, this.opt.name), this.picksOf(r), 5);
         q.lines.push(restLine(q.built.rig, p => q.built.pieces.get(p.name)?.image), ...contactLines(q.built, this.opt.placements, n => this.opt.analysis.parts.get(n)?.named.role === 'prop', this.opt.joinedProps ?? {}, this.opt.seal)); this.rejudge(q); // 다10, 나17
+        q.lines.push(...fringeLines(q.built, this.opt.sheetKey ?? { key: null }, this.opt.seal), ...acrossLines(q.built, this.opt.refView, jointKo, this.opt.seal)); this.rejudge(q); // 가10, 다8
         rigs[rigs.indexOf(r)] = q; picked[picked.indexOf(r)] = q; done.add(q); left--;
       }
       const fresh = picked.filter(r => r.verdict !== 'fail').length < WANTED ? pickDistinct(rigs, rigSeparation) : picked;
