@@ -23,6 +23,7 @@ npm ci      # 처음 한 번. 설치하면서 빌드까지 해요
 npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌려요
 ```
 
+- 실제 그림은 저장소에 넣지 않아요. 저장소 밖 폴더에 두고 `npm run smoke -- <폴더>`로 돌려 봐요. 앞선 결과의 `smoke.json`을 `--expect`로 주면 달라진 캐릭터를 알려요.
 - 테스트 도구는 Node에 든 `node:test`와 `node:assert/strict`예요. 테스트용 라이브러리를 새로 넣지 않아요.
 - 테스트는 TypeScript로 쓰고, 빌드된 `dist/tests/`에서 돌아요. 그래서 타입 오류가 있으면 테스트가 시작되지 않아요.
 - 테스트 하나만 돌리려면: `npm run build && node --test --test-name-pattern="<이름 일부>" "dist/tests/**/*.test.js"`
@@ -59,6 +60,8 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 받은 그림 검사: 배경, 시트 끝, 큰 조각, 이름, 앞뒤 순서, 파츠 배율 (`src/core/received.ts`) | `tests/received.test.ts` |
 | 가장자리에 남은 배경색(가10), 관절을 가로지르는 선(다8) (`src/solve/edgeline.ts`) | `tests/edgeline.test.ts` |
 | 붙인 소품이 몸에 닿는지 (`src/solve/contact.ts`) | `tests/contact.test.ts` |
+| macOS와 Windows에서도 도는지: 실행 파일(`bin/`), 남기는 경로(`src/io/paths.ts`), 그림 파일을 잡아 두지 않기, 줄 끝(`.gitattributes`) | `tests/portable.test.ts` |
+| 저장소 밖의 실제 그림 점검 (`src/cli/smoke.ts`, `examples/smoke.mjs`) | `tests/smoke.test.ts` |
 | 보고서에서 문제와 알림을 나누기 (`src/cli/report.ts`의 `lineProblems()`) | `tests/report.test.ts` |
 | 얼굴 검사 표1~표14: 표정, 눈 깜빡임, 입 모양, 소리와 입 (`src/motion/check-face.ts`, `face-parts.ts`, `rules-face.ts`), 얼굴 파츠를 머리에 놓고 갈아 끼우기 (`extras.ts`의 `faceSlots()`) | `tests/face.test.ts` (얼굴은 테스트 안에서 도형으로 그림) |
 | 천과 머리카락 검사(천1~천12: `src/motion/check-cloth.ts`, `rules-cloth.ts`), 재생기의 흔들림 계산이 화면 빠르기에 따라 달라지지 않는지 (`src/player/actor.ts`) | `tests/cloth.test.ts` |

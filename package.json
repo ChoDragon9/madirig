@@ -16,6 +16,7 @@
     "prepare": "tsc -p .",
     "test": "tsc -p . && node --test --test-reporter=spec \"dist/tests/**/*.test.js\"",
     "typecheck": "tsc -p . --noEmit",
+    "smoke": "tsc -p . && node examples/smoke.mjs",
     "sample": "tsc -p . && node examples/make-sample.mjs"
   },
   "dependencies": {
