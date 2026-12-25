@@ -40,6 +40,13 @@ test('BVH 읽기: 앞으로 든 팔은 화면에서 오른쪽을 가리키고, �
   const th = (30 - 20) * D, sh = (30 - 20 - 40) * D; near(m.ch['ankle_L.x']![5], 42 * (Math.sin(th) + Math.sin(sh)) / 84, 0.02);
 });
 
+test('BVH 읽기: 거꾸로 꺾인 무릎은 다시 풀어 그려도 원래 각도를 적어 두어 불합격이 되고, 굽힌 무릎과 앞으로 든 다리의 무릎은 통과한다', async () => {
+  const d = await dressed(), cx = checkContext(d.rig, new Character(packCharacter('p', d.rig, [], d.images, 256, 'p.webp').data), d.solids, d.images, d.fitter.ground), look = (s: Swing) => { const m = from(makeBvh(Array.from({ length: 12 }, () => ({ s }))), { loop: false }), r = d.fitter.fit(m); assert.deepEqual(validateMotion(m), []); return { m, c: checkClip(cx, r.clip, r).checks.find(c => c.id === '바3')! }; };
+  const bad = look({ kneeR: -30 }); near(bad.m.knee!.R![3], -30, 1.5); near(bad.m.knee!.L![3], 0, 1.5); assert.equal(bad.c.grade, 'error'); assert.equal(bad.c.pass, false); assert.match(bad.c.text, /받은 동작에서 무릎이 거꾸로 30도/);
+  const ok = look({ kneeR: 70, legR: 80, kneeL: 20 }); near(ok.m.knee!.R![3], 70, 2); near(ok.m.knee!.L![3], 20, 2); assert.equal(ok.c.pass, true, ok.c.text); assert.equal(look({ kneeR: -5 }).c.pass, true); assert.equal(look({ kneeR: -14 }).c.grade, 'warn');
+  // 몸이 옆을 보고 돌아도 굽힌 무릎은 굽힌 것이다.
+  const turned = look({ kneeR: 60, yaw: 70 }); assert.equal(turned.c.pass, true); near(turned.m.knee!.R![3], 60, 3);
+});
 test('BVH 읽기: 회전 순서, 이름의 빈칸, 틀린 파일을 다룬다', () => {
   const c = parseBvh('HIERARCHY ROOT a b { OFFSET 0 0 0 CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation JOINT c { OFFSET 0 10 0 CHANNELS 3 Zrotation Xrotation Yrotation End Site { OFFSET 0 5 0 } } } MOTION Frames: 2 Frame Time: 0.1 1 2 3 90 0 0 0 90 0  1 2 3 90 0 0 0 90 0', 'x');
   assert.deepEqual(c.joints.map(j => j.name), ['a b', 'c', 'c_end']); const p = c.at(0).map(v => v.map(q => Math.round(q * 1000) / 1000));

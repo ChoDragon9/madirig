@@ -5,6 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { drawCape, dressed, motion, puppetRig, thrust, walk } from './helpers/rigged.js';
 import { CHANNELS, Motion, MotionSet, SIDES, despike, norm, sampleChannel, swapArms, swapLegs, uncrossLegs, unwrap, validateMotion } from '../src/motion/format.js';
+import { motionsOf } from '../src/motion/library.js';
 import { motionFromRigkit, RigkitClip, RigkitRig } from '../src/motion/from-rigkit.js';
 import { Fitter, cutNear, easeSpikes } from '../src/motion/fit.js';
 import { addExtras, guessSoft } from '../src/motion/extras.js';
@@ -25,6 +26,10 @@ test('동작 형식: 틀린 파일은 까닭을 알려 준다', () => {
   assert.match(bad(m => { m.events = [{ f: 99, name: 'hit' }]; }), /이벤트/);
   assert.match(bad(m => { m.fps = 0; }), /fps/);
   assert.match(validateMotion(null).join(' '), /객체/);
+  assert.match(bad(m => { (m as { events: unknown }).events = null; }), /events는 목록/); assert.match(bad(m => { (m as { events: unknown }).events = [null]; }), /이벤트/); assert.match(bad(m => { (m as { plant: unknown }).plant = 3; }), /plant/);
+  assert.match(bad(m => { m.ch['hip.x']![4] = 1e300; }), /hip.x의 4프레임 값이 너무 커요/); assert.match(bad(m => { m.ch.chest![2] = 1e9; }), /도로 적어요/); assert.match(bad(m => { (m.ch.chest as unknown[])[2] = '3'; }), /숫자가 아닌/);
+  assert.match(bad(m => { (m as { stride: unknown }).stride = '1.2'; }), /stride는/); assert.match(bad(m => { m.stride = -1; }), /0보다/); assert.match(bad(m => { (m as { loop: unknown }).loop = 'yes'; }), /loop는/); assert.match(bad(m => { m.knee = { R: [1] }; }), /knee의 R/);
+  assert.throws(() => motionsOf([walk('a'), walk('b'), walk('a')], '내 파일'), /내 파일에 같은 이름의 동작이 둘 있어요: a/); assert.equal(motionsOf([walk('a'), walk('b')], 'x').length, 2);
 });
 
 test('동작 형식: 소수 프레임은 가까운 쪽으로 돌며 잇고, 도는 동작은 처음으로 이어진다', () => {
@@ -38,6 +43,7 @@ test('동작 형식: 소수 프레임은 가까운 쪽으로 돌며 잇고, 도�
 test('동작 형식: 팔과 다리의 앞뒤를 바꾸고, 가까운 발이 앞에 있는 묶음만 다리를 바꾼다', () => {
   const m = motion('idle', 2, { arm_R_up: 10, arm_L_up: 20, 'ankle_R.x': 0.3, 'ankle_L.x': -0.2 });
   assert.equal(swapArms(m).ch.arm_R_up![0], 20); assert.equal(swapArms(m).ch.weapon_L![0], -60); assert.equal(swapArms(m).ch.weapon_R, undefined); assert.equal(swapArms(m).ch['ankle_R.x']![0], 0.3);
+  assert.deepEqual(swapLegs({ ...m, knee: { R: [1, 2, 3], L: [4, 5, 6] } }).knee, { R: [4, 5, 6], L: [1, 2, 3] });
   assert.equal(uncrossLegs([m])[0].ch['ankle_R.x']![0], -0.2);
   assert.equal(uncrossLegs([swapLegs(m)])[0].ch['ankle_R.x']![0], -0.2);
 });
@@ -107,7 +113,7 @@ test('동작 입히기: 팔은 동작이 가리키는 방향을 보고, 관절�
   const at = (b: string): number => { const q = w[d.player.index.get(b)!]; return Math.atan2(q[1], q[0]) * 180 / Math.PI; };
   near(at('arm_R_up'), 40, 1); near(at('arm_R_lo'), 10, 1); near(at('weapon_R'), -20, 1, '무기는 손목과 나눠 돌아도 끝은 그 방향');
   const wild = d.fitter.fit(motion('wild', 12, { arm_R_up: f => 80 + f * 25, arm_R_lo: f => 60 - f * 30, head: 80 })).clip;
-  for (const [b, v] of Object.entries(wild.rot)) { const l = d.rig.limits[b]; if (l && !b.startsWith('foot_')) for (const q of v) assert.ok(normDeg(q) >= l[0] - 0.02 && normDeg(q) <= l[1] + 0.02, `${b} ${q} [${l}]`); }
+  for (const [b, v] of Object.entries(wild.rot)) { const l = d.rig.limits[b]; if (l) for (const q of v) assert.ok(normDeg(q) >= l[0] - 0.02 && normDeg(q) <= l[1] + 0.02, `${b} ${q} [${l}]`); }
 });
 
 test('동작 입히기: 걷는 동안 디딘 발끝은 세상에서 제자리에 머문다', async () => {

@@ -78,16 +78,18 @@ export function motion(name: string, frames: number, over: Partial<Record<Channe
   return { format: MOTION_FORMAT, name, fps: 30, frames, ch, ...more, loop };
 }
 /** 발이 미끄러지지 않는 간단한 걷기: 디딘 발은 일정하게 뒤로 가고, 옮기는 발은 들고 앞으로 간다. */
-export function walk(name = 'move', frames = 24, stride = 1.2): Motion {
+export function walk(name = 'move', frames = 24, stride = 1): Motion {
   const foot = (f: number, ph: number): { x: number; y: number } => {
     const t = ((f / frames + ph) % 1 + 1) % 1, half = stride / 4;
     if (t < 0.5) return { x: half - stride * t, y: 0 };
     const u = (t - 0.5) * 2; return { x: -half + (half * 2) * (u * u * (3 - 2 * u)), y: -0.16 * Math.sin(Math.PI * u) };
   };
+  /** 발을 뗀 뒤에는 정강이를 따라 뒤꿈치가 들린다. */
+  const roll = (f: number, ph: number): number => { const t = ((f / frames + ph) % 1 + 1) % 1, u = Math.max(0, (t - 0.5) * 2); return 34 * Math.sin(Math.PI * u) * (1 - u); };
   const swing = (f: number, k: number): number => Math.sin(2 * Math.PI * f / frames) * k;
   return motion(name, frames, {
     'hip.y': f => 0.04 + 0.01 * Math.cos(4 * Math.PI * f / frames), arm_L_up: f => 95 + swing(f, 20), arm_L_lo: f => 75 + swing(f, 20),
-    'ankle_R.x': f => foot(f, 0).x, 'ankle_R.y': f => foot(f, 0).y, 'ankle_L.x': f => foot(f, 0.5).x, 'ankle_L.y': f => foot(f, 0.5).y,
+    'ankle_R.x': f => foot(f, 0).x, 'ankle_R.y': f => foot(f, 0).y, 'ankle_L.x': f => foot(f, 0.5).x, 'ankle_L.y': f => foot(f, 0.5).y, foot_R: f => roll(f, 0), foot_L: f => roll(f, 0.5),
   }, { loop: true, stride });
 }
 /** 뒤로 당겼다가 앞으로 찌르는 공격. */

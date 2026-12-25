@@ -1,12 +1,13 @@
 // 바. 자세와 관절 각도. 자르기 전에 받은 동작과 그려진 자세를 함께 본다. 파일 입출력 없음.
 import { normDeg } from '../player/rig.js';
 import type { FitResult } from './fit.js';
+import { SIDES } from './format.js';
 import { JointAngles, jointLabel, jointTrack } from './human.js';
-import { Lines } from './lines.js';
+import { Lines, pct } from './lines.js';
 import { CheckContext, Probe } from './probe.js';
 import { MOTION_LIMITS as L, MOTION_MEASURES as Q, MotionLimitKey } from './rules.js';
 
-type Fitted = Pick<FitResult, 'asked' | 'stats'>;
+type Fitted = Pick<FitResult, 'asked' | 'stats' | 'knee'>;
 /** 관절마다 [넘으면 경고하는 기준, 어느 쪽]. */
 const RANGE: Array<[string, MotionLimitKey, 1 | -1]> = [['elbow', 'elbowFlex', 1], ['knee', 'kneeFlex', 1], ['hip', 'hipFlex', 1], ['hip', 'hipBack', -1], ['shoulder', 'shoulderUp', 1], ['ankle', 'ankleUp', 1], ['ankle', 'ankleDown', -1], ['neck', 'neck', 1], ['neck', 'neck', -1], ['trunk', 'trunkFront', 1], ['trunk', 'trunkBack', -1]];
 
@@ -15,6 +16,8 @@ export const strikes = (p: Probe): boolean => !!p.clip.events?.some(e => e.name 
 
 export function checkPose(cx: CheckContext, p: Probe, out: Lines, fit?: Fitted): void {
   const sub = p.fine.sub, drawn = jointTrack(cx.dirs, p.fine.turns), asked = fit ? jointTrack(cx.dirs, fit.asked) : null;
+  // 가져온 동작은 원래 무릎을 본다. 입힐 때는 발목 자리로 무릎을 다시 풀어서, 거꾸로 꺾인 것이 사라지기 때문이다.
+  if (asked && fit?.knee) for (const s of SIDES) fit.knee[s]?.forEach((v, f) => { if (asked[f]) asked[f][`knee_${s}`] = v; });
   // 받은 동작은 프레임마다, 그려진 자세는 프레임 사이까지 본다.
   const views: Array<{ who: string; track: JointAngles[]; per: number }> = [...(asked ? [{ who: '받은 동작', track: asked, per: 1 }] : []), { who: '그려진 자세', track: drawn, per: sub }];
   const scan = (pick: (a: JointAngles, joint: string) => number | null, joints: (k: string) => boolean): { v: number; where: string; who: string; k: string } => {
@@ -30,10 +33,16 @@ export function checkPose(cx: CheckContext, p: Probe, out: Lines, fit?: Fitted):
   // 바2: 잘라 낸 각도. 맞추기가 관절 범위로 자른 만큼.
   if (fit) { const cut = Object.entries(fit.stats.over).filter(([, v]) => v > L.cut.value).sort((a, b) => b[1] - a[1]); out.put('바2', !cut.length, 'warn', cut[0]?.[1] ?? 0, cut.length ? `리그의 범위에 맞추느라 자른 각도: ${cut.slice(0, 4).map(([b, v]) => `${b} ${v}도${fit.stats.overAt?.[b] !== undefined ? ` (${fit.stats.overAt[b]}프레임)` : ''}`).join(', ')}` : '잘라 낸 곳 없음', ['cut'], cut[0] ? `${cut[0][0]} ${fit.stats.overAt?.[cut[0][0]] ?? '?'}프레임` : ''); }
   else out.note('바2', '재지 못함: 받은 동작을 몰라 무엇이 잘렸는지 알 수 없음');
+  // 바2: 발과 누운 몸을 옮긴 만큼. 맞추기가 바로잡은 잘못은 그려진 동작에서 보이지 않으니, 고친 양을 적는다.
+  if (fit?.stats.fixed) {
+    const q = fit.stats.fixed, laid = fit.stats.laid ?? 0, high = Math.max(q.up, q.down, laid, Math.abs(q.body)), odd = q.ratio !== undefined && (q.ratio < L.fixSlow.value || q.ratio > L.fixFast.value), bad = q.slide > L.fixSlide.value || high > L.fixHeight.value || odd;
+    const say = [q.slide > 0.003 ? `디딘 발이 밀리던 키의 ${pct(q.slide)}를 붙듦` : '', q.up > 0.003 ? `묻힌 발을 ${pct(q.up)} 올림` : '', q.down > 0.003 ? `뜬 발을 ${pct(q.down)} 내림` : '', laid > 0.003 ? `누운 몸을 ${pct(laid)} 내림` : '', Math.abs(q.body) > 0.01 && !(laid > 0.003) ? `골반을 ${pct(Math.abs(q.body))} ${q.body > 0 ? '내림' : '올림'}` : '', q.ratio !== undefined && Math.abs(q.ratio - 1) > 0.01 ? `걷는 빠르기가 받은 발의 ${q.ratio.toFixed(2)}배라 발을 다시 맞춤` : ''].filter(Boolean);
+    if (say.length) out.put('바2', !bad, bad ? 'warn' : 'info', high, `맞추면서 고친 양: ${say.join(', ')}`, bad ? ['fixSlide', 'fixHeight', 'fixSlow', 'fixFast'] : [], bad ? q.at : '');
+  }
   // 바3: 거꾸로 꺾인 팔꿈치와 무릎. 때리는 동작의 팔꿈치는 옆으로 벌린 것일 수 있어 묻는다.
   const hit = strikes(p), back = (j: 'elbow' | 'knee') => scan((a, k) => -a[k], k => k.startsWith(j)), e = back('elbow'), k = back('knee');
   const eBad = e.v > L.elbowBack.value, kBad = k.v > L.kneeBack.value, eWarn = e.v > L.backWarn.value, kWarn = k.v > L.backWarn.value, w = (kBad || kWarn) && !(eBad && !hit) ? k : e, which = w === k ? '무릎' : '팔꿈치';
-  out.put('바3', !eWarn && !kWarn, kBad || (eBad && !hit) ? 'error' : eBad || (eWarn && hit) ? 'ask' : 'warn', Math.max(0, e.v, k.v), !eWarn && !kWarn ? '거꾸로 꺾인 곳 없음' : `${w.who}에서 ${which}가 거꾸로 ${w.v.toFixed(0)}도 꺾임${which === '팔꿈치' && hit ? '. 때리는 동작이라 팔꿈치를 옆으로 벌린 것인지 그림을 봐 주세요' : ''}`, ['backWarn', 'elbowBack', 'kneeBack'], !eWarn && !kWarn ? '' : w.where);
+  out.put('바3', !eWarn && !kWarn, kBad || (eBad && !hit) ? 'error' : eBad || (eWarn && hit) ? 'ask' : 'warn', Math.max(0, e.v, k.v), !eWarn && !kWarn ? '거꾸로 꺾인 곳 없음' : `${w.who}에서 ${which}${which === '무릎' ? '이' : '가'} 거꾸로 ${w.v.toFixed(0)}도 꺾임${which === '팔꿈치' && hit ? '. 때리는 동작이라 팔꿈치를 옆으로 벌린 것인지 그림을 봐 주세요' : ''}`, ['backWarn', 'elbowBack', 'kneeBack'], !eWarn && !kWarn ? '' : w.where);
   // 바4: 무릎을 편 채 든 다리.
   const s = scan((a, q) => { const kn = a[q.replace('hip', 'knee')]; return kn !== undefined && Math.abs(kn) <= Q.straightKnee.value ? a[q] : null; }, q => q.startsWith('hip_'));
   out.put('바4', s.v <= L.straightLeg.value, 'warn', Math.max(0, s.v), s.v < 0 ? '무릎을 편 채 앞으로 든 때가 없음' : `무릎을 편 채 가장 높이 든 다리 ${s.v.toFixed(0)}도`, ['straightLeg'], s.v > L.straightLeg.value ? s.where : '');

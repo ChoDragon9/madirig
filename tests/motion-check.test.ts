@@ -38,6 +38,8 @@ test('마3 먼 길로 도는 키: 170도에서 -170도로 적힌 팔은 경고, 
   const jump = (allow?: Motion['allow']) => spoil({ ...idle(), ...(allow ? { allow } : {}) }, c => every(c, 'arm_R_up', (_, f) => (f < 10 ? 170 : -170)));
   const r = await jump(); caught(r, '마3', 'warn'); assert.match(line(r, '마3').where!, /arm_R_up 10/); assert.ok(line(r, '마3').value > 330);
   const ok = await jump([{ rule: 'spin', why: '창을 한 바퀴 돌리는 연출' }]); assert.equal(line(ok, '마3').allowed, '창을 한 바퀴 돌리는 연출'); fine(await check(idle()), '마3');
+  // 180도를 넘어가며 적힌 각도는 가까운 길로 잇고, 그랬다고 숫자를 적는다.
+  const got = await check(motion('flip', 20, { weapon_R: f => (f < 10 ? 170 : -170) })), l = got.checks.filter(c => c.id === '마3' && c.grade === 'info'); assert.equal(l.length, 1); fine(got, '마3'); assert.match(l[0].text, /weapon_R이 한 프레임에 340도 건너뛰어, 가까운 길 20도로/); assert.equal(l[0].where, 'weapon_R 10프레임');
 });
 
 test('마4 내보낸 파일: 도는 방향이 뒤집힌 동작, 빠진 파츠, 좌우가 바뀐 그림은 걸리고, 소수를 줄여 적은 것은 통과한다', async () => {
@@ -46,6 +48,7 @@ test('마4 내보낸 파일: 도는 방향이 뒤집힌 동작, 빠진 파츠, �
   assert.ok(exportShift(d.rig, clips, good).shift * MOTION_MEASURES.view.value < 0.1); assert.equal(checkMotions(cx, fits, { data: good, atlas: pk.atlas }).whole.find(c => c.id === '마4')!.pass, true);
   const flip = ship(); flip.clips.attack_1.rot.arm_R_up = flip.clips.attack_1.rot.arm_R_up.map(v => -v); const w = checkMotions(cx, fits, { data: flip, atlas: pk.atlas }), l = w.whole.find(c => c.id === '마4')!; assert.equal(l.pass, false); assert.equal(l.grade, 'error'); assert.match(l.where!, /attack_1/); assert.equal(w.result, 'fail');
   const gone = ship(); delete gone.clips.move; gone.rig.parts = gone.rig.parts.filter(p => p.name !== 'hand_R'); assert.deepEqual(exportShift(d.rig, clips, gone).missing.sort(), ['hand_R', 'move']);
+  const near = ship(); near.clips.move.move!.hip[0] = near.clips.move.move!.hip[0].map(v => v + 0.1); const tiny = checkMotions(cx, fits, { data: near, atlas: pk.atlas }).whole.filter(c => c.id === '마4'); assert.ok(tiny.every(c => c.pass)); assert.ok(tiny.some(c => c.grade === 'info'), '1px보다 작아도 키의 1/18,000보다 크면 숫자를 적는다'); assert.ok(!checkMotions(cx, fits, { data: ship(), atlas: pk.atlas }).whole.some(c => c.id === '마4' && c.grade === 'info'));
   assert.ok(atlasMismatch(d.rig, pk.data, d.images, pk.atlas).share < L.atlas.value);
   const mirror = { ...pk.atlas, data: new Uint8ClampedArray(pk.atlas.data) }; for (let y = 0; y < mirror.h; y++) for (let x = 0; x < mirror.w; x++) mirror.data.set(pk.atlas.data.subarray((y * mirror.w + x) * 4, (y * mirror.w + x) * 4 + 4), (y * mirror.w + mirror.w - 1 - x) * 4);
   assert.ok(atlasMismatch(d.rig, pk.data, d.images, mirror).share > L.atlas.value); assert.equal(checkMotions(cx, fits, { data: ship(), atlas: mirror }).whole.find(c => c.id === '마4' && !c.pass)?.grade, 'warn');
@@ -72,6 +75,9 @@ test('바1 다리: 그려진 자세의 고관절, 무릎, 발목도 잰다', asy
 test('바2 말없이 잘라 낸 각도: 리그가 못 하는 자세는 얼마를 어디서 잘랐는지 알린다. 자른 곳이 없으면 통과', async () => {
   const r = await check(motion('nod', 20, { head: f => (f === 7 ? 40 : 0) })), c = line(r, '바2'); caught(r, '바2', 'warn'); assert.match(c.where!, /head 7프레임/); assert.ok(Math.abs(c.value - 15) < 0.6, c.text);
   caught(await check(motion('small', 10, { head: 27 })), '바2', 'warn', '조금 자른 것도 알린다'); fine(await check(walk()), '바2');
+  // 맞추기가 말없이 바로잡은 것도 고친 양을 적는다. 몸 비율로 생길 만한 만큼은 숫자만, 그보다 많으면 경고.
+  const fixes = (r: MotionReport) => r.checks.filter(c => c.id === '바2' && /고친 양/.test(c.text)), fast = async (k: number) => fixes(await check({ ...walk(), stride: k })); const small = await fast(1.08); assert.equal(small[0].grade, 'info'); assert.match(small[0].text, /1\.\d\d배라/); const big = await fast(1.4); assert.equal(big[0].grade, 'warn'); assert.equal(big[0].pass, false);
+  const slip = fixes(await check(motion('slide', 30, { 'ankle_R.x': f => 0.35 * Math.sin(f / 4) }, { plant: { R: [[0, 30]], L: [[0, 30]] } }))); assert.equal(slip[0].grade, 'warn'); assert.match(slip[0].text, /밀리던/); const sunk = fixes(await check(motion('sunk', 20, { 'hip.y': 0.15, 'ankle_R.y': 0.15, 'ankle_L.y': 0.15 }))); assert.equal(sunk[0].pass, false); assert.match(sunk[0].text, /묻힌 발을/); assert.deepEqual(fixes(await check(idle())), []);
   // 받은 동작을 모르면 모른다고 적는다.
   const { cx } = await setup(), only = checkClip(cx, (await fit(idle())).clip); assert.equal(line(only, '바2').skipped, true); assert.match(line(only, '바2').text, /재지 못함/);
 });
@@ -154,6 +160,8 @@ test('사13 걷지 않는 동작에서 디딘 발: 좌우로 밀리면 경고, �
   // 두 발을 살짝 띄워 놓고 미끄러지는 것도 잡고, 제대로 뛴 것은 잡지 않는다.
   const go = (h: (t: number) => number) => spoil(idle(30, false), (c, H) => { const t = (f: number): number => Math.max(0, Math.min(1, (f - 10) / 10)); shift(c, f => 0.3 * H * t(f), f => (t(f) > 0 && t(f) < 1 ? -h(t(f)) * H : 0)); }), T = MOTION_MEASURES.touch.value, top = MOTION_MEASURES.gravity.value * (10 / 30) ** 2 / 8;
   caught(await go(() => T * 1.3), '사13', 'warn'); fine(await go(t => Math.max(T * 1.3, top * 4 * t * (1 - t))), '사13');
+  // 서 있기만 하는 되풀이 동작에서 받은 발이 밀리면, 붙들어 그리되 알린다.
+  const drift = (k: number) => check(motion('sway', 30, { 'ankle_R.x': f => k * Math.sin(2 * Math.PI * f / 30), 'ankle_L.x': f => k * Math.sin(2 * Math.PI * f / 30) }, { loop: true })), dr = (await drift(0.05)).checks.filter(c => c.id === '사13' && !c.pass); assert.equal(dr.length, 1); assert.match(dr[0].text, /붙들었음/); assert.ok(!(await drift(0.005)).checks.some(c => c.id === '사13' && !c.pass));
   assert.match(line(await check(motion('lie', 10, { hip: -80, 'hip.y': 0.7 })), '사13').text, /재지 못함/);
 });
 
@@ -162,8 +170,12 @@ test('사13 나아가는 동작: 나아간 만큼을 넣어 재고, 디딘 동�
   caught(await spoil(dash, c => { c.path = c.path!.map((_, f) => c.travel! * f / c.frames); }), '사13', 'warn');
 });
 
-test('라2 접힌 그림: 팔꿈치를 끝까지 접어 뒤집힌 그림을 알린다', async () => {
+test('라2 접힌 그림: 관절 밖에서 몸의 삼각형이 하나라도 뒤집히면 불합격, 관절 안쪽과 천은 넓이의 2%를 넘으면 경고', async () => {
   const r = await spoil(idle(), c => { every(c, 'arm_R_lo', () => -178); every(c, 'arm_L_lo', () => 178); }); caught(r, '라2', 'warn'); assert.match(line(r, '라2').where!, /arm_/); fine(await check(idle()), '라2');
+  // 관절에서 먼 점 하나가 엉뚱한 뼈를 따르면, 팔꿈치를 굽힐 때 그 둘레의 삼각형이 뒤집힌다.
+  const { d } = await setup(), rig = JSON.parse(JSON.stringify(d.rig)) as Dressed['rig'], part = rig.parts.find(p => p.name === 'arm_R')!, up = d.player.bonePoint('arm_R_up', d.player.restWorld), lo = rig.bones.findIndex(b => b.name === 'arm_R_lo'), elbow = d.player.bonePoint('arm_R_lo', d.player.restWorld), mid = [up[0] * 0.75 + elbow[0] * 0.25, up[1] * 0.75 + elbow[1] * 0.25];
+  let pick = 0, near = 1e9; for (let i = 0; i < part.vertices.length / 2; i++) { const q = Math.hypot(part.vertices[i * 2] - mid[0], part.vertices[i * 2 + 1] - mid[1]); if (q < near) { near = q; pick = i; } } part.weights[pick] = [lo, 1];
+  const cx = checkContext(rig, new Character(packCharacter('p', rig, [], d.images, 256, 'p.webp').data), d.solids, d.images, d.fitter.ground), bent = await fit(motion('bend', 10, { arm_R_up: 90, arm_R_lo: -10 })), bad = checkClip(cx, bent.clip, bent); caught(bad, '라2', 'error'); assert.match(line(bad, '라2').where!, /arm_R/); fine(checkClip((await setup()).cx, bent.clip, bent), '라2');
 });
 
 test('아1 멈춘 자세의 무게중심: 발끝보다 앞으로 나간 몸은 경고, 뛰쳐나가는 순간은 재지 않는다', async () => {
@@ -191,6 +203,11 @@ test('아4 입히기: 다리가 짧거나 몸이 얇아 떠 있게 되는 쓰러
   const r = await fit(high); assert.ok(r.stats.laid! > 0.01, `내린 거리 ${r.stats.laid}`); fine(await check(high), '아4'); assert.equal((await fit(idle())).stats.laid, undefined);
 });
 
+test('공중제비: 한 바퀴 돌아 바로 선 몸을 누운 몸으로 보고 바닥으로 내리지 않는다', async () => {
+  const flip = (turn: number): Motion => motion('flip', 30, { hip: f => turn * Math.min(1, Math.max(0, (f - 5) / 12)), chest: f => turn * Math.min(1, Math.max(0, (f - 5) / 12)), head: f => turn * Math.min(1, Math.max(0, (f - 5) / 12)), 'hip.y': f => (f > 5 && f < 17 ? -0.6 : 0), 'ankle_R.y': f => (f > 5 && f < 17 ? -0.6 : 0), 'ankle_L.y': f => (f > 5 && f < 17 ? -0.6 : 0) }), r = await fit(flip(-360)), y = r.clip.move!.hip[1];
+  assert.equal(r.stats.laid, undefined); assert.ok(Math.abs(y[30] - y[0]) < 2, `끝난 높이 ${y[30]}, 시작 ${y[0]}`); assert.ok(!(await check(flip(-360))).checks.some(c => c.id === '아4' && !c.skipped), '쓰러져 멈춘 때가 없다');
+});
+
 test('자1 뼈 길이: 걷기에서 팔이 10% 늘어나면 불합격, 5%는 경고, 2%는 통과. 늘린다고 적은 것은 봐준다', async () => {
   const { cx } = await setup(), arm = cx.rig.bones.find(b => b.name === 'arm_L_up')!.len, pull = (k: number, m: Motion = walk()) => spoil(m, c => shift(c, () => arm * k, none, 'arm_L_lo'));
   const r = await pull(0.1); caught(r, '자1', 'error'); assert.equal(r.result, 'fail'); assert.match(line(r, '자1').where!, /arm_L_up/); caught(await pull(0.05), '자1', 'warn'); fine(await pull(0.02), '자1'); caught(await pull(-0.15), '자1', 'warn', '줄어든 것은 더 봐준다'); caught(await pull(-0.25), '자1', 'error');
@@ -205,6 +222,7 @@ test('자2 갑자기 튐: 한 프레임만 튄 팔, 뚝 돌아 그대로 있는 
 });
 
 test('자3 되풀이하는 동작의 이음매: 걷기에서 마지막 두 장을 빼면 경고, 모두 갖추면 통과', async () => {
+  // 한 장만 빼도, 빨리 옮기는 발에 가려지지 않고 천천히 움직이는 곳의 덜컥임으로 잡힌다.
   const cut = (n: number) => spoil(walk(), c => { c.frames -= n; for (const v of Object.values(c.rot)) v.length = c.frames; for (const [x, y] of Object.values(c.move ?? {})) { x.length = c.frames; y.length = c.frames; } }); const r = await cut(2); caught(r, '자3', 'warn'); assert.match(line(r, '자3').where!, /이음매/); fine(await cut(0), '자3');
   caught(await spoil(idle(), c => every(c, 'arm_L_up', (v, f) => v + f * 0.5)), '자3', 'warn'); assert.ok(!(await check(thrust())).checks.some(c => c.id === '자3'), '되풀이하지 않는 동작은 재지 않는다');
 });
@@ -234,6 +252,12 @@ test('차2 팔이 얼굴을 오래 가리면 경고, 0.2초 지나가는 팔은 
   caught(face(0, 41), '차2', 'warn'); fine(face(10, 16), '차2'); assert.equal(line(face(0, 41, [{ rule: 'cover', why: '얼굴 앞을 막는 자세' }]), '차2').allowed, '얼굴 앞을 막는 자세');
 });
 
+test('차3 무기를 잘못 단 설정: 쥔 자리가 무기 그림 밖이거나, 무기를 아래팔에 붙이면 경고', async () => {
+  const run = async (setup: Parameters<typeof dressed>[0]) => { const e = await dressed(setup), r = e.fitter.fit(thrust()); return checkClip(context(e), r.clip, r).checks.filter(c => c.id === '차3' && !c.pass); };
+  assert.deepEqual(await run({}), []); const off = await run({ weapons: [{ part: 'spear', hand: 'R', grip: [70, 250], tip: [20, 14] }] }); assert.equal(off.length, 1); assert.match(off[0].text, /쥔 자리가 spear의 그림에서/);
+  const arm = await run({ weapons: [], place: { cape: { at: [75, 10], on: 'neck', layer: 'back' }, spear: { at: [20, 250], on: 'wrist_R', bone: 'arm_R_lo', layer: 'front' } } }); assert.equal(arm.length, 1); assert.match(arm[0].text, /손이 아니라 arm_R_lo/);
+});
+
 test('차3 손에 쥔 무기: 손이 아니라 아래팔을 따라다니거나 손 밖에 있으면 경고', async () => {
   const { d, cx } = await setup(), ok = await check(thrust()); fine(ok, '차3'); assert.ok(ok.checks.some(c => c.id === '차3' && c.grade === 'info' && /손 안에서/.test(c.text)), '주먹 안에서 돈 각도는 숫자만 적는다');
   const other = (parent: string, dx = 0): CheckContext => { const rig = JSON.parse(JSON.stringify(d.rig)) as Dressed['rig'], P = cx.player, w = rig.bones.find(b => b.name === 'weapon_R')!, at = P.bonePoint('weapon_R', P.restWorld), m = P.restInv[P.index.get(parent)!], a = (i: number): number => P.restAngle[i]; w.parent = parent; w.x = m[0] * (at[0] + dx) + m[2] * at[1] + m[4]; w.y = m[1] * (at[0] + dx) + m[3] * at[1] + m[5]; w.rot = a(P.index.get('weapon_R')!) - a(P.index.get(parent)!); return checkContext(rig, new Character(packCharacter('p', rig, [], d.images, 256, 'p.webp').data), d.solids, d.images, d.fitter.ground); };
@@ -251,11 +275,11 @@ test('차4와 답: 그림을 보고 답하지 않으면 합격이 아니다. 오
 });
 
 test('기준표: 모든 검사와 기준에 설명이 있고, 출처 없는 기준은 불합격을 내지 않는다. 값은 여기 못 박는다', () => {
-  const keys = Object.entries(L) as Array<[string, MotionLimit]>; for (const [k, v] of keys) { assert.ok(v.about && v.unit && v.rule && RULE_IDS.includes(v.rule), k); if (MOTION_RULES[v.rule!].grade === 'error' && k !== 'atlas') assert.ok(v.source && v.source.length > 10, `${k}는 불합격을 가르니 출처가 있어야 한다`); }
-  for (const [k, v] of Object.entries(MOTION_MEASURES) as Array<[string, MotionLimit]>) assert.ok(v.about && v.unit, k); assert.deepEqual(RULE_IDS.filter(id => MOTION_RULES[id].grade === 'error'), ['마4', '바3', '사4', '자1']);
+  const keys = Object.entries(L) as Array<[string, MotionLimit]>; for (const [k, v] of keys) { assert.ok(v.about && v.unit && v.rule && RULE_IDS.includes(v.rule), k); if (MOTION_RULES[v.rule!].grade === 'error' && !['atlas', 'fold'].includes(k)) assert.ok(v.source && v.source.length > 10, `${k}는 불합격을 가르니 출처가 있어야 한다`); }
+  for (const [k, v] of Object.entries(MOTION_MEASURES) as Array<[string, MotionLimit]>) assert.ok(v.about && v.unit, k); assert.deepEqual(RULE_IDS.filter(id => MOTION_RULES[id].grade === 'error'), ['마4', '바3', '사4', '라2', '자1']);
   assert.deepEqual(Object.fromEntries(keys.map(([k, v]) => [k, +v.value.toFixed(6)])), {
     turn: 180, exportShift: 1, exportFine: 0.000056, atlas: 0.2, elbowFlex: 166, kneeFlex: 164, hipFlex: 159, hipBack: 42, shoulderUp: 192, ankleUp: 48, ankleDown: 90, neck: 45, trunkFront: 90, trunkBack: 30, cut: 0.5, backWarn: 10, elbowBack: 22, kneeBack: 19, straightLeg: 115, wristFlex: 80, wristExt: 70,
-    flight: 0.06, armPhase: 90, slowWarn: 0.016, fastWarn: 0.028, slowBad: 0.029, fastBad: 0.115, soleGap: 0.003, soleSink: 0.003, floor: 0.02, floorSoft: 0.12, thighWalk: 60, thighRun: 90, bob: 0.01, uneven: 0.13, slideSpeed: 0.118, slideTotal: 0.0124, fold: 0.02, lean: 0, float: 0.01, floatTime: 0.2, lieGap: 0.003,
+    flight: 0.06, armPhase: 90, slowWarn: 0.016, fastWarn: 0.028, slowBad: 0.029, fastBad: 0.115, soleGap: 0.003, soleSink: 0.003, floor: 0.02, floorSoft: 0.12, thighWalk: 60, thighRun: 90, bob: 0.01, uneven: 0.13, slideSpeed: 0.118, slideTotal: 0.0124, fixSlide: 0.12, fixHeight: 0.04, fixSlow: 0.65, fixFast: 1.15, foldBody: 0, fold: 0.02, lean: 0, float: 0.01, floatTime: 0.2, lieGap: 0.003,
     lengthWarn: 0.027, stretchBad: 0.069, shrinkBad: 0.197, jump: 30, jumpFast: 45, snap: 60, snapArm: 120, snapMove: 0.2, seam: 1.5, groundShift: 1, comeBack: 0.05, windup: 0.03, face: 0.3, grip: 1,
   });
 });
