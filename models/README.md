@@ -15,4 +15,4 @@ madirig는 이 파일을 다른 프로그램 없이 직접 읽어 돌려요 (`sr
 
 원래는 사람 손 사진으로 배운 모델이에요. 그린 손에서도 사람 손처럼 그린 것은 잘 가리지만, 장갑, 갑옷, 괴물 손, 옆에서 본 손은 판정하지 못하는 일이 많아요. 그럴 때는 눈 확인 질문으로 넘어가요. 얼마나 맞는지 잰 값은 `docs/PROGRESS.md`에 있어요.
 
-Apache License 2.0 전문: https://www.apache.org/licenses/LICENSE-2.0
+Apache License 2.0 전문은 이 폴더의 [`LICENSE`](LICENSE)에 있어요 (https://www.apache.org/licenses/LICENSE-2.0). 이 라이선스는 위 모델 파일에 대한 것이고, madirig 코드의 라이선스가 아니에요.
