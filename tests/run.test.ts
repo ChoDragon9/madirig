@@ -122,7 +122,9 @@ async function handScale(r: { dir: string; report: RunReport | null }): Promise<
 const near = (v: number, want: number, tol = 0.05): boolean => Math.abs(v / want - 1) <= tol;
 
 test('손 크기: 소매가 손목보다 넓어도 손을 키우지 않는다. 기준 그림의 손이 0.8배면 0.8배로 쓴다', async () => {
-  const [wide, hidden, small] = await Promise.all([{}, { hideHands: true }, { handScale: 0.8 }].map(async (ref, i) => handScale(await run({ sleeves: true }, {}, `puppet${i}`, ref))));
+  // 하나씩 돌린다. run은 표준 출력을 잠시 가로채서, 함께 돌리면 뒤따르는 테스트의 결과가 사라진다.
+  const go = async (ref: PuppetRefOptions): Promise<Awaited<ReturnType<typeof handScale>>> => handScale(await run({ sleeves: true }, {}, 'puppet', ref));
+  const wide = await go({}), hidden = await go({ hideHands: true }), small = await go({ handScale: 0.8 });
   // 배율을 찾는 걸음보다 작은 차이는 잰 오차라서, 손을 바꾸지 않는다.
   assert.deepEqual([wide.R, wide.L], [1, 1]); assert.match(wide.summary, /기준 그림을 따라/);
   // 기준 그림에서 손을 못 찾아도 소매면 그려진 그대로다.
