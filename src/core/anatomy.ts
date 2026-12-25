@@ -20,7 +20,7 @@ export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
   /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
-  check: 'roster' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
+  check: 'roster' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
   part: string;
   id: number;
   verdict: Verdict;
@@ -87,6 +87,11 @@ export const ARM_TOP_WRIST = 1.25;
  */
 export const SELF_SYMMETRIC = 0.95;
 /** 모델이 찾은 손끝 방향을 믿을 "손으로 알아본 정도" (잠정 값). 손 49장 가운데 이 값 이상인 37장은 모두 적어 둔 방향과 60도 안으로 맞았다. */
+/**
+ * 몸통이라고 이름 붙인 조각을 기준 그림에서 찾았다고 치는 맞춤 점수 (가5). 그 아래이고 이름 없는 더 넓은 조각이 있으면 이름을 의심해 묻는다.
+ * 출처 없는 임시 값 (기준 그림에서 파츠를 찾았다고 치는 기존 값 0.6과 같다). 묻기만 정하고 불합격은 정하지 않는다.
+ */
+export const TORSO_MATCH = 0.6;
 export const HAND_SEEN = 0.5;
 /** 윤곽에서 찾은 손끝 방향과 모델이 찾은 방향이 이 각도보다 벌어지면, 손목을 반대쪽 끝에서 찾은 것이다 (손끝이 팔 쪽을 본다). */
 export const HAND_REVERSED = 90;
@@ -182,6 +187,7 @@ const LIMITS = {
   handSide: { value: 0, unit: '개', about: '반대쪽 손', source: '정의: 앞쪽 팔에는 오른손, 뒤쪽 팔에는 왼손 (검사 기준표 나1)' },
   handReversed: { value: HAND_REVERSED, unit: '도', about: '윤곽에서 찾은 손끝 방향과 모델이 찾은 방향이 벌어진 각도', source: '정의: 손끝이 팔 쪽을 보게 붙으면 틀렸다 (검사 기준표 나15)' },
   handWrist: { value: HAND_WRIST_WARN, unit: '도', about: '손끝 방향이 팔과 벌어져 붙은 각도 (넘으면 그림을 보고 답해야 합격)', source: '[15] AAOS 관절 가동 범위: 손목 굽힘 80도' },
+  torsoMatch: { value: TORSO_MATCH, unit: '', about: '몸통이라고 이름 붙인 조각이 기준 그림에 맞은 점수', basis: '기준 그림에서 파츠를 찾았다고 치는 기존 값과 같음. 묻기만 정함' },
   handSeen: { value: HAND_SEEN, unit: '', about: '모델이 손으로 알아본 정도', basis: '손 49장 가운데 0.5 이상인 37장은 모두 손끝 방향이 60도 안으로 맞음 (직접 잰 값)' },
   armEndRatio: { value: ARM_END_RATIO, unit: '배', about: '팔 아래쪽 끝 폭 ÷ 위쪽 끝 폭', basis: '맞는 팔 0.47~1.25배, 루미노 팔을 뒤집으면 1.81배 (직접 잰 값)' },
   armTopWrist: { value: ARM_TOP_WRIST, unit: '배', about: '팔 위쪽 끝 폭 ÷ 손목 폭', basis: '맞는 팔 1.47배 이상, 뒤집은 팔 0.96배 (직접 잰 값)' },
@@ -200,9 +206,10 @@ const LOOK_TEXT: Record<string, string> = {
   '나6': '팔의 위아래가 뒤바뀌어 보임',
   '나7': '시트가 오른쪽을 보는지 가리지 못함',
   '나15': '손목을 맞는 끝에서 찾았는지 가리지 못함',
+  '가5': '몸통이라고 이름 붙인 조각이 기준 그림에서 맞지 않고, 이름 없는 더 넓은 조각이 있음',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
 
 /**
  * 눈으로 보고 답할 질문의 이름. 공통 틀의 lookId로 만든다: look_<표 번호>_<어디>_<지문>.
@@ -250,6 +257,21 @@ export interface GateOptions {
   about?: string;
   /** 있어야 할 부위를 센 결과 (naming.ts의 roster). 주면 결과에 roster 항목으로 들어간다. */
   roster?: RosterEntry[];
+  /** 몸통 이름이 의심스러운 까닭 (torsoDoubt의 결과). 주면 리깅하기 전에 몸통이 어느 조각인지 묻는다. */
+  torsoDoubt?: TorsoDoubt;
+}
+
+export interface TorsoDoubt { id: number; score: number; bigger: Array<{ id: number; name: string; times: number }> }
+
+/**
+ * 몸통 이름을 의심할 일인지 (가5). 뒷머리나 망토를 몸통이라고 부르고 진짜 몸통을 소품으로 두면, 엉뚱한 뼈대가 높은 점수로 나온다.
+ * 몸통이라고 이름 붙인 조각이 기준 그림에서 맞지 않고(TORSO_MATCH 미만), 이름 없는 조각(소품) 가운데 그보다 넓은 것이 있을 때만 의심한다.
+ * 큰 망토가 있어도 몸통이 기준 그림과 맞으면 의심하지 않는다.
+ */
+export function torsoDoubt(torso: { id: number; area: number; score: number } | undefined, props: Array<{ id: number; name: string; area: number }>): TorsoDoubt | undefined {
+  if (!torso || torso.score >= TORSO_MATCH) return undefined;
+  const bigger = props.filter(p => p.area > torso.area).map(p => ({ id: p.id, name: p.name, times: +(p.area / Math.max(1, torso.area)).toFixed(1) }));
+  return bigger.length ? { id: torso.id, score: +torso.score.toFixed(2), bigger } : undefined;
 }
 
 const needOf = (side: 'R' | 'L'): HandSide => (side === 'R' ? 'right' : 'left');
@@ -381,6 +403,17 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     }
   }
 
+  // 몸통 이름(가5): 몸통이 기준 그림에서 맞지 않고 이름 없는 더 넓은 조각이 있으면, 리깅하기 전에 몸통이 어느 조각인지 묻는다.
+  if (opts.torsoDoubt) {
+    const d = opts.torsoDoubt, big = d.bigger.map(b => `${b.id}번 ${b.name}(몸통의 ${b.times}배 넓이)`).join(', ');
+    look({ check: 'torso_name', part: 'torso', id: d.id, measured: { match: d.score, match_needed: TORSO_MATCH, bigger: d.bigger.map(b => b.id).join(',') }, table: '가5' }, 'ask', `torso_${d.id}`, LIMITS.torsoMatch, {
+      ask: `${d.id}번 조각을 몸통(torso)이라고 이름 붙였는데, 기준 그림에서 맞는 자리를 찾지 못했어요 (맞춤 점수 ${d.score.toFixed(2)}, ${TORSO_MATCH} 이상이어야 찾은 것). 그리고 이름 없는 ${big}이 그보다 넓어요. 뒷머리나 망토를 몸통으로 잘못 부른 것일 수 있어요. debug/numbered.webp를 보고, ${d.id}번이 몸통이 맞으면 ok, 몸통이 다른 조각이면 problem (그러면 answers.json의 parts에서 진짜 몸통에 torso라고 적고 다시 실행해요).`,
+      openCode: 'TORSO_NAME_UNSURE', open: `몸통이라고 이름 붙인 ${d.id}번 조각이 기준 그림에서 맞지 않고(맞춤 점수 ${d.score.toFixed(2)}), 이름 없는 ${big}이 더 넓어요. 몸통이 어느 조각인지 그림을 보고 답해야 리깅해요.`,
+      ok: `몸통이 기준 그림에서 잘 맞지 않았지만(맞춤 점수 ${d.score.toFixed(2)}), 그림을 보고 ${d.id}번이 몸통이 맞다고 답했어요.`,
+      problemCode: 'TORSO_MISNAMED', problem: `그림을 보고 ${d.id}번 조각은 몸통이 아니라고 답했어요. answers.json의 parts에서 진짜 몸통 조각에 torso라고 적고, ${d.id}번에는 맞는 이름(예: hair_back)을 적어 다시 실행하세요. 그림을 다시 받을 일은 아니에요.`,
+    });
+  }
+
   // 팔꿈치(나2)와 무릎(나3): 파츠 안에서 굽은 방향.
   /** 파츠 → 거꾸로 굽은 각도 (양수가 거꾸로). 좌우 방향을 물을 때 까닭에 같이 적는다. */
   const bendOf = new Map<string, number>();
@@ -444,6 +477,22 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
   const feet = legs.filter(l => l.landmarks.foot);
   /** 발끝이 또렷이 오른쪽을 향한 다리: 이 다리는 좌우가 뒤집히지 않았다고 볼 수 있다. */
   const footRight = new Set<string>();
+  if (legs.length === 2 && feet.length < 2) {
+    // 발을 찾지 못한 다리가 있다: 발끝 방향과 보는 쪽을 재지 못했다. 재지 못한 것을 통과로 치지 않고 묻는다.
+    const lost = legs.filter(l => !l.landmarks.foot), names = lost.map(l => `${l.id}번 ${l.name}`).join(', ');
+    look({ check: 'foot_dir', part: lost[0].name, id: lost[0].id, measured: { foot: 'not_found' }, table: '나4' }, 'ask', 'feet', GATE_LIMITS.footClear, {
+      ask: `${names}에서 발을 찾지 못해, 두 발끝이 같은 쪽을 향하는지 재지 못했어요. debug/numbered.webp에서 두 다리를 보고, 두 다리에 발이 달려 있고 발끝이 같은 쪽을 향하면 ok, 발끝이 서로 반대쪽이거나 발이 없는 다리면 problem.`,
+      openCode: 'FOOT_DIR_UNSURE', open: `${names}에서 발을 찾지 못해 두 발끝이 같은 쪽을 향하는지 재지 못했어요. 그림을 보고 답해야 리깅해요.`,
+      ok: '발을 찾지 못해 계산으로는 재지 못했고, 그림을 보고 두 발끝이 같은 쪽을 향한다고 답했어요.',
+      problemCode: 'FOOT_BACKWARD', problem: `${names}: 그림을 보고 발끝이 다른 발과 반대쪽이거나 발이 없다고 답했어요. 발이 달린 다리를 발끝이 캐릭터가 보는 쪽을 향하게 다시 받아 주세요.`,
+    });
+    look({ check: 'facing', part: legs[0].name, id: legs[0].id, measured: { foot: 'not_found', facing: 'unknown' }, table: '나7' }, 'ask', 'sheet', GATE_LIMITS.footClear, {
+      ask: `이 시트가 오른쪽을 보는 캐릭터가 맞나요? ${names}에서 발을 찾지 못해 발끝으로는 가리지 못했어요. debug/numbered.webp를 보고, 오른쪽을 보면 ok, 왼쪽을 보면 problem.`,
+      openCode: 'FACING_UNSURE', open: `${names}에서 발을 찾지 못해 시트가 어느 쪽을 보는지 발끝으로는 가리지 못했어요. 그림을 보고 답해야 리깅해요.`,
+      ok: '그림을 보고 오른쪽을 보는 시트라고 답했어요.',
+      problemCode: 'FACING_LEFT', problem: '그림을 보고 왼쪽을 보는 시트라고 답했어요. 왼쪽을 보는 캐릭터로 그려진 시트예요. madirig는 오른쪽을 보는 그림만 리깅해요 (앞쪽 팔다리와 오른손, 왼손을 그 기준으로 정해요).',
+    });
+  }
   if (feet.length === 2) {
     const [a, b] = feet, fa = a.landmarks.foot!.forward, fb = b.landmarks.foot!.forward;
     const leanOf = (l: LimbInput): number => l.landmarks.foot!.lean ?? 1;

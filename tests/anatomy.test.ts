@@ -2,7 +2,7 @@
 // 테스트 이름 앞의 나2, 나3 ...은 검사 기준표의 번호다. 검사마다 표의 "잡아야 할 틀린 예"와 "막으면 안 되는 맞는 예"를 넣는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, SELF_SYMMETRIC, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
+import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, SELF_SYMMETRIC, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, TORSO_MATCH, torsoDoubt, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
 import type { LimbLandmarks, HandLandmarks } from '../src/core/landmarks.js';
 import { explain } from '../src/core/problems.js';
 import { judge, lookId, isProvisional } from '../src/core/verdict.js';
@@ -139,8 +139,15 @@ test('나4 발끝: 두 발끝이 서로 반대면 리깅을 막고, 둥근 발�
   const said = anatomyGate([], [], legs(-1, 1, 0.05), { [L('나4', 'feet')]: 'problem' });
   assert.equal(said.verdict, 'fail');
   assert.equal(ans(said, 'foot_dir').code, 'FOOT_BACKWARD');
-  // 다리가 하나뿐이면 견줄 발이 없어 따지지 않는다.
+  // 다리가 하나뿐이면 견줄 발이 없어 따지지 않는다 (다리가 빠진 것은 있어야 할 부위 검사가 잡는다).
   assert.ok(!anatomyGate([], [], [limb('leg_R', { foot: -1 })], undefined).items.some(i => i.check === 'foot_dir' || i.check === 'facing'));
+  // 두 다리가 있는데 한쪽에서 발을 찾지 못했으면: 재지 못한 것을 통과로 치지 않고, 발끝 방향과 보는 쪽을 묻는다.
+  const noFoot = anatomyGate([], [], [limb('leg_R', { foot: 1 }), limb('leg_L', {})], undefined);
+  assert.equal(noFoot.verdict, 'unknown');
+  assert.deepEqual(noFoot.items.filter(i => i.check === 'foot_dir' || i.check === 'facing').map(i => [i.check, i.part, i.grade, i.blocking, i.code, i.look]), [['foot_dir', 'leg_L', 'ask', true, 'FOOT_DIR_UNSURE', L('나4', 'feet')], ['facing', 'leg_R', 'ask', true, 'FACING_UNSURE', L('나7', 'sheet')]]);
+  assert.match(ans(noFoot, 'foot_dir').ask ?? '', /발을 찾지 못해/);
+  assert.equal(anatomyGate([], [], [limb('leg_R', { foot: 1 }), limb('leg_L', {})], { [L('나4', 'feet')]: 'ok', [L('나7', 'sheet')]: 'ok' }).verdict, 'pass');
+  assert.equal(ans(anatomyGate([], [], [limb('leg_R', { foot: 1 }), limb('leg_L', {})], { [L('나4', 'feet')]: 'problem' }), 'foot_dir').code, 'FOOT_BACKWARD');
 });
 
 test('나4 발끝: 뒤쪽을 본 발이 또렷하지 않으면(두 발을 벌리고 선 그림) 막지 않고 묻는다', () => {
@@ -304,7 +311,7 @@ test('사전 검수의 결과: 불합격이 하나라도 있으면 불합격, �
 });
 
 test('문제 코드 설명: 사전 검수가 내는 코드마다 뜻과 고치는 법이 있다', () => {
-  for (const code of ['REFERENCE_NEEDED', 'ATTACH_UNSURE', 'ATTACH_NOT_FOUND', 'PART_MIRRORED', 'REF_FACING_MISMATCH', 'ARM_UPSIDE_DOWN', 'ARM_ENDS_UNSURE', 'FACING_LEFT', 'FACING_UNSURE', 'FOOT_BACKWARD', 'FOOT_DIR_UNSURE', 'DIRECTION_UNSURE', 'ARM_BENT_BACKWARD', 'ARM_BEND_REVIEW', 'LEG_BENT_FORWARD', 'LEG_BEND_REVIEW', 'REVIEW_NEEDED', 'PROP_DROPPED']) {
+  for (const code of ['REFERENCE_NEEDED', 'ATTACH_UNSURE', 'ATTACH_NOT_FOUND', 'PART_MIRRORED', 'REF_FACING_MISMATCH', 'ARM_UPSIDE_DOWN', 'ARM_ENDS_UNSURE', 'FACING_LEFT', 'FACING_UNSURE', 'FOOT_BACKWARD', 'FOOT_DIR_UNSURE', 'DIRECTION_UNSURE', 'ARM_BENT_BACKWARD', 'ARM_BEND_REVIEW', 'LEG_BENT_FORWARD', 'LEG_BEND_REVIEW', 'REVIEW_NEEDED', 'PROP_DROPPED', 'HAND_WRIST_UNSURE', 'HAND_ANGLE_REVIEW', 'HAND_ANGLE_WRONG', 'TORSO_NAME_UNSURE', 'TORSO_MISNAMED']) {
     const d = explain(code);
     assert.ok(d && d.title && d.meaning && d.fix, code);
   }
@@ -433,4 +440,34 @@ test('나15 손이 붙는 각도: 모델이 찾은 손끝 방향과 윤곽에서
   // pointing을 주지 않으면(손 좌우만 시험하는 곳) 이 검사를 하지 않는다.
   assert.ok(!anatomyGate([{ name: 'hand_R', id: 5, side: 'R' }], [], [], { hand_5_is: 'right' }).items.some(i => i.check === 'hand_angle'));
   assert.ok(explain('HAND_WRIST_UNSURE')!.fix.includes('look_나15'));
+});
+
+test('가5 몸통 이름: 몸통이 기준 그림에서 맞지 않고 이름 없는 더 넓은 조각이 있으면 리깅하지 않고 묻는다', () => {
+  assert.equal(TORSO_MATCH, 0.6);
+  const props = [{ id: 5, name: 'prop_5', area: 50000 }, { id: 3, name: 'prop_3', area: 900 }];
+  // 틀린 예: 뒷머리를 몸통이라고 부른 시트. 몸통(넓이 10000)은 기준 그림에서 안 맞고(0.0), 진짜 몸통은 다섯 배 넓은 prop_5다.
+  const doubt = torsoDoubt({ id: 9, area: 10000, score: 0 }, props)!;
+  assert.deepEqual(doubt, { id: 9, score: 0, bigger: [{ id: 5, name: 'prop_5', times: 5 }] });
+  const g = anatomyGate([], [], [], undefined, { torsoDoubt: doubt });
+  const it = ans(g, 'torso_name');
+  assert.deepEqual([g.verdict, it.grade, it.blocking, it.code, it.look, it.table], ['unknown', 'ask', true, 'TORSO_NAME_UNSURE', L('가5', 'torso_9'), '가5']);
+  assert.match(it.ask ?? '', /9번이 몸통이 맞으면 ok, 몸통이 다른 조각이면 problem/);
+  assert.equal(anatomyLines(g).find(l => l.id === '가5')?.provisional, true, '출처 없는 값이라 임시로 적힌다 (묻기만 정한다)');
+  // 맞는 예: 큰 망토가 있지만 몸통이 기준 그림과 맞는 시트. 의심하지 않는다.
+  assert.equal(torsoDoubt({ id: 9, area: 10000, score: 0.85 }, props), undefined);
+  // 경계: 점수 0.6부터는 찾은 것으로 본다. 넓이가 같으면 더 넓은 것이 아니다.
+  assert.ok(torsoDoubt({ id: 9, area: 10000, score: 0.59 }, props));
+  assert.equal(torsoDoubt({ id: 9, area: 10000, score: 0.6 }, props), undefined);
+  assert.equal(torsoDoubt({ id: 9, area: 50000, score: 0.1 }, props), undefined);
+  assert.ok(torsoDoubt({ id: 9, area: 49999, score: 0.1 }, props));
+  // 몸통이 안 맞아도 더 넓은 이름 없는 조각이 없으면 이 검사는 묻지 않는다 (소품이 없는 시트).
+  assert.equal(torsoDoubt({ id: 9, area: 10000, score: 0.1 }, []), undefined);
+  assert.equal(torsoDoubt(undefined, props), undefined);
+  // 답: 몸통이 맞다고 답하면 지나가고, 아니라고 답하면 막고 이름을 고치라고 한다 (그림을 다시 받으라고 하지 않는다).
+  assert.equal(ans(anatomyGate([], [], [], { [L('가5', 'torso_9')]: 'ok' }, { torsoDoubt: doubt }), 'torso_name').verdict, 'pass');
+  const no = anatomyGate([], [], [], { [L('가5', 'torso_9')]: 'problem' }, { torsoDoubt: doubt });
+  assert.deepEqual([no.verdict, ans(no, 'torso_name').code], ['fail', 'TORSO_MISNAMED']);
+  assert.match(ans(no, 'torso_name').why, /parts에서 진짜 몸통 조각에 torso라고 적고/);
+  // 몸통 이름을 다른 조각으로 옮기면(번호가 바뀌면) 질문 이름도 바뀌어 옛 답이 쓰이지 않는다.
+  assert.notEqual(L('가5', 'torso_9'), L('가5', 'torso_5'));
 });

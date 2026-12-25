@@ -8,7 +8,7 @@ import { findSkinReference, measurePart } from '../core/measure.js';
 import { nameParts, applyNameAnswers, NamingResult, roster, RosterEntry } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
-import { anatomyGate, rosterItems, gateLookId, lookAnswer, HAND_SEEN, HAND_REVERSED, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
+import { anatomyGate, rosterItems, gateLookId, lookAnswer, torsoDoubt, HAND_SEEN, HAND_REVERSED, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 import { fingerprint } from '../core/verdict.js';
 import { directionGate, referenceFacesOtherWay, needsFacingCheck, DIR_MARGIN } from '../core/direction.js';
@@ -321,6 +321,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       const said: string[] = [];
       if (handNeed.length) said.push(`${handNeed.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 ${o.noVision ? '' : '손 인식 모델이 가리지 못했거나 답과 달라서 '}눈 확인 답이 필요해요.`);
       if (lookNeed.length) said.push(`계산으로 가리지 못해 그림을 보고 답해야 하는 것이 ${lookNeed.length}건 있어요: ${lookNeed.map(i => `${i.id}번 ${i.part}(${i.table ?? i.check})`).join(', ')}.`);
+      // 소품을 붙일 곳도 아직 모르면 같은 질문 파일에 함께 들어 있다: 한 번에 답하게 알린다 (멈추는 횟수를 줄인다).
+      const attachAlso = placed?.attachIssues ?? [];
+      if (attachAlso.length) said.push(`소품을 붙일 곳 ${attachAlso.length}건(${attachAlso.map(i => i.part).join(', ')})도 같은 questions.json에 있어요. 함께 답하면 다시 멈추지 않아요.`);
       const verdict = `해부학 사전 검수를 마치지 못해 리깅을 시작하지 않았어요. ${said.join(' ')}`;
       const next: string[] = [];
       if (handNeed.length) next.push('debug/hands.webp를 크게 보고 questions.json의 손 질문(보이는 면, 엄지 쪽, 오른손인지 왼손인지)에 답해 answers.json으로 저장한 뒤 --answers로 다시 실행하세요.');
@@ -330,7 +333,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
       await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
       log('[run] 사전 검수에 눈으로 보고 한 답이 필요해서 리깅하지 않고 멈춰요');
-      out({ status: 'needs_input', reason: 'ANATOMY_CHECK_NEEDED', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), anatomy: need.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
+      out({ status: 'needs_input', reason: 'ANATOMY_CHECK_NEEDED', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), anatomy: need.map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), ...(attachAlso.length ? { attach: attachAlso.map(i => ({ part: i.part, code: i.code, guess: i.guess, options: i.options, why: i.why })) } : {}), show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
       return EXIT.NEEDS_INPUT;
     }
     const bad = gate.items.filter(i => i.blocking && i.verdict === 'fail');
@@ -342,13 +345,16 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     // 보는 쪽부터 답해야 하므로, 그 파츠를 다시 그리라는 요청서는 아직 내지 않는다.
     const leftOpen = gate.items.find(i => i.check === 'facing' && i.verdict === 'unknown' && i.measured.facing === 'left');
     const sheetFlipped = !facing.length && !!leftOpen && bad.some(i => i.code === 'PART_MIRRORED');
-    const guide = facing.length || sheetFlipped ? null : await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
+    // 몸통 이름이 다른 조각에 붙었다고 답한 것도 그림을 다시 그릴 일이 아니라 이름을 고칠 일이다.
+    const misnamed = bad.filter(i => i.code === 'TORSO_MISNAMED');
+    const guide = facing.length || sheetFlipped || misnamed.length ? null : await writeFixGuide({ dir, name, analysis, refPath, eyeFailed: [], answers, key: split.key, layerConflicts: [], handWrong, anatomyFails: bad });
     const verdict = `해부학 사전 검수에서 떨어져 리깅을 하지 않았어요. ${(facing.length ? facing : bad).map(i => `${i.part}: ${i.why}`).join(' ')}`;
     const next: string[] = [];
     if (facing.some(i => i.code === 'FACING_LEFT')) next.push('왼쪽을 보는 시트예요. 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집은 뒤(한쪽만 뒤집으면 안 돼요) 다시 실행하세요. 그러면 오른쪽을 보는 캐릭터로 리깅돼요.');
     else if (facing.length) next.push('파츠 시트와 기준 그림이 서로 반대쪽을 보고 있어요. 오른쪽을 보는 그림은 그대로 두고, 왼쪽을 보는 그림만 좌우로 뒤집어 다시 실행하세요. 파츠를 다시 그릴 필요는 없어요.');
     if (facing.length && bad.length > facing.length) next.push('다른 불합격 항목은 그림을 뒤집은 뒤에 다시 검수해요.');
     if (sheetFlipped) next.push(`두 발끝이 모두 화면 왼쪽을 향하고, 기준 그림과 좌우가 반대로 맞는 파츠가 있어요 (${bad.filter(i => i.code === 'PART_MIRRORED').map(i => i.part).join(', ')}). 시트가 왼쪽을 보는 그림이면 파츠를 다시 그릴 일이 아니에요: 파츠 그림(시트)을 좌우로 뒤집어 다시 실행하세요. 기준 그림도 왼쪽을 보고 있으면 둘 다 뒤집어요.`, `오른쪽을 보는 시트가 맞다면 answers.json의 checks에 "${leftOpen!.look}": "ok"를 적어 다시 실행하세요. 그러면 뒤집힌 파츠의 수정 요청서를 내요.`);
+    else if (misnamed.length) next.push('answers.json의 parts에서 진짜 몸통 조각의 번호에 torso라고 적고, 몸통이라고 잘못 붙었던 조각에는 맞는 이름(예: hair_back, 소품이면 이름)을 적어 다시 실행하세요. debug/numbered.webp에 조각 번호가 있어요. 그림을 다시 받을 일은 아니에요.');
     else if (!facing.length) next.push(guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.');
     if (!facing.length && bad.some(i => i.check === 'hand_side')) next.push('눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.');
     const report = { tool: 'madirig', version: await version(), status: 'blocked', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: guide, show: guide ? [...show, guide.file] : show, next };
@@ -398,7 +404,12 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       }
     }
     lap('direction', tDir);
-    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about, roster: bodyRoster });
+    // 몸통 이름(가5): 몸통이 기준 그림에서 맞지 않고 이름 없는 더 넓은 조각이 있으면 묻는다.
+    const torsoNamed = names.parts.find(p => p.name === 'torso');
+    const areaOf = (id: number): number => split.parts.find(q => q.id === id)?.area ?? 0;
+    const doubt = torsoDoubt(torsoNamed ? { id: torsoNamed.id, area: areaOf(torsoNamed.id), score: place.matches.torso?.score ?? 0 } : undefined, names.parts.filter(p => p.role === 'prop').map(p => ({ id: p.id, name: p.name, area: areaOf(p.id) })));
+    if (doubt) log(`[run] 몸통 이름이 의심스러워요: ${doubt.id}번(맞춤 점수 ${doubt.score})보다 넓은 이름 없는 조각 ${doubt.bigger.map(b => `${b.id}번`).join(', ')}`);
+    gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { direction, directionMargin: DIR_MARGIN, about, roster: bodyRoster, torsoDoubt: doubt });
     anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
     if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp'], place);
