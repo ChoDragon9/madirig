@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TfliteModel } from '../src/vision/tflite.js';
+import { conv1x1, TfliteModel } from '../src/vision/tflite.js';
 import { classifyHandSide, handDirection, loadHandModel, modelPath, prepareHand } from '../src/vision/handside.js';
 import { handLandmarks } from '../src/core/landmarks.js';
 import { splitSheet } from '../src/core/split.js';
@@ -25,6 +25,20 @@ test('TFLite 실행기: 정해진 입력에서 원래 실행기(LiteRT)와 같�
   assert.ok(Math.abs(lms[1] - 151.18681) < 0.01, `y0 ${lms[1]}`);
   assert.ok(Math.abs(flags[0][0] - 0.00005) < 0.0001, `presence ${flags[0][0]}`);
   assert.ok(Math.abs(flags[1][0] - 0.34346) < 0.001, `handedness ${flags[1][0]}`);
+});
+
+test('1×1 합성곱: 출력 네 채널씩 묶어 더해도 한 채널씩 더한 값과 비트까지 같다 (채널 수가 4로 나뉘지 않아도)', () => {
+  const pixels = 5, C = 7, f32 = (n: number, k: number): Float32Array => Float32Array.from({ length: n }, (_, i) => Math.sin(i * k + k) * 3);
+  for (const O of [1, 3, 4, 5, 8, 11]) for (const bias of [null, f32(O, 0.7)]) {
+    const x = f32(pixels * C, 1.3), w = f32(O * C, 2.1), want = new Float32Array(pixels * O), got = new Float32Array(pixels * O).fill(NaN);
+    for (let p = 0; p < pixels; p++) for (let k = 0; k < O; k++) {
+      let s = bias ? bias[k] : 0;
+      for (let c = 0; c < C; c++) s += x[p * C + c] * w[k * C + c];
+      want[p * O + k] = s;
+    }
+    conv1x1(x, w, bias, pixels, C, O, got);
+    assert.deepEqual(got, want, `O=${O} bias=${!!bias}`);
+  }
 });
 
 test('손 그림 준비: 손목이 아래로 가게 돌리고, 뒤집으면 좌우가 바뀐다', () => {

@@ -50,6 +50,29 @@ function activate(a: Float32Array, act: number): void {
   throw new Error(`지원하지 않는 활성 함수 ${act}`);
 }
 
+/**
+ * 1×1 합성곱: 픽셀마다 입력 C채널에 가중치를 곱해 더해 O채널을 낸다. 모델 곱셈의 대부분이 여기라 출력 네 채널을 한 번에 더한다
+ * (입력 값을 한 번 읽어 네 번 쓴다). 채널마다 더하는 순서는 한 채널씩 할 때와 같아서 결과가 비트까지 같다.
+ */
+export function conv1x1(x: Float32Array, w: Float32Array, bias: Float32Array | null, pixels: number, C: number, O: number, out: Float32Array): void {
+  for (let p = 0; p < pixels; p++) {
+    const xi = p * C, oi = p * O;
+    let k = 0;
+    for (; k + 3 < O; k += 4) {
+      const w0 = k * C, w1 = w0 + C, w2 = w1 + C, w3 = w2 + C;
+      let a = bias ? bias[k] : 0, b = bias ? bias[k + 1] : 0, d = bias ? bias[k + 2] : 0, e = bias ? bias[k + 3] : 0;
+      for (let c = 0; c < C; c++) { const v = x[xi + c]; a += v * w[w0 + c]; b += v * w[w1 + c]; d += v * w[w2 + c]; e += v * w[w3 + c]; }
+      out[oi + k] = a; out[oi + k + 1] = b; out[oi + k + 2] = d; out[oi + k + 3] = e;
+    }
+    // 네 개가 안 남으면 하나씩.
+    for (; k < O; k++) {
+      let s = bias ? bias[k] : 0; const wi = k * C;
+      for (let c = 0; c < C; c++) s += x[xi + c] * w[wi + c];
+      out[oi + k] = s;
+    }
+  }
+}
+
 const padBefore = (inSize: number, outSize: number, k: number, stride: number, same: boolean): number =>
   same ? Math.max(0, (outSize - 1) * stride + k - inSize) >> 1 : 0;
 
@@ -119,14 +142,7 @@ export class TfliteModel {
           const same = fb.byte(op.opt, 0) === 0, sw = fb.int(op.opt, 1, 1), sh = fb.int(op.opt, 2, 1), act = fb.byte(op.opt, 3);
           const out = new Float32Array(OH * OW * O);
           if (KH === 1 && KW === 1 && sw === 1 && sh === 1) {
-            for (let p = 0, n = H * W; p < n; p++) {
-              const xi = p * C, oi = p * O;
-              for (let k = 0; k < O; k++) {
-                let s = bias ? bias[k] : 0; const wi = k * C;
-                for (let c = 0; c < C; c++) s += x[xi + c] * w[wi + c];
-                out[oi + k] = s;
-              }
-            }
+            conv1x1(x, w, bias, H * W, C, O, out);
           } else {
             const pt = padBefore(H, OH, KH, sh, same), pl = padBefore(W, OW, KW, sw, same);
             for (let oy = 0; oy < OH; oy++) for (let ox = 0; ox < OW; ox++) {
