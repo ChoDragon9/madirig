@@ -119,7 +119,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     // 손: 손목 그루터기와 주먹
     const x = first ? 740 : 860;
     // 손목은 팔 끝(폭 52)과 폭이 거의 같다. 맨살끼리 만나는 손목에 계단이 있으면 맞는 그림이 아니다.
-    const wristW = first && opts.thinWrist ? 22 : opts.smallHands ? 36 : 50, fist = opts.smallHands ? 30 : 37;
+    const wristW = first && opts.thinWrist ? 22 : opts.smallHands ? 36 : 50, fist = opts.smallHands ? 30 : 33;
     // 살색이지만 톤이 다른 손 (AI가 파츠마다 살색을 조금씩 다르게 칠하는 경우).
     const skin: RGBA = first && opts.offColorHand ? [236, 196, 172, 255] : SKIN;
     capO(x, 420, x, 462, wristW); dotO(x, 492, fist);
@@ -136,7 +136,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
   } else if (name === 'prop') {
     // 장화와 같은 색이면 기준 그림에서 장화 위에 얹혀 찾아지므로 다른 색으로 칠한다.
     // 길게 그린다: 기준 그림에서 주먹에 가려지는 몫이 작아야 소품을 찾을 수 있다.
-    capO(850, 560, 905, 985, 16); cap(850, 560, 905, 985, 16, STICK);
+    capO(850, 560, 905, 985, 20); cap(850, 560, 905, 985, 20, STICK);
   } else if (name === 'hat') {
     // 모자: 둥근 윗부분과 챙
     dotO(190, 800, 78); capO(100, 850, 280, 850, 30);

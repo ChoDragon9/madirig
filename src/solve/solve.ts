@@ -743,11 +743,18 @@ export class Solver {
     return { ...scale, [`leg_${short}`]: Math.round(s1 * 10000) / 10000 };
   }
 
-  /** 기준 그림에서 잰 손의 배율 (몸통이 1). 한 사람의 두 손은 같은 크기라, 둘 다 찾았으면 가운데 값이고 하나만 찾았으면 그 값이다. 못 찾았거나, 두 값이 11% 넘게 달라 엉뚱한 것을 찾은 듯하면 null. */
-  private handRef(): number | null {
-    const seen = SIDES.map(s => this.opt.refScales?.[`hand_${s}`]).filter((m): m is { score: number; scale: number } => !!m && m.score >= HAND_REF_SCORE);
-    if (seen.length === 2 && Math.max(seen[0].scale, seen[1].scale) / Math.min(seen[0].scale, seen[1].scale) > HAND_PAIR_RATIO) return null;
-    return seen.length ? seen.reduce((s, m) => s + m.scale, 0) / seen.length : null;
+  /**
+   * 기준 그림에서 잰 손의 배율. scale은 지금 쓰는 배율 묶음이다. 한 사람의 두 손은 같은 크기라, 둘 다 찾았으면 가운데 값이고 하나만 찾았으면 그 값이다.
+   * 잰 배율은 몸통이 1인데, 몸통 하나를 잘못 재면 손까지 틀린다. 그래서 몸통, 머리, 팔다리가 커진 만큼의 가운데 값에 견준다.
+   * 못 찾았거나, 두 값이 11% 넘게 달라 엉뚱한 것을 찾은 듯하면 null.
+   */
+  private handRef(scale: Record<string, number>): number | null {
+    const m = this.opt.refScales ?? {}, sure = (n: string): number | null => (m[n] && m[n].score >= HAND_REF_SCORE ? m[n].scale : null);
+    const seen = SIDES.map(s => sure(`hand_${s}`)).filter((v): v is number => v !== null);
+    if (!seen.length || (seen.length === 2 && Math.max(...seen) / Math.min(...seen) > HAND_PAIR_RATIO)) return null;
+    const body = ['torso', 'head', 'leg_R', 'leg_L', 'arm_R', 'arm_L'].flatMap(n => { const v = sure(n); return v === null ? [] : [v / (scale[n] ?? 1)]; }).sort((a, b) => a - b), k = body.length >> 1;
+    const mid = !body.length ? 1 : body.length % 2 ? body[k] : (body[k - 1] + body[k]) / 2;
+    return seen.reduce((s, v) => s + v, 0) / seen.length / mid;
   }
 
   /**
@@ -755,7 +762,7 @@ export class Solver {
    * 폭만 보고 맞추면 소매가 넓거나 손목이 가늘게 그려진 손이 몸보다 커진다. 기준 그림을 따른 손의 폭 차이는 적어만 둔다 (다5는 알림). scaleName이 없으면 기록하지 않는다.
    */
   private fitCoarse(scale: Record<string, number>, scaleName?: string): { out: Record<string, number>; why: Set<string> } {
-    const a = this.opt.analysis, out = { ...scale }, why = new Set<string>(), ref = this.handRef();
+    const a = this.opt.analysis, out = { ...scale }, why = new Set<string>(), ref = this.handRef(out);
     for (const side of SIDES) {
       const al = a.arm[side], hd = a.hand[side], name = `hand_${side}`;
       if (!al || !hd || a.shared.has(name)) continue;
@@ -775,7 +782,7 @@ export class Solver {
 
   /** 손 크기를 정하고, 살갗끼리 만나는 손목이면 윤곽선이 이어지게 조금 더 다듬는다 (재시도에서 바꾸는 값 가운데 하나). */
   private fitWidths(scale: Record<string, number>, scaleName: string): { scale: Record<string, number>; why: string } {
-    const a = this.opt.analysis, { out, why } = this.fitCoarse(scale, scaleName), ref = this.handRef();
+    const a = this.opt.analysis, { out, why } = this.fitCoarse(scale, scaleName), ref = this.handRef(scale);
     // 폭은 비슷해도 화면에서 1px 넘게 어긋날 수 있다. 눈에 띄지 않을 만큼만 손 크기를 바꿔 윤곽선을 잇는다.
     for (const side of SIDES) {
       const n = `hand_${side}`, s0 = out[n] ?? 1, joint = `wrist_${side}`;
