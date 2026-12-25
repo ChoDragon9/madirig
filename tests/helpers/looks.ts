@@ -7,17 +7,19 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sha256File } from '../../src/io/image.js';
 import { lookAbout } from '../../src/cli/run.js';
-import { gateLookId } from '../../src/core/anatomy.js';
+import { gateLookId, limbsWhere } from '../../src/core/anatomy.js';
 
 /** 키는 '<표 번호>:<어디>', 값은 ok, problem, unsure. 어디는 파츠 이름이고, 두 발끝(나4)은 feet, 시트가 보는 쪽(나7)은 sheet다. */
 export type Looks = Record<string, string>;
 /**
  * 기준 그림으로 좌우를 가리지 못한 파츠는 모두 "같은 방향"이라고 답한 것으로 친다.
  * 손목(나15)도 답해 둔다: 테스트는 손 인식 모델을 끄고 돌려서, 손목을 맞는 끝에서 찾았는지 견줄 것이 없어 묻는다.
+ * 팔다리의 앞뒤(나9)도 답해 둔다: 굽은 팔처럼 두 팔이 서로 다른 인형에서만 묻는다.
  * 손목 질문은 파츠 번호로 묻는다 (hand_<번호>). 인형의 손이 몇 번인지는 시트마다 달라서 있을 만한 번호를 모두 넣어 둔다.
  */
 export const LOOKS_OK: Looks = {
   ...Object.fromEntries(['torso', 'head', 'hair_front', 'hair_back', 'arm_R', 'arm_L', 'leg_R', 'leg_L'].map(p => [`나5:${p}`, 'ok'])),
+  '나9:limbs': 'ok',
   ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`나15:hand_${i + 1}`, 'ok'])),
 };
 
@@ -30,7 +32,11 @@ export async function lookNames(looks: Looks, sheet: string, refPath: string | n
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(looks)) {
     const [table, where] = k.split(':');
-    if (/_\d+$/.test(where)) out[gateLookId(table, where, about)] = v;
+    if (where === 'limbs') {
+      // 인형 시트에서는 R과 L이 늘 이웃한 번호이고, 두 팔이 두 다리보다 앞 번호다.
+      const pair = (r: number): { idR: number; idL: number } => ({ idR: r, idL: r + 1 });
+      for (const a of ids) { out[gateLookId(table, limbsWhere([pair(a)]), about)] = v; for (const b of ids) if (a + 1 < b) out[gateLookId(table, limbsWhere([pair(a), pair(b)]), about)] = v; }
+    } else if (/_\d+$/.test(where)) out[gateLookId(table, where, about)] = v;
     else if (where === 'feet' || where === 'sheet') { for (const a of ids) for (const b of ids) if (a < b) out[gateLookId(table, where, about, [a, b])] = v; }
     else for (const id of ids) out[gateLookId(table, where, about, [id])] = v;
   }

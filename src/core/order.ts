@@ -1,0 +1,144 @@
+// 앞뒤 검수(나9): 가까운(R) 팔다리 그림이 정말 기준 그림의 앞쪽 팔다리인지 본다. 파일 입출력 없음.
+//
+// 그리는 순서는 이름으로 정한다 (R은 몸통 앞, L은 몸통 뒤). 그래서 두 팔의 그림이 서로 바뀐 시트면 먼 팔이 몸통 앞에 온다.
+// 두 그림을 기준 그림에서 저마다 찾은 뒤, 겹친 곳의 색이 어느 파츠의 색인지로 앞뒤를 읽어 이름과 견준다.
+// "어느 쪽이 앞"을 가르는 값에는 출처가 없다. 그래서 불합격은 내지 않는다: 어긋나 보이면 경고, 가리지 못하면 묻는다.
+import { Analysis, xfApply, xfInvert } from './assemble.js';
+import { PartPiece } from './split.js';
+import { RefContext, RefMatch, MatchOptions, matchPart, claim, frontOf } from './refmatch.js';
+
+/** 두 그림이 같은 자리에 맞을 때, 점수 차가 이만큼은 나야 어느 그림의 자리인지 가렸다고 본다. 출처 없는 임시 값. */
+export const ORDER_MARGIN = 0.08;
+/** 맞춤 점수가 이만큼은 되어야 그 그림을 기준 그림에서 찾았다고 본다. 출처 없는 임시 값 (방향 검수와 같다). */
+export const ORDER_MIN_SCORE = 0.6;
+/** 두 그림에서 같은 픽셀의 몫이 이 이상이면 같은 그림이다: 이름이 바뀌어도 리그가 같다. 출처 없는 임시 값 (좌우가 같은 그림을 가르는 값과 같다). */
+export const ORDER_SAME = 0.95;
+/** 두 그림의 자리가 (작은 쪽 넓이의) 이만큼 넘게 겹치면 같은 자리로 본다. 출처 없는 임시 값. */
+export const ORDER_SHARED = 0.5;
+
+/** 앞뒤를 읽은 값: 1이면 앞, -1이면 뒤, 0이면 겹치지 않거나 색이 비슷해 알 수 없음. */
+export type Layer = 1 | 0 | -1;
+
+/** 한 쌍(두 팔 또는 두 다리)을 기준 그림에서 잰 것. */
+export interface PairEvidence {
+  /** 두 그림에서 같은 픽셀의 몫. */
+  same: number;
+  /** 가려지지 않았다고 치고 저마다 찾은 점수. */
+  scoreR: number; scoreL: number;
+  /** 두 그림이 기준 그림의 같은 자리에 맞았는지. */
+  shared: boolean;
+  /** 저마다 찾은 자리에서 몸통보다 앞인지. 다리는 두 다리 모두 몸통 뒤라 재지 않는다(0). */
+  torsoR: Layer; torsoL: Layer;
+  /** R이 L보다 앞인지. 같은 자리에 맞았으면, 덜 맞은 그림을 다른 자리에서 다시 찾아 잰 값. */
+  between: Layer;
+}
+
+/**
+ * ok 기준 그림과 같음, same 두 그림이 같아 따질 것이 없음, swapped 앞뒤가 이름과 반대로 보임,
+ * both_front 두 팔이 모두 몸통 앞에 있고 서로 겹치지 않아 어느 쪽이 가까운지 알 수 없음, unknown 알 수 없음.
+ */
+export type OrderVerdict = 'ok' | 'same' | 'swapped' | 'both_front' | 'unknown';
+
+/** 잰 값으로 한 쌍의 앞뒤를 정한다. */
+export function pairOrder(kind: 'arm' | 'leg', e: PairEvidence): OrderVerdict {
+  const EPS = 1e-9;
+  if (e.same >= ORDER_SAME - EPS) return 'same';
+  const fR = e.scoreR >= ORDER_MIN_SCORE - EPS, fL = e.scoreL >= ORDER_MIN_SCORE - EPS;
+  if (e.shared) {
+    // 한 자리에 두 그림이 다 맞았다: 또렷이 더 잘 맞는 그림이 그 자리의 주인이다.
+    const d = e.scoreR - e.scoreL;
+    if (Math.abs(d) < ORDER_MARGIN - EPS) return 'unknown';
+    const winR = d > 0;
+    if (!(winR ? fR : fL)) return 'unknown';
+    if (kind === 'arm' && (winR ? e.torsoR : e.torsoL) === 1) return winR ? 'ok' : 'swapped';
+    // 이긴 그림이 다른 그림보다 앞이라고 읽혔을 때만 정한다.
+    if (e.between === (winR ? 1 : -1)) return winR ? 'ok' : 'swapped';
+    return 'unknown';
+  }
+  if (fR && fL && e.between) return e.between === 1 ? 'ok' : 'swapped';
+  if (kind === 'leg') return 'unknown';
+  const R = fR ? e.torsoR : 0, L = fL ? e.torsoL : 0;
+  if (R === 1) return L === 1 ? 'both_front' : 'ok';
+  // 먼 팔 그림만 몸통 앞에 있다. (R이 몸통 뒤로만 읽힌 것은 자리를 잘못 찾은 때가 많아 정하지 않고 묻는다.)
+  return L === 1 ? 'swapped' : 'unknown';
+}
+
+export interface OrderPair { kind: 'arm' | 'leg'; verdict: OrderVerdict; idR: number; idL: number; evidence: PairEvidence }
+
+/** 두 그림을 가운데를 맞춰 포갰을 때 같은 픽셀의 몫 (0..1). 한 칸 어긋남은 봐준다. */
+export function sameImage(a: PartPiece, b: PartPiece): number {
+  let best = 0;
+  for (const sy of [-1, 0, 1]) for (const sx of [-1, 0, 1]) {
+    const ox = Math.round((b.box.w - a.box.w) / 2) + sx, oy = Math.round((b.box.h - a.box.h) / 2) + sy;
+    let same = 0;
+    for (let y = 0; y < a.box.h; y++) for (let x = 0; x < a.box.w; x++) {
+      const p = y * a.box.w + x, bx = x + ox, by = y + oy;
+      if (!a.mask[p] || bx < 0 || by < 0 || bx >= b.box.w || by >= b.box.h) continue;
+      const q = by * b.box.w + bx;
+      if (!b.mask[q]) continue;
+      const A = a.image.data, B = b.image.data, i = p * 4, j = q * 4;
+      if (Math.abs(A[i] - B[j]) + Math.abs(A[i + 1] - B[j + 1]) + Math.abs(A[i + 2] - B[j + 2]) <= 48) same++;
+    }
+    best = Math.max(best, same / Math.max(1, a.area, b.area));
+  }
+  return best;
+}
+
+/** 기준 그림에서 두 자리가 겹친 넓이 ÷ 작은 쪽 넓이. */
+function overlapOf(a: PartPiece, ma: RefMatch, b: PartPiece, mb: RefMatch): number {
+  const step = Math.max(2, Math.round(Math.sqrt(b.area) / 40));
+  let n = 0, hit = 0;
+  for (let y = 0; y < b.box.h; y += step) for (let x = 0; x < b.box.w; x += step) {
+    if (!b.mask[y * b.box.w + x]) continue;
+    n++;
+    const [rx, ry] = xfApply(mb.xf, x + b.box.x, y + b.box.y), [sx, sy] = xfInvert(ma.xf, rx, ry);
+    const px = Math.floor(sx - a.box.x), py = Math.floor(sy - a.box.y);
+    if (px >= 0 && py >= 0 && px < a.box.w && py < a.box.h && a.mask[py * a.box.w + px]) hit++;
+  }
+  const A = a.area * ma.scale ** 2, B = b.area * mb.scale ** 2;
+  return n ? hit / n * B / Math.min(A, B) : 0;
+}
+
+/** 두 팔과 두 다리의 앞뒤를 기준 그림에서 잰다. 한쪽 그림이 없거나 같이 쓰는 쌍은 견줄 것이 없어 뺀다. */
+export function limbOrder(a: Analysis, ctx: RefContext, progress?: (m: string) => void): OrderPair[] {
+  const out: OrderPair[] = [], torso = a.parts.get('torso'), tl = a.torso;
+  if (!torso || !tl) return out;
+  const { ref, K } = ctx, refH = ref.bbox.y1 - ref.bbox.y0;
+  for (const kind of ['arm', 'leg'] as const) {
+    const nR = `${kind}_R`, nL = `${kind}_L`, R = a.parts.get(nR), L = a.parts.get(nL), lR = a[kind].R, lL = a[kind].L;
+    if (!R || !L || !lR || !lL || a.shared.has(nR) || a.shared.has(nL)) continue;
+    const e: PairEvidence = { same: sameImage(R.piece, L.piece), scoreR: 0, scoreL: 0, shared: false, torsoR: 0, torsoL: 0, between: 0 };
+    const pair: OrderPair = { kind, verdict: 'same', idR: R.named.id, idL: L.named.id, evidence: e };
+    out.push(pair);
+    if (e.same >= ORDER_SAME) continue;
+    progress?.(`두 ${kind === 'arm' ? '팔' : '다리'}의 앞뒤를 기준 그림과 견주는 중`);
+    // 두 그림을 같은 조건으로 찾는다: 어느 쪽 관절에 붙는 그림인지도 아직 모르니 두 관절의 가운데에 묶는다.
+    const at = (s: 'R' | 'L', r: number): [number, number] => { const c = (kind === 'arm' ? tl.shoulder(s, r) : tl.hip(s, r))[0]; return xfApply(ctx.torso.xf, c.x, c.y); };
+    const pR = at('R', lR.capRadius), pL = at('L', lL.capRadius);
+    const mid: [number, number] = [(pR[0] + pL[0]) / 2, (pR[1] + pL[1]) / 2], radius = refH * 0.07 + Math.hypot(pR[0] - pL[0], pR[1] - pL[1]) / 2;
+    const rotations: number[] = [];
+    if (kind === 'arm') for (let r = -100; r <= 100; r += 12.5) rotations.push(r); else rotations.push(-24, -16, -8, 0, 8, 16, 24);
+    // 팔은 앞머리와 소품만, 다리는 몸통까지 그 앞에 올 수 있다.
+    const front = (kind === 'arm' ? ctx.before.get('head') ?? ctx.before.get('torso') : ctx.before.get('leg_R')) ?? ref.levels.map(l => new Uint8Array(l.img.w * l.img.h));
+    const find = (piece: PartPiece, prox: { x: number; y: number }, claimed: Uint8Array[]): RefMatch => {
+      const o: MatchOptions = { scaleMin: K * 0.8, scaleMax: K * 1.22, rotations, claimed, pin: { sx: prox.x, sy: prox.y, rx: mid[0], ry: mid[1], radius } };
+      return matchPart(piece, ref, o);
+    };
+    let mR = find(R.piece, lR.prox[0], front), mL = find(L.piece, lL.prox[0], front);
+    e.scoreR = mR.score; e.scoreL = mL.score;
+    e.shared = overlapOf(R.piece, mR, L.piece, mL) >= ORDER_SHARED;
+    // 몸통을 또렷이 찾지 못했으면 몸통 앞인지 읽은 값을 믿지 않는다.
+    if (kind === 'arm' && ctx.torso.score >= ORDER_MIN_SCORE) {
+      e.torsoR = frontOf(R.piece, mR, torso.piece, ctx.torso, ref) as Layer;
+      e.torsoL = frontOf(L.piece, mL, torso.piece, ctx.torso, ref) as Layer;
+    }
+    if (e.shared) {
+      const winR = e.scoreR >= e.scoreL, held = front.map(c => c.slice());
+      claim(winR ? R.piece : L.piece, winR ? mR : mL, ref, held);
+      if (winR) mL = find(L.piece, lL.prox[0], held); else mR = find(R.piece, lR.prox[0], held);
+    }
+    if (mR.score >= ORDER_MIN_SCORE && mL.score >= ORDER_MIN_SCORE) e.between = frontOf(R.piece, mR, L.piece, mL, ref) as Layer;
+    pair.verdict = pairOrder(kind, e);
+  }
+  return out;
+}

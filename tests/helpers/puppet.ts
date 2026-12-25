@@ -62,6 +62,10 @@ export interface PuppetOptions {
   extraArm?: boolean;
   /** 몸통, 두 팔, 두 다리를 크림색 옷으로 덮는다. 살은 얼굴과 두 손에만 남는다 (맞는 그림: 긴 소매와 긴 바지). */
   creamClothes?: boolean;
+  /** 뒤쪽 팔의 소매를 빨갛게 칠한다 (두 팔이 서로 다른 그림이라 앞뒤를 가릴 수 있다). 기준 그림도 같다. */
+  redFarArm?: boolean;
+  /** 시트에서 두 팔의 자리를 서로 바꿔 그린다 (망가뜨린 입력: 왼쪽 그림이 R이 되므로 두 이름이 바뀐다). 기준 그림은 바르다. */
+  swapArms?: boolean;
   /** 두 손만 시트에 이 배율로 그린다 (기준 그림은 그대로). 파츠마다 배율이 다른 시트. */
   sheetHandScale?: number;
   /** 앞쪽 손(R)만 시트에 이 배율로 그린다. */
@@ -88,6 +92,8 @@ export interface PuppetRefOptions {
   floatingProp?: boolean;
   /** 기준 그림 전체를 좌우로 뒤집는다 (시트와 반대쪽을 보는 기준 그림). */
   mirrored?: boolean;
+  /** 뒤쪽 팔도 몸통 앞에 그린다 (두 팔이 모두 앞에 있는 맞는 자세). */
+  farArmInFront?: boolean;
   /** 파츠를 기준 그림의 다른 자리에 그린다: 몸통의 시트 자리를 기준으로 옮길 거리 (1024 기준 px). 예: 손을 모자 옆으로 든 자세. */
   at?: Partial<Record<PuppetPart, [number, number]>>;
 }
@@ -134,6 +140,7 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
       capO(x, 410, x + 8, 580, 60); cap(x, 410, x + 8, 580, 60, SHIRT);
     } else if (opts.creamClothes) { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, CREAM); }
     else { capO(x, 410, x + 8, 610, 52); cap(x, 410, x + 8, 610, 52, opts.whiteSleeves ? WHITE_CLOTH : opts.sleeves ? SHIRT : SKIN); cap(x, 410, x + 3, 490, 52, opts.whiteSleeves ? WHITE_CLOTH : SHIRT); }
+    if (!first && opts.redFarArm) cap(x, 410, x + 3, 490, 52, RED);
     if (opts.marks) cap(x - 14, 425, x - 9, 585, 10, GOLD);
     if (first && opts.cutArmTop) for (let yy = 370; yy < 418; yy++) strokeLine(img, (x - 40) * S, yy * S, (x + 40) * S, yy * S, 2 * S, KEY);
   } else if ((name === 'hand_R' || name === 'hand_L') && opts.slimHands) {
@@ -248,7 +255,9 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
     const part = drawPart(name, opts, S, W, H);
     if (name === 'arm_R' && opts.upsideDownArm) flipInPlace(part, true);
     if (opts.mirror?.includes(name)) flipInPlace(part, false);
-    stamp(img, part, 0, 0);
+    // 두 팔은 시트에서 140 떨어져 있다.
+    const to = opts.swapArms && /^arm_/.test(name) ? (name === 'arm_R' ? 140 : -140) : 0;
+    stamp(img, part, Math.round(to * S), 0);
   }
   // 세 번째 팔: 손 아래, 뒤쪽 다리 오른쪽의 빈 곳.
   if (opts.extraArm) stamp(img, drawPart('arm_L', opts, S, W, H), Math.round(290 * S), Math.round(300 * S));
@@ -264,7 +273,7 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, whiteSleeves: opts.whiteSleeves, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, taperedArm: opts.taperedArm || opts.upsideDownArm };
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;
@@ -274,6 +283,7 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
     ...(ref.at ?? {}),
   };
   const order: PuppetPart[] = ['hair_back', 'arm_L', 'hand_L', 'leg_L', 'leg_R', 'torso', 'head', 'hair_front', 'hat', 'arm_R', 'prop', 'hand_R'];
+  if (ref.farArmInFront) order.splice(order.indexOf('arm_R'), 0, ...order.splice(order.indexOf('arm_L'), 1));
   const have = partList(clean);
   for (const name of order) {
     if (!have.includes(name)) continue;

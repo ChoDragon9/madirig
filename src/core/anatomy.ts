@@ -10,18 +10,20 @@
 // - 보는 쪽: 두 발끝이 모두 화면 왼쪽을 향하면 왼쪽을 보는 캐릭터다. 이 도구는 오른쪽을 보는 그림만 리깅한다.
 import { Profile } from './measure.js';
 import { LimbLandmarks, HandLandmarks } from './landmarks.js';
-import { iGa } from './ko.js';
+import { iGa, eunNeun } from './ko.js';
 import { checkLine, lookId } from './verdict.js';
 import type { CheckLine, Limit, Grade } from './verdict.js';
 import type { RosterEntry, ExtraPart } from './naming.js';
 import { EXTRA_LIKE } from './naming.js';
+import { ORDER_MARGIN, ORDER_MIN_SCORE, ORDER_SAME, ORDER_SHARED } from './order.js';
+import type { OrderPair } from './order.js';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
-  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
-  check: 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
+  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), limb_order(가까운 팔다리가 앞인지), facing(보는 쪽). */
+  check: 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'limb_order' | 'facing';
   part: string;
   id: number;
   verdict: Verdict;
@@ -195,6 +197,10 @@ const LIMITS = {
   armTopWrist: { value: ARM_TOP_WRIST, unit: '배', about: '팔 위쪽 끝 폭 ÷ 손목 폭', basis: '맞는 팔 1.47배 이상, 뒤집은 팔 0.96배 (직접 잰 값)' },
   footClear: { value: FOOT_CLEAR, unit: '', about: '발끝 쪽이 또렷한 정도', basis: '실제 다리 115개의 가운데값 0.32, 다섯에 하나는 0.15 미만 (직접 잰 값)' },
   footBackward: { value: FOOT_BACKWARD_CLEAR, unit: '', about: '뒤쪽을 본 발이 또렷한 정도', basis: '실제 그림 25벌: 발을 벌리고 선 맞는 그림에서 왼쪽으로 잡힌 발은 0.01~0.17, 바르게 본 발은 0.33~0.57 (검사 쪽이 잰 값)' },
+  orderMargin: { value: ORDER_MARGIN, unit: '', about: '한 자리에 두 그림이 다 맞을 때 주인을 가르는 점수 차', basis: '방향 검수의 점수 차와 같음. 경고와 묻기만 정함' },
+  orderScore: { value: ORDER_MIN_SCORE, unit: '', about: '팔다리를 기준 그림에서 찾았다고 치는 점수', basis: '기준 그림에서 파츠를 찾았다고 치는 기존 값과 같음. 경고와 묻기만 정함' },
+  orderShared: { value: ORDER_SHARED, unit: '', about: '두 그림이 같은 자리에 맞았다고 보는 겹침', basis: '두 손이 같은 자리인지 가르는 값과 같음. 경고와 묻기만 정함' },
+  orderSame: { value: ORDER_SAME, unit: '', about: '두 팔(다리)이 같은 그림이라고 보는 픽셀의 몫', basis: '좌우가 같은 그림을 가르는 값과 같음. 실제 그림의 두 팔은 0.12~0.22, 두 다리는 0.18~0.69 (직접 잰 값)' },
   selfSymmetric: { value: SELF_SYMMETRIC, unit: '', about: '제 거울상과 같은 픽셀의 몫', basis: '실제 파츠 0.04~0.68, 무늬 없는 인형 0.98~1.0 (직접 잰 값)' },
 } satisfies Record<string, Limit>;
 export const GATE_LIMITS: Record<keyof typeof LIMITS, Limit> = LIMITS;
@@ -206,13 +212,14 @@ const LOOK_TEXT: Record<string, string> = {
   '나4': '발 모양이 둥글어 두 발끝이 같은 쪽을 향하는지 가리지 못함',
   '나5': '기준 그림으로 좌우 방향을 가리지 못함',
   '나6': '팔의 위아래가 뒤바뀌어 보임',
+  '나9': '가까운 팔다리가 앞, 먼 팔다리가 뒤인지 기준 그림으로 확인하지 못함',
   '나7': '시트가 오른쪽을 보는지 가리지 못함',
   '나15': '손목을 맞는 끝에서 찾았는지 가리지 못함',
   '가5': '몸통이라고 이름 붙인 조각이 기준 그림에서 맞지 않고, 이름 없는 더 넓은 조각이 있음',
   '가4': '이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮음',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', limb_order: '가까운 팔다리가 앞, 먼 팔다리가 뒤인가', facing: '캐릭터가 오른쪽을 보는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', limb_order: '나9', arm_ends: '나6', facing: '나7' };
 
 /**
  * 눈으로 보고 답할 질문의 이름. 공통 틀의 lookId로 만든다: look_<표 번호>_<어디>_<지문>.
@@ -224,6 +231,10 @@ const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extr
  */
 export function gateLookId(table: string, where: string, about = '', pieces: number[] = []): string {
   return lookId({ id: table, label: '', grade: 'ask', pass: false, text: LOOK_TEXT[table] ?? '', where, about: boundAbout(about, pieces) });
+}
+/** 나9 질문의 '어디': 어느 조각이 R이고 어느 조각이 L인지. 예: limbs_5-6_9-10. */
+export function limbsWhere(pairs: ReadonlyArray<{ idR: number; idL: number }>): string {
+  return `limbs_${pairs.map(p => `${p.idR}-${p.idL}`).join('_')}`;
 }
 /** 그림들의 지문에 조각 번호를 더한다 (번호는 작은 것부터). */
 function boundAbout(about: string, pieces: number[]): string {
@@ -261,6 +272,8 @@ export interface GateOptions {
    * 뒤집힌 파츠는 불합격이고, 가리지 못한 파츠는 눈으로 보고 답해야 한다 (발끝으로 방향이 확인된 다리는 묻지 않는다).
    */
   direction?: DirectionFinding[];
+  /** 두 팔과 두 다리의 앞뒤를 기준 그림에서 잰 것 (order.ts의 limbOrder). 주면 결과에 limb_order 항목 하나로 들어간다. */
+  order?: OrderPair[];
   /** direction의 점수 차 기준 (보고서에 같이 적는다). */
   directionMargin?: number;
   /** 입력 그림들(파츠 그림과 기준 그림)의 지문. 눈으로 본 답을 그 그림에 묶는다. */
@@ -371,7 +384,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const table = base.table ?? CHECK_TABLE[base.check];
     // 답을 조각에 묶는다: 파츠 하나를 묻는 질문은 그 조각의 번호, 여러 조각을 묻는 질문은 넘겨받은 번호들.
     const about = boundAbout(opts.about ?? '', pieces ?? (where === base.part ? [base.id] : []));
-    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' ? 'debug/reference.webp' : base.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', about, limits });
+    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' || base.check === 'limb_order' ? 'debug/reference.webp' : base.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', about, limits });
     const key = lookId(line);
     const ans = lookAnswer(checks, key);
     const measured = { ...base.measured, ...(ans ? { answer: ans } : {}) };
@@ -601,8 +614,39 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     });
   }
 
+  // 팔다리의 앞뒤(나9): 두 팔과 두 다리를 한 질문으로 묶는다 (캐릭터마다 많아야 하나).
+  if (opts.order) {
+    const pairs = opts.order, word = { arm: '팔', leg: '다리' } as const;
+    const say = (p: OrderPair): string => {
+      const k = word[p.kind], a = `${p.idR}번 ${p.kind}_R`, b = `${p.idL}번 ${p.kind}_L`;
+      return p.verdict === 'ok' ? `기준 그림에서도 ${a}이 가까운 ${p.kind === 'arm' ? '팔이에요' : '다리예요'}.`
+        : p.verdict === 'same' ? `두 ${eunNeun(k)} 같은 그림이라 이름이 바뀌어도 리그가 같아요.`
+        : p.verdict === 'swapped' ? `기준 그림에서는 ${b}의 그림이 앞에 있어요. ${a}과 ${b}의 그림이 서로 바뀐 것처럼 보여요.`
+        : p.verdict === 'both_front' ? `기준 그림에서는 두 ${iGa(k)} 모두 몸통 앞에 있고 서로 겹치지 않아, ${a}과 ${b} 가운데 어느 쪽이 가까운 ${k}인지 가리지 못했어요. 리그는 ${b}을 몸통 뒤에 그려요.`
+        : `두 ${k}(${a}, ${b})의 그림은 기준 그림에서 또렷이 겹치지 않거나, 가려졌거나, 색이 비슷해 앞뒤를 가리지 못했어요.`;
+    };
+    const measured: Record<string, number | string> = {};
+    for (const { kind, verdict, evidence: e } of pairs) Object.assign(measured, { [`${kind}_order`]: verdict, [`${kind}_same`]: +e.same.toFixed(2), ...(verdict === 'same' ? {} : { [`${kind}_score_R`]: +e.scoreR.toFixed(2), [`${kind}_score_L`]: +e.scoreL.toFixed(2) }) });
+    const doubt = pairs.filter(p => p.verdict !== 'ok' && p.verdict !== 'same');
+    const first = doubt[0] ?? pairs[0];
+    const base = { check: 'limb_order' as const, part: first ? `${first.kind}_R` : 'arm_R', id: first?.idR ?? 0, measured, table: '나9' };
+    if (!doubt.length) items.push({ ...base, blocking: true, verdict: 'pass', why: pairs.map(say).join(' ') || '두 팔이나 두 다리가 저마다 그려진 쌍이 없어 견줄 것이 없어요.' });
+    else {
+      const what = doubt.map(say).join(' '), swapped = doubt.some(p => p.verdict === 'swapped'), stop = doubt.some(p => p.verdict === 'unknown');
+      const fix = doubt.map(p => `"${p.idR}": "${p.kind}_L", "${p.idL}": "${p.kind}_R"`).join(' 또는 ');
+      // 하나라도 알 수 없으면 멈추고 묻고, 어긋나 보이거나 두 팔이 다 앞인 것뿐이면 리깅은 하되 답이 있어야 합격한다 (임시 기준이라 불합격은 내지 않는다).
+      // 질문은 어느 조각이 R이고 L인지에 묶는다: 이름을 서로 바꾸면 질문 이름도 바뀌어 다시 본다.
+      look(base, stop ? 'ask' : 'warn', limbsWhere(pairs), [GATE_LIMITS.orderMargin, GATE_LIMITS.orderScore, GATE_LIMITS.orderShared, GATE_LIMITS.orderSame], {
+        ask: `이름에 R이 붙은 팔다리가 화면에서 가까운(앞쪽) 팔다리가 맞나요? ${what} debug/numbered.webp의 조각과 기준 그림(debug/reference.webp의 왼쪽)을 견줘 보고, ${doubt.map(p => `${p.idR}번이 가까운 ${word[p.kind]}, ${p.idL}번이 먼 ${word[p.kind]}`).join(', ')}인 것이 맞으면 ok, 하나라도 서로 바뀌었으면 problem.`,
+        openCode: swapped ? 'LIMB_ORDER_REVIEW' : 'LIMB_ORDER_UNSURE', open: `${what} 그림을 보고 답해야 ${stop ? '리깅해요' : '합격해요'}.`,
+        ok: `${what} 그림을 보고 R이 가까운 쪽이 맞다고 답했어요.`,
+        problemCode: 'LIMB_SWAPPED', problem: `그림을 보고 가까운 팔다리와 먼 팔다리의 그림이 서로 바뀌었다고 답했어요. answers.json의 parts에서 바뀐 쌍의 이름을 서로 바꿔 다시 실행하세요 (${fix}). 그림을 다시 받을 일은 아니에요.`,
+      });
+    }
+  }
+
   // 공통 판정 틀의 줄: 눈으로 보고 답하는 항목은 위에서 만들었고, 나머지(계산으로 통과했거나 떨어진 것, 손 질문)는 여기서 만든다.
-  const errorLimit: Partial<Record<AnatomyItem['check'], Limit>> = { hand_side: GATE_LIMITS.handSide, foot_dir: GATE_LIMITS.footOpposite, direction: GATE_LIMITS.mirrored, facing: GATE_LIMITS.footOpposite };
+  const errorLimit: Partial<Record<AnatomyItem['check'], Limit>> = { hand_side: GATE_LIMITS.handSide, foot_dir: GATE_LIMITS.footOpposite, direction: GATE_LIMITS.mirrored, limb_order: GATE_LIMITS.orderScore, facing: GATE_LIMITS.footOpposite };
   for (const i of items) {
     if (i.line) continue;
     const table = i.table ?? CHECK_TABLE[i.check];
