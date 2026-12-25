@@ -42,7 +42,7 @@ test('망가뜨린 입력: 손목 폭을 줄이면 윤곽선의 턱을 보고 �
   // 폭 차이는 알림이고, 폭이 달라서 생긴 턱(다4)은 맞는 그림에도 있어서 보고 정하게 한다. 답하기 전에는 합격이 아니다.
   assert.equal(first.code, EXIT.REVIEW); assert.equal(step.grade, 'warn'); assert.equal(step.pass, false); assert.match(step.text, /폭이 달라서/);
   const r = await runSeen({ thinWrist: true }, {}, {}, undefined, Object.fromEntries(first.report!.candidates.flatMap(c => c.checks).filter(l => l.look).map(l => [l.look!.id, 'problem'])));
-  assert.equal(r.code, EXIT.BELOW);
+  assert.equal(r.code, EXIT.BELOW); assert.ok(r.report!.candidates.every(c => c.verdict !== 'fail' || c.score < 50), '불합격인 안의 점수는 50점 아래'); assert.ok(first.report!.candidates[0].score >= 50); assert.ok(r.report!.next.length > 0);
   assert.ok(r.report!.problems.some(p => p.code === 'CONTOUR_STEP' && p.kind === 'parts'));
   assert.ok(r.report!.candidates[0].checks.some(l => l.id === '다5' && l.where === '앞쪽 손목' && l.grade === 'info' && !l.pass), '까닭은 폭 차이로 적힌다');
   assert.ok(r.report!.fix_guide);

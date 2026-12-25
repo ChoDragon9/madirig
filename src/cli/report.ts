@@ -4,6 +4,7 @@ import { SplitResult } from '../core/split.js';
 import { PROBLEMS } from '../core/problems.js';
 import { PlaceResult } from '../solve/place.js';
 import { SolveResult, SolvedRig, jointKo, partKo } from '../solve/solve.js';
+import { Shortage, nextSteps } from '../solve/candidates.js';
 import { CheckLine, GRADE_KO, VERDICT_KO, Verdict, countLines, lookId, verdictRank } from '../core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
 import type { AnatomyItem } from '../core/anatomy.js';
@@ -79,6 +80,8 @@ export interface RunReport {
     global: Array<{ key: string; label: string; value: string; pass: boolean; kind: string }>;
   }>;
   best: number;
+  /** 서로 다른 합격 안이 셋보다 적으면 그 까닭. */
+  shortage: Shortage | null;
   /** 고치거나 답해야 하는 것만. */
   problems: ReportProblem[];
   /** 할 일이 없는 알림과, 보고 괜찮다고 이미 답한 것. 잰 값은 그대로 남긴다. */
@@ -171,7 +174,9 @@ export function buildReport(a: BuildArgs): RunReport {
   if (a.pending.length) next.push(`questions.json의 눈 확인 ${a.pending.length}건에 답해 answers.json으로 저장하고 --answers로 다시 실행하면 "확인됨"으로 바뀌어요.`);
   if (a.guide) next.push(`${a.guide.file}의 요청서와 ${a.guide.zip}을 그림 만드는 쪽에 넘기고, 새 파츠를 받으면 다시 실행하세요.`);
   if (lost.length) next.push(`리그에서 빠진 파츠가 있어요 (${lost.join(', ')}). answers.json의 parts와 attach에 이름과 붙는 곳을 적어 주세요.`);
-  if (anyPass) next.push('compare.webp에서 세 안을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.');
+  // 합격하지 못했으면 가이드로 보내지 않은 것마다 다음에 바꿔 볼 것을 적는다. 할 일이 하나도 없이 끝나지 않게 한다.
+  if (!anyPass && (status !== 'review' || !next.length)) next.push(...nextSteps(best.verdict, j, !!a.guide, l => a.solved.partsLimits.some(q => q.code === l.code && jointKo(q.joint) === l.where)));
+  if (anyPass) next.push('compare.webp에서 안들을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.');
 
   return {
     tool: 'madirig', version: a.version, status, name: a.name, verdict,
@@ -185,10 +190,10 @@ export function buildReport(a: BuildArgs): RunReport {
       joints: r.joints.map(j => ({ joint: j.joint, kind: j.kind, score: j.score, pass: j.pass, fails: j.fails, cue: j.cue })),
       global: r.global.map(g => ({ key: g.key, label: g.label, value: g.value, pass: g.pass, kind: g.kind })),
     })),
-    best: 1, problems, notices, parts_limits: a.solved.partsLimits, fix_guide: a.guide,
+    best: 1, shortage: a.solved.shortage, problems, notices, parts_limits: a.solved.partsLimits, fix_guide: a.guide,
     anatomy: a.anatomy,
     eye: { pending: a.pending, failed: a.eyeFailed, no_ask: a.noAsk, hands_swapped: a.handsSwapped },
-    search: { combinations: a.solved.considered, attempts: a.solved.attempts.length, refine_limit_note: '관절마다 후보를 모두 검수하고, 합격한 후보가 없으면 가장 나은 후보 둘레를 옮겨 가며 다시 검수해요. 기록은 attempts.jsonl에 있어요.' },
+    search: { combinations: a.solved.considered, attempts: a.solved.attempts.length, refine_limit_note: '관절마다 후보를 모두 검수하고, 합격한 후보가 없으면 가장 나은 후보 둘레를 옮겨 가며 다시 검수해요. 팔꿈치와 무릎은 웨이트 폭을 바꿔 보고, 그래도 걸리면 자리를 옮겨 다시 재요. 기록은 attempts.jsonl에 있어요.' },
     show, timings_ms: a.timings, next,
   };
 }
@@ -264,6 +269,7 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
   L.push('## 세 안', '', '| 안 | 점수 | 판정 | 어떤 안인가 | 1안과 다른 점 |', '|---|---|---|---|---|');
   for (const c of r.candidates) L.push(`| ${c.id} | ${c.score.toFixed(1)} | ${VERDICT_KO[c.verdict]} | ${c.summary} | ${c.diff || '(기준)'} |`);
   L.push('');
+  if (r.shortage) L.push(`서로 다른 합격 안이 ${r.shortage.passing}개예요 (${r.shortage.wanted}개를 내려고 해요). 까닭: ${r.shortage.why}`, '');
   for (const c of r.candidates) {
     L.push(`### ${c.id}안`, '');
     L.push(`- 리그: \`${c.files.rig}\``);

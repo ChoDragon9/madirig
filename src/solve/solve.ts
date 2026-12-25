@@ -15,7 +15,8 @@ import { contactLines } from './contact.js';
 import { LIKE_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
-import { unitsPerScreenPx } from '../core/screen.js';
+import { unitsPerScreenPx, toScreenPx } from '../core/screen.js';
+import { BendCost, DISTINCT_PX, Shape, Shortage, WANTED, costFree, pickDistinct, searchBend, separationPx, shortage, shownScore } from './candidates.js';
 
 /** 기준 그림에서 손을 찾았다고 믿는 맞춤 점수 (임시. 가히리 18벌에서 이 위로 맞춘 손은 모두 제자리였다). */
 export const HAND_REF_SCORE = 0.6;
@@ -55,7 +56,10 @@ export function widthSkin(p: PartPiece, profile: Profile, width: number, ref: La
  */
 export const LIKE_ASK = 0.25;
 
-export type Preset = 'balanced' | 'tight' | 'cue';
+/** high와 low는 팔꿈치와 무릎을 일부러 위나 아래로 옮긴 안이다 (다른 안이 셋이 안 될 때만 만든다). */
+export type Preset = 'balanced' | 'tight' | 'cue' | 'high' | 'low';
+/** high와 low에서 옮기는 거리 (팔다리 길이 대비). landmarks.ts의 '해부 비율보다 위/아래' 후보와 같은 값. */
+const PRESET_MOVE = { high: -0.07, low: 0.07 } as const;
 export interface Variant { scale: string; preset: Preset; feet: 'drawn' | 'level' }
 
 export interface Attempt {
@@ -97,7 +101,9 @@ export interface SolvedRig {
   built: Built;
   joints: JointReport[];
   global: GlobalItem[];
+  /** 보여 줄 점수: 불합격은 50점 아래, 아니면 50점 위 (candidates.ts의 shownScore). raw는 누르기 전의 점수. */
   score: number;
+  raw: number;
   /** 모든 검사의 결과 줄과, 거기에 답을 맞춰 정한 판정. */
   lines: CheckLine[];
   judged: Judged;
@@ -160,7 +166,12 @@ export interface SolveResult {
   considered: number;
   attempts: Attempt[];
   partsLimits: PartsLimit[];
+  /** 서로 다른 합격 안이 셋보다 적은 까닭. 셋이면 null. */
+  shortage: Shortage | null;
 }
+
+/** 마지막 촘촘한 검사를 돌릴 안의 수의 한도 (시간 한도. 판정과 상관없다). */
+const FINAL_CHECKS = 9;
 
 const lenOf = (rig: Built['rig']) => (b: string): number => rig.bones.find(x => x.name === b)?.len ?? 0;
 
@@ -353,7 +364,7 @@ export class Solver {
     const pool = this.pool(joint, scale, scaleName);
     if (!pool.length) return undefined;
     const passing = pool.filter(e => e.report.clean);
-    const order = !passing.length || preset === 'balanced' ? pool
+    const order = !passing.length || (preset !== 'tight' && preset !== 'cue') ? pool
       : preset === 'tight' ? [...passing].sort((a, b) => (b.report.depth ?? 0) - (a.report.depth ?? 0) || b.report.score - a.report.score)
       : [...passing].sort((a, b) => b.pick.prior - a.pick.prior || b.report.score - a.report.score);
     return this.firstGood(order.slice(0, LOOK_AT).map(e => ({ v: this.inspect(joint, e, scale), e }))).e;
@@ -365,7 +376,7 @@ export class Solver {
     const solo = (side: Side): Evaluated | undefined => this.pickRigid(`${kind}_${side}`, scale, scaleName, preset);
     if (!pr.length || !pl.length) return { R: solo('R'), L: solo('L') };
     const label = (e: Evaluated): string => e.pick.cue.replace(' (재시도로 옮김)', '');
-    const key = (e: Evaluated): number => preset === 'balanced' ? e.report.score
+    const key = (e: Evaluated): number => preset !== 'tight' && preset !== 'cue' ? e.report.score
       : preset === 'tight' ? (e.report.clean ? 1000 : 0) + (e.report.depth ?? 0) * 100 + e.report.score / 100
       : (e.report.clean ? 1000 : 0) + e.pick.prior * 100 + e.report.score / 100;
     const best = (pool: Evaluated[], lb: string): Evaluated | undefined => pool.filter(e => label(e) === lb).sort((a, b) => key(b) - key(a))[0];
@@ -441,7 +452,7 @@ export class Solver {
 
   private pickBend(list: BendPick[] | undefined, preset: Preset): BendPick | undefined {
     if (!list || !list.length) return undefined;
-    if (preset === 'balanced') return list[0];
+    if (preset === 'balanced' || preset === 'high' || preset === 'low') return list[0];
     if (preset === 'cue') return list.find(b => /폭|꺾이는|잘록/.test(b.cue)) ?? list[0];
     return list.find(b => b.cue.startsWith('해부 비율') && !/위|아래/.test(b.cue)) ?? list.find(b => b.cue.includes('해부 비율')) ?? list[0];
   }
@@ -468,6 +479,7 @@ export class Solver {
       const an = this.pickBend(o.ankle[side], v.preset); if (an) choice.ankle[side] = an;
     }
     this.symmetrise(choice, v.scale);
+    if (v.preset === 'high' || v.preset === 'low') for (const kind of ['elbow', 'knee'] as const) this.shiftBend(choice, kind, PRESET_MOVE[v.preset], v.preset === 'high' ? '위로 옮긴 안' : '아래로 옮긴 안');
 
     // 굽는 관절: 쓰는 각도 끝까지 굽혀도 접히지 않는 가장 좁은 폭을 고른다. 넓을수록 관절이 둥글게 퍼진다.
     let built: Built = assemble(a, choice, this.opt.placements, this.opt.name);
@@ -484,9 +496,51 @@ export class Solver {
         if (!bad) break;
       }
       choice.blend[kind] = bestBlend;
+      if (kind !== 'ankle') this.moveBends(choice, kind, v.scale);
       built = assemble(a, choice, this.opt.placements, this.opt.name);
     }
     return this.finish(v, choice, built, rigidPicks, 15);
+  }
+
+  /** 팔꿈치나 무릎을 좌우 함께 팔다리 길이의 move만큼 옮긴다 (아래가 +). 옮길 자리가 없으면 false. */
+  private shiftBend(choice: RigChoice, kind: 'elbow' | 'knee', move: number, note: string): boolean {
+    const next = SIDES.flatMap(side => { const s = this.bendSpan(choice, kind, side); return s ? [{ side, ...s, t: s.bend.t + move * (s.t1 - s.t0) }] : []; });
+    if (!next.length || next.some(n => n.t <= n.t0 || n.t >= n.t1)) return false;
+    for (const n of next) { const [x, y] = profilePoint(n.p, n.t); choice[kind][n.side] = { t: n.t, x, y, cue: `${n.bend.cue} (${note})`, prior: n.bend.prior }; }
+    return true;
+  }
+
+  private moved = new Map<string, number>();
+  /** 팔꿈치와 무릎이 걸렸으면(접힘, 가늘어짐, 겹침, 가운데에서 벗어남) 웨이트 폭만 바꾸지 않고 자리도 옮겨 다시 잰다. 좌우를 함께 옮긴다. */
+  private moveBends(choice: RigChoice, kind: 'elbow' | 'knee', scaleName: string): void {
+    const limb = kind === 'elbow' ? 'arm' : 'leg';
+    const even = this.symmetry(assemble(this.opt.analysis, choice, this.opt.placements, this.opt.name), choice, limb)?.pass !== false;
+    const measure = (c: RigChoice): BendCost => {
+      const b = assemble(this.opt.analysis, c, this.opt.placements, this.opt.name), cost: BendCost = { errors: 0, warns: 0, lost: 0 };
+      // 좌우 길이 차는 옮겨서 고칠 것이 아니라(그림에서 온다) 옮긴 탓에 새로 걸리지 않는지만 본다.
+      if (this.lengthRatio(b, c, limb)?.pass === false) cost.warns++;
+      if (this.symmetry(b, c, limb)?.pass === false && c !== choice && even) cost.warns++;
+      for (const j of b.joints) {
+        if (!j.name.startsWith(kind)) continue;
+        cost.lost += this.foldLoss(b, j.name, c, c.blend[kind]);
+        for (const l of this.meshReport(b, j, {})?.lines ?? []) if (!l.pass && l.grade === 'error') cost.errors++; else if (!l.pass && l.grade !== 'info') cost.warns++;
+      }
+      return cost;
+    };
+    const key = [kind, choice.blend[kind], choice.blend.ankle, ...SIDES.map(s => { const p = this.bendSpan(choice, kind, s); return `${choice.scale[`${limb}_${s}`] ?? 1},${p?.bend.t.toFixed(1)},${p?.t0.toFixed(1)},${p?.t1.toFixed(1)}`; })].join('|');
+    let move = this.moved.get(key);
+    if (move === undefined) {
+      const start = measure(choice), say = (c: BendCost): string => `오류 ${c.errors}건, 경고 ${c.warns}건, 접혀서 못 쓰는 각도 ${Math.round(c.lost)}도`;
+      const found = costFree(start) ? { move: 0 } : searchBend(start, m => {
+        const c: RigChoice = { ...choice, elbow: { ...choice.elbow }, knee: { ...choice.knee } };
+        if (!this.shiftBend(c, kind, m, '')) return null;
+        const cost = measure(c);
+        this.log({ phase: 'refine', scale: scaleName, joint: kind, cue: '굽는 자리 옮김', score: 0, fails: costFree(cost) ? [] : ['BEND_MOVE'], note: `길이의 ${(m * 100).toFixed(0)}%만큼 ${m > 0 ? '아래' : '위'}로 옮겨 다시 잼: ${say(cost)} (옮기기 전 ${say(start)})` });
+        return cost;
+      }, this.opt.maxRefine);
+      move = found.move; this.moved.set(key, move);
+    }
+    if (move) this.shiftBend(choice, kind, move, '재시도로 옮김');
   }
 
   /** 고른 자리로 만든 리그를 재고, 구멍이 나거나 접히는 각도 앞까지로 가동 범위를 줄인 뒤, 모든 검사를 줄로 모아 판정한다. */
@@ -510,7 +564,7 @@ export class Solver {
     const wsum = joints.reduce((s, j) => s + (j.kind === 'rigid' ? 1 : 0.6), 0) || 1;
     let score = joints.reduce((s, j) => s + j.score * (j.kind === 'rigid' ? 1 : 0.6), 0) / wsum;
     for (const g of global) if (!g.pass && g.kind === 'fail') score -= 4;
-    const r: SolvedRig = { variant: v, choice, built, joints, global, score: Math.max(0, Math.round(score * 10) / 10), lines: [], judged: judge([]), verdict: 'pass', pass: true, checked, summary: '', diff: '' };
+    const r: SolvedRig = { variant: v, choice, built, joints, global, score: 0, raw: Math.max(0, Math.round(score * 10) / 10), lines: [], judged: judge([]), verdict: 'pass', pass: true, checked, summary: '', diff: '' };
     r.lines = this.allLines(r, lines);
     this.rejudge(r);
     return r;
@@ -520,7 +574,7 @@ export class Solver {
     r.judged = judge(r.lines, this.opt.answers, RUN_NEEDS);
     // 빠진 검사도 결과 목록에 보이게 한다.
     for (const l of r.judged.unjudged) if (!r.lines.includes(l)) r.lines.push(l);
-    r.verdict = r.judged.verdict; r.pass = r.verdict === 'pass';
+    r.verdict = r.judged.verdict; r.pass = r.verdict === 'pass'; r.score = shownScore(r.raw, r.verdict);
   }
 
   /** 모든 검사를 결과 줄로 모은다. */
@@ -601,24 +655,23 @@ export class Solver {
     return out;
   }
 
+  /** 굽는 관절 하나가 놓인 팔다리: 고른 자리와, 위 관절(t0)에서 아래 관절(t1)까지. */
+  private bendSpan(choice: RigChoice, kind: 'elbow' | 'knee', side: Side): { bend: BendPick; p: Profile; t0: number; t1: number } | null {
+    const a = this.opt.analysis, bend = choice[kind][side], lm = kind === 'elbow' ? a.arm[side] : a.leg[side], prox = kind === 'elbow' ? choice.shoulder[side] : choice.hip[side];
+    if (!bend || !lm || !prox) return null;
+    const t0 = profileCoords(lm.profile, prox.child[0], prox.child[1])[0], wr = choice.wrist[side];
+    const t1 = kind === 'elbow' ? (wr ? profileCoords(lm.profile, wr.parent[0], wr.parent[1])[0] : lm.profile.L - 1) + (a.hand[side]?.stubLength ?? 0) * 0.45 : choice.ankle[side]?.t ?? lm.profile.L * 0.8;
+    return { bend, p: lm.profile, t0, t1 };
+  }
+
   /** 좌우의 굽는 자리를 같은 비율로 맞춘다. */
   private symmetrise(choice: RigChoice, scaleName: string): void {
-    const a = this.opt.analysis;
     const frac = (p: Profile, t: number, t0: number, t1: number): number => (t - t0) / Math.max(1, t1 - t0);
     for (const kind of ['elbow', 'knee'] as const) {
       const info: Array<{ side: Side; p: Profile; t0: number; t1: number; f: number; prior: number }> = [];
       for (const side of SIDES) {
-        const bend = choice[kind][side];
-        const lm = kind === 'elbow' ? a.arm[side] : a.leg[side];
-        const prox = kind === 'elbow' ? choice.shoulder[side] : choice.hip[side];
-        if (!bend || !lm || !prox) continue;
-        const t0 = profileCoords(lm.profile, prox.child[0], prox.child[1])[0];
-        let t1: number;
-        if (kind === 'elbow') {
-          const wr = choice.wrist[side];
-          t1 = (wr ? profileCoords(lm.profile, wr.parent[0], wr.parent[1])[0] : lm.profile.L - 1) + (a.hand[side]?.stubLength ?? 0) * 0.45;
-        } else t1 = choice.ankle[side]?.t ?? lm.profile.L * 0.8;
-        info.push({ side, p: lm.profile, t0, t1, f: frac(lm.profile, bend.t, t0, t1), prior: bend.prior });
+        const sp = this.bendSpan(choice, kind, side);
+        if (sp) info.push({ side, p: sp.p, t0: sp.t0, t1: sp.t1, f: frac(sp.p, sp.bend.t, sp.t0, sp.t1), prior: sp.bend.prior });
       }
       if (info.length !== 2 || Math.abs(info[0].f - info[1].f) <= 0.03) continue;
       const wsum = info[0].prior + info[1].prior;
@@ -638,27 +691,27 @@ export class Solver {
     return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.proportion(built), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
-  /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. */
-  private lengthRatio(built: Built, choice: RigChoice): GlobalItem | null {
+  /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. only를 주면 팔이나 다리만 본다. */
+  private lengthRatio(built: Built, choice: RigChoice, only?: 'arm' | 'leg'): GlobalItem | null {
     const a = this.opt.analysis, len = lenOf(built.rig);
     const limbs: Array<{ label: string; up: number; lo: number }> = [];
     for (const side of SIDES) {
       const armUp = len(`arm_${side}_up`), armLo = len(`arm_${side}_lo`), legUp = len(`leg_${side}_up`), legLo = len(`leg_${side}_lo`);
       // 손에 그려진 손목 그루터기는 아래팔의 일부다.
-      if (armUp && armLo) limbs.push({ label: `팔 ${side}`, up: armUp, lo: armLo + (a.hand[side]?.stubLength ?? 0) * 0.45 * (choice.scale[`hand_${side}`] ?? 1) });
-      if (legUp && legLo) limbs.push({ label: `다리 ${side}`, up: legUp, lo: legLo });
+      if (armUp && armLo && only !== 'leg') limbs.push({ label: `팔 ${side}`, up: armUp, lo: armLo + (a.hand[side]?.stubLength ?? 0) * 0.45 * (choice.scale[`hand_${side}`] ?? 1) });
+      if (legUp && legLo && only !== 'arm') limbs.push({ label: `다리 ${side}`, up: legUp, lo: legLo });
     }
     return ratioCheck(limbs);
   }
 
   /** 나11: 좌우 같은 뼈의 길이 차. */
-  private symmetry(built: Built, choice: RigChoice): GlobalItem | null {
+  private symmetry(built: Built, choice: RigChoice, only?: 'arm' | 'leg'): GlobalItem | null {
     const a = this.opt.analysis, len = lenOf(built.rig);
     const drawn = (kind: 'arm' | 'leg'): number => {
       const r = (a[kind].R?.profile.L ?? 0) * (choice.scale[`${kind}_R`] ?? 1), l = (a[kind].L?.profile.L ?? 0) * (choice.scale[`${kind}_L`] ?? 1);
       return r && l ? Math.abs(r - l) / Math.max(r, l) : 0;
     };
-    const pairs = ([['arm', 'up', '위팔'], ['arm', 'lo', '아래팔'], ['leg', 'up', '허벅지'], ['leg', 'lo', '정강이']] as const)
+    const pairs = ([['arm', 'up', '위팔'], ['arm', 'lo', '아래팔'], ['leg', 'up', '허벅지'], ['leg', 'lo', '정강이']] as const).filter(([kind]) => !only || kind === only)
       .map(([kind, seg, label]) => ({ label, r: len(`${kind}_R_${seg}`), l: len(`${kind}_L_${seg}`), drawn: drawn(kind) }));
     return symmetryCheck(pairs.filter(p => p.r && p.l));
   }
@@ -897,26 +950,35 @@ export class Solver {
         if (leveled) rigs.push(leveled);
       }
     }
-    // 서로 충분히 다른 상위 3개.
     const better = (x: SolvedRig, y: SolvedRig): number => verdictRank(x.verdict) - verdictRank(y.verdict) || x.judged.errors.length + x.judged.rejected.length - y.judged.errors.length - y.judged.rejected.length || x.judged.open.length - y.judged.open.length || y.score - x.score;
     rigs.sort(better);
-    const picked: SolvedRig[] = [];
-    // 먼저 뚜렷이 다른 것만 고르고, 3안이 안 차면 조금이라도 다른 것으로 채운다.
-    for (const minDist of [0.012, 0.004, 0.0005]) {
-      for (const r of rigs) {
-        if (picked.length >= 3) break;
-        if (!picked.includes(r) && picked.every(p => rigDistance(p, r) > minDist)) picked.push(r);
+    // 가장 좋은 안과 판정이 같은 서로 다른 안이 셋이 안 되면, 그 안의 배율에서 팔꿈치와 무릎이 정말 다른 자리에 있는 안을 더 만들어 똑같이 검수한다.
+    if (rigs.length && pickDistinct(rigs, rigSeparation).filter(r => r.verdict === rigs[0].verdict).length < WANTED) {
+      const top = rigs[0];
+      for (const preset of ['high', 'low'] as Preset[]) {
+        this.opt.progress?.(`서로 다른 안이 모자라 더 만드는 중: 굽는 관절 ${preset}`);
+        const r = this.compose({ ...top.variant, preset }, top.choice.scale); if (r) rigs.push(r);
       }
+      rigs.sort(better);
     }
-    // 고른 안은 5도 간격으로 다시 재고, 가만히 세운 그림이 놓은 그림과 같은지도 본다.
-    const final = picked.map(r => {
-      const q = this.finish(r.variant, r.choice, assemble(this.opt.analysis, r.choice, this.opt.placements, this.opt.name), this.picksOf(r), 5);
-      q.lines.push(restLine(q.built.rig, p => q.built.pieces.get(p.name)?.image), ...contactLines(q.built, this.opt.placements, n => this.opt.analysis.parts.get(n)?.named.role === 'prop', this.opt.joinedProps ?? {}, this.opt.seal)); this.rejudge(q); // 다10, 나17
-      return q;
-    });
-    picked.splice(0, picked.length, ...final.sort(better));
+    // 고른 안은 5도 간격으로 다시 재고, 가만히 세운 그림이 놓은 그림과 같은지도 본다. 그때 불합격이 되면 다음으로 좋은 다른 안을 올려 다시 잰다.
+    const done = new Set<SolvedRig>();
+    let picked = pickDistinct(rigs, rigSeparation);
+    for (let left = FINAL_CHECKS; ;) {
+      const todo = picked.filter(r => !done.has(r));
+      if (!todo.length) break;
+      for (const r of todo) {
+        const q = this.finish(r.variant, r.choice, assemble(this.opt.analysis, r.choice, this.opt.placements, this.opt.name), this.picksOf(r), 5);
+        q.lines.push(restLine(q.built.rig, p => q.built.pieces.get(p.name)?.image), ...contactLines(q.built, this.opt.placements, n => this.opt.analysis.parts.get(n)?.named.role === 'prop', this.opt.joinedProps ?? {}, this.opt.seal)); this.rejudge(q); // 다10, 나17
+        rigs[rigs.indexOf(r)] = q; picked[picked.indexOf(r)] = q; done.add(q); left--;
+      }
+      const fresh = picked.filter(r => r.verdict !== 'fail').length < WANTED ? pickDistinct(rigs, rigSeparation) : picked;
+      if (left < fresh.filter(r => !done.has(r)).length) break;
+      picked = fresh;
+    }
+    picked.sort(better);
     picked.forEach((r, i) => { r.summary = this.describe(r); r.diff = i === 0 ? '' : describeDiff(picked[0], r); });
-    return { rigs: picked, considered: rigs.length, attempts: this.attempts, partsLimits: this.partsLimits(picked) };
+    return { rigs: picked, considered: rigs.length, attempts: this.attempts, partsLimits: this.partsLimits(picked), shortage: shortage(rigs, picked, rigSeparation) };
   }
 
   /** 고른 안의 붙이는 관절마다 자리와 성근 검수 결과. */
@@ -928,7 +990,7 @@ export class Solver {
 
   private describe(r: SolvedRig): string {
     const scaleNote = this.opt.scaleNotes[r.variant.scale] ?? r.variant.scale;
-    const preset = r.variant.preset === 'balanced' ? '검수 점수가 가장 높은 관절 자리' : r.variant.preset === 'tight' ? '합격한 자리 가운데 가장 깊이 겹친 관절 자리' : '합격한 자리 가운데 그림 단서를 가장 따른 관절 자리';
+    const preset = r.variant.preset === 'balanced' ? '검수 점수가 가장 높은 관절 자리' : r.variant.preset === 'tight' ? '합격한 자리 가운데 가장 깊이 겹친 관절 자리' : r.variant.preset === 'cue' ? '합격한 자리 가운데 그림 단서를 가장 따른 관절 자리' : `팔꿈치와 무릎을 ${r.variant.preset === 'high' ? '위' : '아래'}로 길이의 7%만큼 옮긴 안`;
     const feet = r.variant.feet === 'level' ? ', 두 발 높이를 맞춤' : '';
     return `${scaleNote}, ${preset}${feet}`;
   }
@@ -962,18 +1024,15 @@ export class Solver {
   }
 }
 
-/** 두 안이 얼마나 다른지: 관절 자리 차이(키 대비)와 배율 차이 가운데 큰 값. */
-export function rigDistance(a: SolvedRig, b: SolvedRig): number {
-  const h = Math.max(1, -a.built.rig.bounds.y0);
-  let d = 0;
-  for (const ja of a.built.joints) {
-    const jb = b.built.joints.find(j => j.name === ja.name);
-    if (!jb) continue;
-    d = Math.max(d, Math.hypot(ja.x - jb.x, ja.y - jb.y) / h);
-  }
-  for (const k of new Set([...Object.keys(a.choice.scale), ...Object.keys(b.choice.scale)])) d = Math.max(d, Math.abs((a.choice.scale[k] ?? 1) - (b.choice.scale[k] ?? 1)));
-  return d;
+/** 다른 정도를 재는 데 쓰는 값만 뽑는다. 관절 자리는 몸통에 견준 자리다. */
+export function shapeOf(r: Pick<SolvedRig, 'built' | 'choice'>): Shape {
+  const t = r.built.xf.get('torso'), joints: Shape['joints'] = {}, parts: Shape['parts'] = {};
+  for (const j of r.built.joints) joints[j.name] = [j.x - (t?.tx ?? 0), j.y - (t?.ty ?? 0)];
+  for (const [n, p] of r.built.pieces) parts[n] = { scale: r.choice.scale[n] ?? 1, size: Math.max(p.box.w, p.box.h) };
+  return { height: Math.max(1, -r.built.rig.bounds.y0), joints, parts };
 }
+/** 두 안이 화면에서 가장 많이 다른 곳 (화면 px). */
+export const rigSeparation = (a: SolvedRig, b: SolvedRig): number => separationPx(shapeOf(a), shapeOf(b));
 
 const JOINT_KO: Record<string, string> = { neck: '목', shoulder: '어깨', elbow: '팔꿈치', wrist: '손목', hip: '고관절', knee: '무릎', ankle: '발목' };
 const PART_KO: Record<string, string> = { head: '머리', arm: '팔', hand: '손', leg: '다리' };
@@ -995,7 +1054,8 @@ export function describeDiff(best: SolvedRig, other: SolvedRig): string {
   const h = Math.max(1, -best.built.rig.bounds.y0);
   for (const k of new Set([...Object.keys(best.choice.scale), ...Object.keys(other.choice.scale)])) {
     const a = best.choice.scale[k] ?? 1, b = other.choice.scale[k] ?? 1;
-    if (Math.abs(a - b) >= 0.02) parts.push({ w: Math.abs(a - b) * 3, text: `${partKo(k)} 크기가 ${b > a ? '+' : ''}${((b / a - 1) * 100).toFixed(0)}%` });
+    const piece = best.built.pieces.get(k), size = piece ? Math.max(piece.box.w, piece.box.h) : h;
+    if (toScreenPx(Math.abs(a - b) * size, h) > DISTINCT_PX) parts.push({ w: Math.abs(a - b) * 3, text: `${partKo(k)} 크기가 ${b > a ? '+' : ''}${((b / a - 1) * 100).toFixed(Math.abs(b / a - 1) < 0.01 ? 1 : 0)}%` });
   }
   // 몸 전체가 같이 옮겨진 것은 빼고, 부모 관절(없으면 몸통)에 대한 상대 이동만 본다.
   const CHAIN: Record<string, string | null> = { neck: null, shoulder: null, hip: null, elbow: 'shoulder', wrist: 'elbow', knee: 'hip', ankle: 'knee' };
@@ -1005,6 +1065,8 @@ export function describeDiff(best: SolvedRig, other: SolvedRig): string {
     const jo = other.built.joints.find(j => j.name === name), jb = best.built.joints.find(j => j.name === name);
     return jo && jb ? [jo.x - jb.x, jo.y - jb.y] : null;
   };
+  // 1px 넘게 옮긴 관절이 하나도 없으면(조금씩 쌓여 넘은 것) 가장 많이 옮긴 하나를 적는다.
+  let most: { w: number; text: string } | null = null;
   for (const jo of other.built.joints) {
     const d0 = disp(jo.name);
     if (!d0) continue;
@@ -1012,13 +1074,14 @@ export function describeDiff(best: SolvedRig, other: SolvedRig): string {
     const parent = CHAIN[kind] ? disp(`${CHAIN[kind]}_${side}`) : null;
     const ref = parent ?? base;
     const dx = d0[0] - ref[0], dy = d0[1] - ref[1], d = Math.hypot(dx, dy);
-    if (d / h < 0.012) continue;
     const dir = Math.abs(dy) >= Math.abs(dx) ? (dy > 0 ? '아래' : '위') : (dx > 0 ? '오른쪽' : '왼쪽');
-    parts.push({ w: d / h, text: `${iGa(jointKo(jo.name))} ${d.toFixed(0)}px ${dir}` });
+    const it = { w: d / h, text: `${iGa(jointKo(jo.name))} 화면에서 ${toScreenPx(d, h).toFixed(1)}px ${dir}` };
+    if (toScreenPx(d, h) > DISTINCT_PX) parts.push(it); else if (d > 0 && it.w > (most?.w ?? 0)) most = it;
   }
+  if (!parts.length && most) parts.push(most);
   const sb = best.joints.reduce((m, j) => Math.min(m, j.score), 100), so = other.joints.reduce((m, j) => Math.min(m, j.score), 100);
   const top = parts.sort((x, y) => y.w - x.w).slice(0, 3).map(p => p.text);
-  if (!top.length) return '관절 자리는 거의 같고 웨이트 폭만 달라요.';
+  if (!top.length) return '관절 자리와 파츠 크기가 같아요.';
   const fails = (r: SolvedRig): number => r.joints.filter(j => !j.clean).length;
   const tail = fails(other) !== fails(best) ? ` 걸린 것이 있는 관절은 ${fails(other)}개(1안 ${fails(best)}개)예요.` : (Math.abs(sb - so) >= 1 ? ` 가장 낮은 관절 점수는 ${so.toFixed(0)}점(1안 ${sb.toFixed(0)}점)이에요.` : '');
   return `1안보다 ${top.join(', ')}.${tail}`;

@@ -603,6 +603,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     look: solved.rigs[0].judged.open.filter(l => !l.settledAt).map(l => ({ id: lookId(l), check: l.id, where: l.where ?? '', text: l.text, show: join(dir, 'candidates', '1', l.show ?? 'poses.webp') })),
     show: report.show.map(s => join(dir, s)), report: join(dir, 'REPORT.md'), questions: join(dir, 'questions.json'),
     fix_guide: guide ? join(dir, guide.file) : null,
+    next: report.next, shortage: report.shortage?.why ?? null,
     pending_checks: pending, problems: report.problems.map(p => p.code).filter((c, i, a) => a.indexOf(c) === i),
   });
   return { ok: EXIT.OK, review: EXIT.REVIEW, unjudged: EXIT.UNJUDGED, below: EXIT.BELOW }[status];
