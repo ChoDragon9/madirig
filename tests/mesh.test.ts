@@ -5,6 +5,7 @@ import { strip, StripOptions } from './helpers/strip.js';
 import { drawPuppetSheet } from './helpers/puppet.js';
 import { Rig, RigPlayer } from '../src/player/rig.js';
 import { BendResult, MESH_LIMITS, bendLines, drawnShare, flippedAt, measureBend, pivotLine, pivotOffset, safeRange, sweep, thinTheory } from '../src/solve/meshcheck.js';
+import { cutRange } from '../src/solve/solve.js';
 import { restDifference, restLine } from '../src/solve/restcheck.js';
 import { CheckLine, judge } from '../src/core/verdict.js';
 import { splitSheet } from '../src/core/split.js';
@@ -31,6 +32,13 @@ test('라2 뒤집힌 삼각형: 넉넉히 섞은 메시는 -140도까지 접히�
   // 접히는 각도 앞까지만 쓰게 하면 통과한다.
   const cut = safeRange([-140, 5], bad.b, 5); assert.ok(cut[0] > -140 && cut[0] < 0, `${cut}`); assert.equal(measure({ blend: 0.25 }, cut).b.folded, 0);
   assert.deepEqual(safeRange([-140, 5], ok.b, 5), [-140, 5], '접히지 않으면 줄이지 않는다');
+});
+
+test('다9 쓰는 각도: 접히면 허리도 접히기 전까지로 줄이고, 거의 굽히지 못할 만큼 줄어야 하면 줄이지 않고 오류로 남긴다', () => {
+  const fold = (lo: number | null, hi: number | null): BendResult => ({ foldLo: lo, foldHi: hi, folded: 3, foldAngle: hi ?? lo ?? 0, thin: 0, thinLimit: 0, thinAngle: 0, stretch: 1, squash: 1, cells: 5, overlapAt: null });
+  assert.deepEqual(cutRange('waist', [-15, 25], fold(null, 20))!.range, [-15, 15]); assert.match(cutRange('waist', [-15, 25], fold(null, 20))!.note, /줄였어요/);
+  assert.equal(cutRange('waist', [-15, 25], fold(null, 10)), null); assert.equal(cutRange('elbow', [-140, 5], fold(-60, null)), null);
+  assert.equal(cutRange('waist', [-15, 25], { ...fold(null, null), folded: 0 }), null, '접히지 않으면 건드리지 않는다');
 });
 
 test('라2 뒤집힌 삼각형: 하나만 뒤집혀 있어도 잡고, 그림이 없는 투명한 칸은 세지 않는다', () => {
