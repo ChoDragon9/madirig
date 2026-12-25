@@ -301,6 +301,11 @@ test('나5 좌우 방향 묻기: 기준 그림으로 가리지 못한 파츠는 
   assert.ok(!(await exists(join(ask.dir, 'candidates'))));
   const open = stopped(ask).anatomy.items.filter(i => i.code === 'DIRECTION_UNSURE');
   assert.deepEqual(open.map(i => i.part).sort(), ['arm_L', 'arm_R'], '무늬 없는 곧은 팔만 묻는다');
+  // 나15: 손 인식 모델을 끄고 돌리면 손목을 맞는 끝에서 찾았는지 견줄 것이 없어, 두 손 모두 묻는다 (재지 못한 것을 통과로 치지 않는다).
+  assert.deepEqual(stopped(ask).anatomy.items.filter(i => i.code === 'HAND_WRIST_UNSURE').map(i => i.part).sort(), ['hand_L', 'hand_R']);
+  const askQs = JSON.parse(await readFile(join(ask.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean; show?: string }> };
+  const wristQs = askQs.questions.filter(x => /^look_나15_hand_\d+_[0-9a-z]{8}$/.test(x.id));
+  assert.ok(wristQs.length === 2 && wristQs.every(x => x.blocking && x.show === 'debug/hands.webp'));
   // 좌우가 같은 그림(이 인형의 몸통, 머리, 앞머리)은 뒤집어 그려도 같은 그림이라 묻지 않는다.
   for (const part of ['torso', 'head', 'hair_front']) assert.equal((stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === part) as { measured?: { confirmed_by?: string } } | undefined)?.measured?.confirmed_by, 'symmetry', part);
   assert.ok(!stopped(ask).anatomy.items.some(i => i.check === 'direction' && /^leg_/.test(i.part) && i.verdict !== 'pass'), '발끝이 또렷이 오른쪽인 다리는 묻지 않는다');
@@ -361,6 +366,22 @@ test('가4 있어야 할 부위: 먼 팔과 손이 가려 없다고 까닭을 �
   // 리그에 뒤쪽 팔과 손이 없다 (앞쪽 팔의 그림을 베껴 넣지 않았다).
   const rig = JSON.parse(await readFile(join(r.dir, 'candidates', '1', 'rig.json'), 'utf8')) as { parts: Array<{ name: string }> };
   assert.ok(rig.parts.some(p => p.name === 'arm_R') && !rig.parts.some(p => p.name === 'arm_L' || p.name === 'hand_L'), rig.parts.map(p => p.name).join());
+});
+
+test('나15 손목: 그림을 보고 손목이 반대쪽 끝이라고 답하면 반대쪽 끝을 손목으로 바꿔 붙이고, 그 답이 보고서에 남는다', async () => {
+  // 두 손 모두 "도구가 손목을 반대쪽 끝에서 찾았다"고 답한다 (problem). 인형의 손은 번호를 몰라 있을 만한 번호에 모두 답한다.
+  const flip = { ...LOOKS_OK, ...Object.fromEntries(Object.keys(LOOKS_OK).filter(k => k.startsWith('나15:')).map(k => [k, 'problem'])) };
+  const r = await run({}, {}, 'puppet', {}, undefined, flip);
+  assert.notEqual(r.code, EXIT.NEEDS_INPUT, '답했으니 다시 묻지 않는다');
+  assert.notEqual(r.code, EXIT.BLOCKED, '그림이 잘못된 것이 아니라 도구가 찾은 손목을 바로잡은 것이라 막지 않는다');
+  const items = r.report!.anatomy.items.filter(i => i.check === 'hand_angle') as Array<{ part: string; verdict: string; why: string; measured?: { answer?: string; wrist_end?: string } }>;
+  assert.equal(items.length, 2);
+  assert.ok(items.every(i => i.verdict === 'pass' && i.measured?.answer === 'problem' && i.measured?.wrist_end === 'flipped' && /반대쪽 끝을 손목으로/.test(i.why)));
+  // 바꿔 붙였으니 손의 관절 자리가 답하지 않았을 때와 다르다 (손목이 주먹 쪽으로 간다).
+  const normal = await run({});
+  const wristOf = async (dir: string): Promise<number[]> => (JSON.parse(await readFile(join(dir, 'candidates', '1', 'rig.json'), 'utf8')) as { meta: { sheet_joints: Record<string, Record<string, number[]>> } }).meta.sheet_joints.hand_R.wrist;
+  const a = await wristOf(normal.dir), b = await wristOf(r.dir);
+  assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) > 20, `손목 자리 ${a} → ${b}`);
 });
 
 test('기준 그림: 없으면 리깅하지 않고 멈춘다 (--no-ask로도 못 건너뛴다)', async () => {

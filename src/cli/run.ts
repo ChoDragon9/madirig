@@ -8,12 +8,12 @@ import { findSkinReference, measurePart } from '../core/measure.js';
 import { nameParts, applyNameAnswers, NamingResult, roster, RosterEntry } from '../core/naming.js';
 import { analyze, Analysis, PartInfo, SIDES } from '../core/assemble.js';
 import { handLandmarks, HandLandmarks } from '../core/landmarks.js';
-import { anatomyGate, rosterItems, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
+import { anatomyGate, rosterItems, gateLookId, lookAnswer, HAND_SEEN, HAND_REVERSED, handAsymmetry, HAND_SYMMETRIC, HandInput, LimbInput, HandModelVerdict, AnatomyResult } from '../core/anatomy.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 import { fingerprint } from '../core/verdict.js';
 import { directionGate, referenceFacesOtherWay, needsFacingCheck, DIR_MARGIN } from '../core/direction.js';
 import { mirrorRaster } from '../core/raster.js';
-import { classifyHandSide } from '../vision/handside.js';
+import { classifyHandSide, handDirection } from '../vision/handside.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { Solver, SolveResult, SolvedRig } from '../solve/solve.js';
@@ -88,7 +88,7 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
   // 사전 검수가 계산으로 가리지 못해 눈으로 보고 답해야 하는 것. ask 등급은 답이 있어야 리깅하고, warn 등급은 답이 있어야 합격한다.
   for (const i of looks) if (i.look && i.ask) {
     const v = answers.checks?.[i.look];
-    qs.push({ id: i.look, type: 'choice', blocking: i.line?.grade === 'ask', ask: i.ask, options: ['ok', 'problem', 'unsure'], show: i.check === 'direction' ? 'debug/reference.webp' : 'debug/numbered.webp', answered: v === 'ok' || v === 'problem', answer: v });
+    qs.push({ id: i.look, type: 'choice', blocking: i.line?.grade === 'ask', ask: i.ask, options: ['ok', 'problem', 'unsure'], show: i.check === 'direction' ? 'debug/reference.webp' : i.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', answered: v === 'ok' || v === 'problem', answer: v });
   }
   if (has('hair_front') && has('hair_back')) check('hair', '앞머리(hair_front)와 뒷머리(hair_back)가 바뀌지 않았나요?', ['ok', 'swapped', 'unsure'], 'debug/numbered.webp');
   check('view', '모든 파츠가 같은 시점(오른쪽을 보는 3/4 옆모습)으로 그려졌나요? 정면에서 본 파츠가 섞여 있으면 mixed라고 답해 주세요.', ['ok', 'mixed', 'unsure'], 'debug/numbered.webp');
@@ -173,22 +173,48 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const pa = names.parts.find(p => p.name === a), pb = names.parts.find(p => p.name === b);
     if (pa && pb) names = applyNameAnswers(names, { [String(pa.id)]: b, [String(pb.id)]: a });
   };
+  // 눈으로 본 답은 지금 넣은 그림들에 묶는다 (그림이 바뀌면 질문 이름이 달라져 옛 답은 쓰이지 않는다).
+  const refEarlyPath = o.ref ?? input.autoRef;
+  const about = lookAbout(input.kind === 'folder' ? split.parts.map(p => rasterHash(p.image)) : [await sha256File(input.hashPath)], refEarlyPath ? await sha256File(refEarlyPath).catch(() => '') : '');
+  // 손목(나15): 그림을 보고 "도구가 손목을 반대쪽 끝에서 찾았다"고 답한 손은 반대쪽 끝을 손목으로 쓴다.
+  // 답이 없는 손은, 손 인식 모델이 손끝을 또렷이 반대쪽으로 보면 모델을 따라 반대쪽 끝을 손목으로 쓴다 (도구가 잘못 읽은 것이라 그림을 다시 그려도 풀리지 않는다).
+  const wristAnswer = (id: number): 'ok' | 'problem' | null => lookAnswer(answers.checks, gateLookId('나15', `hand_${id}`, about));
+  const flipBy = new Map<number, 'answer' | 'model'>();
+  for (const p of names.parts) if (p.role === 'hand' && wristAnswer(p.id) === 'problem') flipBy.set(p.id, 'answer');
+  const wristFlipped = (id: number): boolean => flipBy.has(id);
   // 손 좌우: 두 손이 서로 반대로만 붙어 있으면 이름이 바뀐 것이라 바꿔 붙인다 (그림 문제가 아니다).
-  const handLm = new Map<number, HandLandmarks>(names.parts.filter(p => p.role === 'hand').map(p => [p.id, handLandmarks(split.parts.find(q => q.id === p.id)!)]));
+  const handLm = new Map<number, HandLandmarks>(names.parts.filter(p => p.role === 'hand').map(p => [p.id, handLandmarks(split.parts.find(q => q.id === p.id)!, { flip: wristFlipped(p.id) })]));
+  /** 손 인식 모델이 찾은 손끝 방향 (나15). 모델을 돌리지 않은 손은 없다. */
+  const handPoint = new Map<number, { dir: [number, number] | null; presence: number }>();
   // 손 인식 모델로 오른손인지 왼손인지 가린다 (윤곽이 좌우 대칭인 손은 건너뛴다).
   const handModel = new Map<number, HandModelVerdict>();
-  if (!o.noVision) for (const [id, lm] of handLm) {
+  if (!o.noVision) for (const [id, lm0] of [...handLm]) {
+    let lm = lm0;
+    const img = split.parts.find(q => q.id === id)!.image;
+    // 손끝이 향하는 쪽을 모델로 따로 잰다. 윤곽에서 찾은 손목이 반대쪽 끝이면 손이 팔에 거꾸로 붙는다.
+    let dirForSide = lm.dir;
+    try {
+      const td = Date.now(), pt = handDirection(img);
+      handPoint.set(id, { dir: pt.dir, presence: pt.presence });
+      const dot = pt.dir ? pt.dir[0] * lm.dir[0] + pt.dir[1] * lm.dir[1] : 1;
+      const clash = !!pt.dir && pt.presence >= HAND_SEEN && Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI > HAND_REVERSED;
+      // 둘이 반대면, 좌우를 가릴 때는 모델이 찾은 방향으로 세운다 (손목 방향을 반대로 넣으면 반대쪽 손으로 판정되는 손이 있다).
+      if (clash && pt.dir) dirForSide = pt.dir;
+      // 그림을 보고 한 답이 없으면 모델을 따른다: 반대쪽 끝을 손목으로 바꿔 다시 잰다.
+      if (clash && !wristAnswer(id)) { flipBy.set(id, 'model'); lm = handLandmarks(split.parts.find(q => q.id === id)!, { flip: true }); handLm.set(id, lm); }
+      log(`[vision] ${id}번 손의 손끝 방향: ${pt.presence >= HAND_SEEN ? (clash ? (flipBy.get(id) === 'model' ? '윤곽에서 찾은 손목과 반대라서, 반대쪽 끝을 손목으로 바꿔 썼어요' : '윤곽에서 찾은 손목과 반대예요') : '윤곽에서 찾은 손목과 맞아요') : '모델이 손으로 알아보지 못했어요'} (알아본 정도 ${pt.presence.toFixed(2)}, ${((Date.now() - td) / 1000).toFixed(1)}초)`);
+    } catch (e) { log(`[vision] ${id}번 손의 손끝 방향: 모델을 돌리지 못했어요 (${(e as Error).message}).`); }
     if (handAsymmetry(lm) < HAND_SYMMETRIC) continue;
     const tv = Date.now();
     try {
-      const v = classifyHandSide(split.parts.find(q => q.id === id)!.image, lm.dir);
+      const v = classifyHandSide(img, dirForSide);
       handModel.set(id, { side: v.side, score: v.score, presence: v.presence, why: v.why });
       log(`[vision] ${id}번 손: ${v.side === 'right' ? '오른손' : v.side === 'left' ? '왼손' : '판정 못함'} (점수 ${v.score.toFixed(2)}, 손으로 알아본 정도 ${v.presence.toFixed(2)}, ${((Date.now() - tv) / 1000).toFixed(1)}초)`);
     } catch (e) { log(`[vision] ${id}번 손: 모델을 돌리지 못했어요 (${(e as Error).message}). 눈 확인 답으로 정해요.`); }
   }
-  const handInputs = (): HandInput[] => names.parts.filter(p => p.role === 'hand' && p.side).map(p => ({ name: p.name, id: p.id, side: p.side as 'R' | 'L', landmarks: handLm.get(p.id), model: handModel.get(p.id) }));
+  const handInputs = (): HandInput[] => names.parts.filter(p => p.role === 'hand' && p.side).map(p => ({ name: p.name, id: p.id, side: p.side as 'R' | 'L', landmarks: handLm.get(p.id), model: handModel.get(p.id), pointing: handPoint.get(p.id) ?? null, flipped: flipBy.get(p.id) }));
   let handsSwapped = false;
-  if (anatomyGate(handInputs(), [], [], answers.checks).handsSwapped) { swap('hand_R', 'hand_L'); handsSwapped = true; }
+  if (anatomyGate(handInputs().map(h => ({ ...h, pointing: undefined })), [], [], answers.checks).handsSwapped) { swap('hand_R', 'hand_L'); handsSwapped = true; }
   /** 눈 확인이 꼭 필요한 손: 윤곽이 좌우 대칭이 아니고, 손 인식 모델이 판정하지 못한 손. */
   const askHands = new Set<number>([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC && !handModel.get(id)?.side).map(([id]) => id));
   if (answers.checks?.hair === 'swapped') swap('hair_front', 'hair_back');
@@ -273,7 +299,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 분석과 자리 찾기.
   t = Date.now();
   const infos: PartInfo[] = names.parts.map(n => ({ piece: split.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! }));
-  const analysis = analyze(infos, { share: new Set(bodyRoster.filter(r => r.state === 'shared').map(r => r.name)) });
+  const analysis = analyze(infos, { share: new Set(bodyRoster.filter(r => r.state === 'shared').map(r => r.name)), flipHands: new Set(names.parts.filter(p => p.role === 'hand' && wristFlipped(p.id)).map(p => p.name)) });
   if (!analysis.torso) { out({ status: 'error', error: '몸통 파츠를 찾지 못했어요. answers.json의 parts에서 몸통 번호에 torso를 지정해 주세요.', show: [join(dir, 'debug', 'numbered.webp')] }); return EXIT.ERROR; }
 
   // 해부학 사전 검수: 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 본다. 통과하지 못하면 리깅하지 않는다.
@@ -334,8 +360,6 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   };
 
   // 1) 그림만으로 볼 수 있는 것: 손 좌우, 팔꿈치가 꺾인 방향, 발끝 방향, 보는 쪽.
-  // 눈으로 본 답은 지금 넣은 그림들에 묶는다.
-  const about = lookAbout(input.kind === 'folder' ? split.parts.map(p => rasterHash(p.image)) : [await sha256File(input.hashPath)], await sha256File(refPath));
   let gate = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { about, roster: bodyRoster });
   let anatomy = { verdict: gate.verdict, hands_swapped: handsSwapped, items: gate.items };
   await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));

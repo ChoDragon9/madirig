@@ -2,7 +2,7 @@
 // 테스트 이름 앞의 나2, 나3 ...은 검사 기준표의 번호다. 검사마다 표의 "잡아야 할 틀린 예"와 "막으면 안 되는 맞는 예"를 넣는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, SELF_SYMMETRIC, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR } from '../src/core/anatomy.js';
+import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, SELF_SYMMETRIC, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
 import type { LimbLandmarks, HandLandmarks } from '../src/core/landmarks.js';
 import { explain } from '../src/core/problems.js';
 import { judge, lookId, isProvisional } from '../src/core/verdict.js';
@@ -141,6 +141,35 @@ test('나4 발끝: 두 발끝이 서로 반대면 리깅을 막고, 둥근 발�
   assert.equal(ans(said, 'foot_dir').code, 'FOOT_BACKWARD');
   // 다리가 하나뿐이면 견줄 발이 없어 따지지 않는다.
   assert.ok(!anatomyGate([], [], [limb('leg_R', { foot: -1 })], undefined).items.some(i => i.check === 'foot_dir' || i.check === 'facing'));
+});
+
+test('나4 발끝: 뒤쪽을 본 발이 또렷하지 않으면(두 발을 벌리고 선 그림) 막지 않고 묻는다', () => {
+  // leg_R은 또렷이 오른쪽, leg_L은 왼쪽으로 재졌는데 그 또렷한 정도가 lean.
+  const legs = (lean: number) => [limb('leg_R', { foot: 1, lean: 0.45 }), limb('leg_L', { foot: -1, lean })];
+  assert.equal(FOOT_BACKWARD_CLEAR, 0.25);
+  // 맞는 예: 벌리고 선 그림 (실제 그림에서 0.01~0.17로 재진 발). 한계 바로 아래까지 묻는다.
+  for (const lean of [0.17, 0.24]) {
+    const g = anatomyGate([], [], legs(lean), undefined);
+    assert.equal(g.verdict, 'unknown', `또렷한 정도 ${lean}`);
+    const it = ans(g, 'foot_dir');
+    assert.deepEqual([it.grade, it.blocking, it.code, it.look, it.part], ['ask', true, 'FOOT_DIR_UNSURE', L('나4', 'feet'), 'leg_L']);
+    assert.match(it.ask ?? '', /벌리고 선/);
+    assert.deepEqual([it.measured?.backward_lean, it.measured?.backward_needed], [lean, 0.25]);
+    // 출처 없는 값이라 임시로 적힌다.
+    assert.equal(anatomyLines(g).find(l => l.id === '나4' && l.where === 'feet')?.provisional, true);
+  }
+  // 틀린 예: 한 다리만 뒤집힌 그림 (뒤쪽을 본 발이 또렷함). 한계부터는 묻지 않고 막는다.
+  for (const lean of [0.25, 0.45]) {
+    const g = anatomyGate([], [], legs(lean), undefined);
+    assert.equal(g.verdict, 'fail', `또렷한 정도 ${lean}`);
+    assert.deepEqual(codes(g), ['leg_L:FOOT_BACKWARD']);
+  }
+  // 답: 벌리고 선 그림이라고 답하면 통과하고, 뒤집힌 다리라고 답하면 막는다.
+  const ok = anatomyGate([], [], legs(0.17), { [L('나4', 'feet')]: 'ok' });
+  assert.equal(ans(ok, 'foot_dir').verdict, 'pass');
+  assert.match(ans(ok, 'foot_dir').why, /벌리고 선/);
+  const bad = anatomyGate([], [], legs(0.17), { [L('나4', 'feet')]: 'problem' });
+  assert.deepEqual([bad.verdict, ans(bad, 'foot_dir').code], ['fail', 'FOOT_BACKWARD']);
 });
 
 test('나7 보는 쪽: 두 발끝이 모두 왼쪽이면 묻고, 왼쪽을 보는 시트라고 답하면 리깅을 막는다', () => {
@@ -337,4 +366,71 @@ test('공통 판정 틀: 사전 검수의 줄을 judge에 넣으면 같은 판�
   const broken = anatomyGate([], [limb('arm_R', { bend: 30 })], [], undefined).items.find(i => i.check === 'arm_bend')!;
   assert.equal(broken.line!.grade, 'error');
   assert.equal(broken.line!.limit, 22);
+});
+
+test('나15 손이 붙는 각도: 모델이 찾은 손끝 방향과 윤곽에서 찾은 손목이 반대면 리깅하지 않고 묻는다', () => {
+  assert.equal(HAND_REVERSED, 90);
+  assert.equal(HAND_SEEN, 0.5);
+  // 윤곽은 손끝이 위(0, -1)라고 본 손. pointing은 모델이 찾은 손끝 방향.
+  const h = (pointing: HandInput['pointing'], flipped: HandInput['flipped'] = false): HandInput => ({ name: 'hand_R', id: 5, side: 'R', landmarks: { wristWidth: 40, dir: [0, -1], profile: { L: 4, hi: new Float32Array(4), lo: new Float32Array(4) } } as unknown as HandLandmarks, pointing, flipped });
+  const gate = (pointing: HandInput['pointing'], checks?: Record<string, string>, flipped: HandInput['flipped'] = false) => anatomyGate([h(pointing, flipped)], [], [], { hand_5_is: 'right', ...checks });
+  const at = (deg: number): [number, number] => [Math.sin(deg * Math.PI / 180), -Math.cos(deg * Math.PI / 180)];
+  const K = L('나15', 'hand_5');
+  // 틀린 예: 도구가 손목을 반대쪽 끝에서 찾은 손 (모델이 본 손끝은 180도 반대). 이대로면 손이 팔에 거꾸로 붙는다.
+  const reversed = gate({ dir: at(180), presence: 0.95 });
+  assert.equal(reversed.verdict, 'unknown');
+  const it = ans(reversed, 'hand_angle');
+  assert.equal(it.grade, 'ask');
+  assert.equal(it.blocking, true);
+  assert.equal(it.code, 'HAND_WRIST_UNSURE');
+  assert.equal(it.look, K);
+  assert.equal(it.table, '나15');
+  assert.equal(it.measured.angle_deg, 180);
+  assert.match(it.ask!, /손목이 아래에 있으면 ok, 손목이 위에 있으면/);
+  // 맞는 예: 손목이 60도 꺾여 보이는 손. 아무 말 없이 지나간다.
+  const bent = gate({ dir: at(60), presence: 0.95 });
+  assert.equal(bent.verdict, 'pass');
+  assert.equal(ans(bent, 'hand_angle').verdict, 'pass');
+  assert.equal(ans(bent, 'hand_angle').look, undefined);
+  // 경계: 90도까지는 같은 끝, 91도부터는 반대쪽 끝 (막고 묻는다).
+  assert.equal(ans(gate({ dir: at(91), presence: 0.95 }), 'hand_angle').grade, 'ask');
+  assert.equal(ans(gate({ dir: at(89), presence: 0.95 }), 'hand_angle').grade, 'warn');
+  // 80도 [15]를 넘게 꺾여 붙으면: 만들기는 하되 그림을 보고 답해야 합격한다 (막지 않는 경고). 79도는 말없이 지나간다.
+  assert.equal(HAND_WRIST_WARN, 80);
+  const wide = gate({ dir: at(81), presence: 0.95 });
+  const w = ans(wide, 'hand_angle');
+  assert.deepEqual([wide.verdict, w.verdict, w.grade, w.blocking, w.code, w.look], ['pass', 'unknown', 'warn', false, 'HAND_ANGLE_REVIEW', L('나15', 'wrist_5')]);
+  assert.equal(anatomyLines(wide).find(l => l.id === '나15')?.provisional, undefined, '출처가 있는 기준이라 임시가 아니다');
+  assert.equal(ans(gate({ dir: at(79), presence: 0.95 }), 'hand_angle').verdict, 'pass');
+  assert.equal(ans(gate({ dir: at(81), presence: 0.95 }, { [L('나15', 'wrist_5')]: 'ok' }), 'hand_angle').verdict, 'pass');
+  const wrong = gate({ dir: at(81), presence: 0.95 }, { [L('나15', 'wrist_5')]: 'problem' });
+  assert.deepEqual([wrong.verdict, ans(wrong, 'hand_angle').code], ['fail', 'HAND_ANGLE_WRONG']);
+  // 모델이 또렷이 반대라고 봐서 run이 반대쪽 끝을 손목으로 바꿔 쓴 손: 바꾼 뒤의 방향으로 재니 지나가고, 바꿨다는 것이 적힌다.
+  const fixed = ans(gate({ dir: at(20), presence: 0.95 }, undefined, 'model'), 'hand_angle');
+  assert.deepEqual([fixed.verdict, fixed.measured.wrist_end], ['pass', 'flipped_by_model']);
+  assert.match(fixed.why, /모델이 손끝을 또렷이 반대쪽으로 봐서 반대쪽 끝을 손목으로 바꿔 썼어요/);
+  // 모델이 손으로 알아보지 못했거나(0.5 미만) 돌리지 않았으면 견줄 것이 없다. 재지 못한 것을 통과로 치지 않고 묻는다.
+  assert.equal(ans(gate({ dir: at(0), presence: 0.49 }), 'hand_angle').verdict, 'unknown');
+  assert.equal(ans(gate({ dir: at(0), presence: 0.5 }), 'hand_angle').verdict, 'pass');
+  assert.equal(ans(gate({ dir: null, presence: 0.9 }), 'hand_angle').verdict, 'unknown');
+  const off = ans(gate(null), 'hand_angle');
+  assert.equal(off.verdict, 'unknown');
+  assert.equal(off.measured.model, 'off');
+  assert.match(off.why, /모델을 돌리지 않아서/);
+  // 그림을 보고 답하면 지나간다. ok는 찾은 끝이 손목, problem은 반대쪽 끝이 손목(바꿔 붙임). 어느 쪽이든 손목은 정해진다.
+  for (const a of ['ok', 'problem']) {
+    const told = gate({ dir: at(180), presence: 0.95 }, { [K]: a }, a === 'problem');
+    assert.equal(told.verdict, 'pass', a);
+    assert.equal(ans(told, 'hand_angle').measured.answer, a);
+    assert.equal(judge(anatomyLines(told), { [K]: a }).verdict, 'pass', '공통 틀의 판정도 합격');
+  }
+  assert.match(ans(gate(null, { [K]: 'problem' }, true), 'hand_angle').why, /반대쪽 끝을 손목으로 바꿔 붙여요/);
+  assert.equal(ans(gate(null, { [K]: 'problem' }, true), 'hand_angle').measured.wrist_end, 'flipped');
+  assert.equal(ans(gate({ dir: at(180), presence: 0.95 }, { [K]: 'unsure' }), 'hand_angle').verdict, 'unknown', 'unsure는 답이 아니다');
+  // 묻는 줄은 공통 틀에서 확인 필요로 세고, 임시 기준(알아본 정도 0.5)을 썼다고 적힌다.
+  assert.equal(judge(anatomyLines(reversed)).verdict, 'review');
+  assert.equal(it.line!.provisional, true);
+  // pointing을 주지 않으면(손 좌우만 시험하는 곳) 이 검사를 하지 않는다.
+  assert.ok(!anatomyGate([{ name: 'hand_R', id: 5, side: 'R' }], [], [], { hand_5_is: 'right' }).items.some(i => i.check === 'hand_angle'));
+  assert.ok(explain('HAND_WRIST_UNSURE')!.fix.includes('look_나15'));
 });

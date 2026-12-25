@@ -19,8 +19,8 @@ export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
 
 export interface AnatomyItem {
-  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
-  check: 'roster' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
+  /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), facing(보는 쪽). */
+  check: 'roster' | 'hand_angle' | 'hand_side' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'facing';
   part: string;
   id: number;
   verdict: Verdict;
@@ -86,8 +86,20 @@ export const ARM_TOP_WRIST = 1.25;
  * 실제 파츠에서 잰 값은 0.04~0.68이라 실제 그림에서는 쓰이지 않았고, 무늬 없는 인형의 몸통(1.0)과 머리(0.98)에서만 쓰인다.
  */
 export const SELF_SYMMETRIC = 0.95;
+/** 모델이 찾은 손끝 방향을 믿을 "손으로 알아본 정도" (잠정 값). 손 49장 가운데 이 값 이상인 37장은 모두 적어 둔 방향과 60도 안으로 맞았다. */
+export const HAND_SEEN = 0.5;
+/** 윤곽에서 찾은 손끝 방향과 모델이 찾은 방향이 이 각도보다 벌어지면, 손목을 반대쪽 끝에서 찾은 것이다 (손끝이 팔 쪽을 본다). */
+export const HAND_REVERSED = 90;
+/** 손끝 방향이 팔과 이만큼(도) 넘게 벌어져 붙으면, 손목이 굽을 수 있는 범위 밖이라 그림을 보고 답해야 합격한다 (나15). [15] 손목 굽힘의 정상 범위 80도. */
+export const HAND_WRIST_WARN = 80;
 /** 발끝이 향한 쪽을 또렷하다고 볼 기울기 (정강이 가운데선에서 발끝 쪽과 뒤꿈치 쪽 길이의 차 ÷ 발 길이). 이보다 작으면 좌우가 같은 발로 보고 보는 쪽을 판정하지 않는다 (잠정 값). */
 export const FOOT_CLEAR = 0.15;
+/**
+ * 두 발끝이 서로 반대쪽일 때, 뒤쪽(화면 왼쪽)을 본 발이 이만큼 또렷해야 "뒤집힌 다리"로 막는다. 그보다 흐리면 묻는다.
+ * 두 발을 벌리고 선 맞는 그림(앞발이 조금 왼쪽을 봄)을 막지 않으려는 값이다. 출처 없는 임시 값.
+ * 잰 값 (검사 쪽, 실제 그림 25벌): 맞는 그림에서 왼쪽으로 잡힌 발은 0.01~0.17, 바르게 오른쪽을 본 발은 0.33~0.57.
+ */
+export const FOOT_BACKWARD_CLEAR = 0.25;
 
 /** 손 윤곽의 좌우 비대칭이 이 값보다 작으면 좌우가 없는 손 모양으로 본다. */
 export const HAND_SYMMETRIC = 0.02;
@@ -139,7 +151,17 @@ export function sideFromEvidence(surface?: string, thumb?: string): HandSide | n
 
 /** 손 인식 모델의 판정 (src/vision/handside.ts의 결과에서 필요한 것만). */
 export interface HandModelVerdict { side: HandSide | null; score: number; presence: number; why: string }
-export interface HandInput { name: string; id: number; side: 'R' | 'L'; landmarks?: HandLandmarks; model?: HandModelVerdict }
+export interface HandInput {
+  name: string; id: number; side: 'R' | 'L'; landmarks?: HandLandmarks; model?: HandModelVerdict;
+  /**
+   * 손 인식 모델이 찾은 손끝 방향 (손목에서 손끝으로, 그림 좌표)과 손으로 알아본 정도. 모델을 돌리지 않았으면 null.
+   * 이 칸을 주면 손목을 맞는 끝에서 찾았는지 본다 (나15). 주지 않으면(undefined) 그 검사를 하지 않는다.
+   */
+  pointing?: { dir: [number, number] | null; presence: number } | null;
+  /** 그림을 보고 한 답에 따라 손목 끝을 반대쪽으로 바꿔 놓았는지. */
+  /** 반대쪽 끝을 손목으로 바꿔 쓴 손: 'answer'(또는 true)는 그림을 보고 한 답으로, 'model'은 손 인식 모델이 또렷이 반대라고 봐서. */
+  flipped?: boolean | 'answer' | 'model';
+}
 export interface LimbInput { name: string; id: number; side: 'R' | 'L'; landmarks: LimbLandmarks }
 
 /** 기준 그림과 견준 방향 판정 하나 (direction.ts의 DirectionItem과 같은 꼴). */
@@ -158,9 +180,13 @@ const LIMITS = {
   mirrored: { value: 0, unit: '개', about: '기준 그림과 좌우가 반대인 파츠', source: '정의: 기준 그림과 반대면 틀렸다 (검사 기준표 나5)' },
   roster: { value: 0, unit: '개', about: '빠졌거나 같은 이름이 겹친 부위', source: '정의: 사람형 리그에는 머리, 몸통, 두 팔, 두 손, 두 다리가 하나씩 있다 (검사 기준표 가4)' },
   handSide: { value: 0, unit: '개', about: '반대쪽 손', source: '정의: 앞쪽 팔에는 오른손, 뒤쪽 팔에는 왼손 (검사 기준표 나1)' },
+  handReversed: { value: HAND_REVERSED, unit: '도', about: '윤곽에서 찾은 손끝 방향과 모델이 찾은 방향이 벌어진 각도', source: '정의: 손끝이 팔 쪽을 보게 붙으면 틀렸다 (검사 기준표 나15)' },
+  handWrist: { value: HAND_WRIST_WARN, unit: '도', about: '손끝 방향이 팔과 벌어져 붙은 각도 (넘으면 그림을 보고 답해야 합격)', source: '[15] AAOS 관절 가동 범위: 손목 굽힘 80도' },
+  handSeen: { value: HAND_SEEN, unit: '', about: '모델이 손으로 알아본 정도', basis: '손 49장 가운데 0.5 이상인 37장은 모두 손끝 방향이 60도 안으로 맞음 (직접 잰 값)' },
   armEndRatio: { value: ARM_END_RATIO, unit: '배', about: '팔 아래쪽 끝 폭 ÷ 위쪽 끝 폭', basis: '맞는 팔 0.47~1.25배, 루미노 팔을 뒤집으면 1.81배 (직접 잰 값)' },
   armTopWrist: { value: ARM_TOP_WRIST, unit: '배', about: '팔 위쪽 끝 폭 ÷ 손목 폭', basis: '맞는 팔 1.47배 이상, 뒤집은 팔 0.96배 (직접 잰 값)' },
   footClear: { value: FOOT_CLEAR, unit: '', about: '발끝 쪽이 또렷한 정도', basis: '실제 다리 115개의 가운데값 0.32, 다섯에 하나는 0.15 미만 (직접 잰 값)' },
+  footBackward: { value: FOOT_BACKWARD_CLEAR, unit: '', about: '뒤쪽을 본 발이 또렷한 정도', basis: '실제 그림 25벌: 발을 벌리고 선 맞는 그림에서 왼쪽으로 잡힌 발은 0.01~0.17, 바르게 본 발은 0.33~0.57 (검사 쪽이 잰 값)' },
   selfSymmetric: { value: SELF_SYMMETRIC, unit: '', about: '제 거울상과 같은 픽셀의 몫', basis: '실제 파츠 0.04~0.68, 무늬 없는 인형 0.98~1.0 (직접 잰 값)' },
 } satisfies Record<string, Limit>;
 export const GATE_LIMITS: Record<keyof typeof LIMITS, Limit> = LIMITS;
@@ -173,9 +199,10 @@ const LOOK_TEXT: Record<string, string> = {
   '나5': '기준 그림으로 좌우 방향을 가리지 못함',
   '나6': '팔의 위아래가 뒤바뀌어 보임',
   '나7': '시트가 오른쪽을 보는지 가리지 못함',
+  '나15': '손목을 맞는 끝에서 찾았는지 가리지 못함',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', facing: '캐릭터가 오른쪽을 보는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', hand_angle: '나15', hand_side: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', arm_ends: '나6', facing: '나7' };
 
 /**
  * 눈으로 보고 답할 질문의 이름. 공통 틀의 lookId로 만든다: look_<표 번호>_<어디>_<지문>.
@@ -299,7 +326,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
    */
   const look = (base: Omit<AnatomyItem, 'verdict' | 'why' | 'blocking'>, grade: 'ask' | 'warn', where: string, limits: Limit | Limit[] | undefined, o: { ask: string; openCode: string; open: string; ok: string; problemCode: string; problem: string }): void => {
     const table = base.table ?? CHECK_TABLE[base.check];
-    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' ? 'debug/reference.webp' : 'debug/numbered.webp', about: opts.about ?? '', limits });
+    const line = checkLine({ id: table, label: CHECK_LABEL[base.check], grade, pass: false, text: LOOK_TEXT[table] ?? '', where, code: o.openCode, show: base.check === 'direction' ? 'debug/reference.webp' : base.check === 'hand_angle' ? 'debug/hands.webp' : 'debug/numbered.webp', about: opts.about ?? '', limits });
     const key = lookId(line);
     const ans = lookAnswer(checks, key);
     const measured = { ...base.measured, ...(ans ? { answer: ans } : {}) };
@@ -308,6 +335,51 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     else if (ans === 'problem') items.push({ ...common, blocking: true, verdict: 'fail', grade: 'error', code: o.problemCode, why: o.problem });
     else items.push({ ...common, blocking: grade === 'ask', verdict: 'unknown', grade, code: o.openCode, why: o.open });
   };
+
+  // 손이 붙는 각도(나15): 조립할 때 손을 윤곽에서 찾은 손목 쪽으로 팔에 잇는다. 그래서 손목을 반대쪽 끝에서 찾으면 손이 거꾸로 붙는다.
+  // 리그에서 재면 늘 반듯하게 나오므로, 윤곽과 따로 잰 두 번째 눈(손 인식 모델이 찾은 손끝 방향)과 견준다.
+  // 모델이 손으로 알아보지 못했거나 둘이 반대면, 계산으로 정하지 않고 그림을 보고 답하게 한다.
+  for (const h of hands) {
+    if (h.pointing === undefined) continue;
+    const contour = h.landmarks?.dir, p = h.pointing;
+    const seen = !!p && !!p.dir && p.presence >= HAND_SEEN;
+    const angle = seen && contour ? Math.acos(Math.max(-1, Math.min(1, (p!.dir![0] * contour[0] + p!.dir![1] * contour[1]) / ((Math.hypot(p!.dir![0], p!.dir![1]) || 1) * (Math.hypot(contour[0], contour[1]) || 1))))) * 180 / Math.PI : null;
+    const measured: Record<string, number | string> = { ...(p ? { model_presence: +p.presence.toFixed(2) } : { model: 'off' }), ...(angle !== null ? { angle_deg: +angle.toFixed(0), limit_deg: HAND_REVERSED } : {}), ...(h.flipped ? { wrist_end: h.flipped === 'model' ? 'flipped_by_model' : 'flipped' } : {}) };
+    const base = { check: 'hand_angle' as const, part: h.name, id: h.id, measured, table: '나15' };
+    const where = `hand_${h.id}`;
+    const key = gateLookId('나15', where, opts.about ?? '');
+    const ans = lookAnswer(checks, key);
+    const passLine = (text: string): CheckLine => checkLine({ id: '나15', label: CHECK_LABEL.hand_angle, grade: 'error', pass: true, text, where, about: opts.about ?? '', limits: LIMITS.handReversed });
+    if (ans) {
+      // 그림을 보고 답했다. ok면 찾은 끝이 손목이고, problem이면 반대쪽 끝이 손목이라 바꿔 놓았다 (run이 손 자리를 그렇게 다시 잰다). 어느 쪽이든 손목은 정해졌다.
+      const why = ans === 'ok' ? '그림을 보고, 도구가 찾은 끝이 손목이 맞다고 답했어요.' : '그림을 보고, 도구가 손목을 반대쪽 끝에서 찾았다고 답했어요. 반대쪽 끝을 손목으로 바꿔 붙여요.';
+      items.push({ ...base, measured: { ...measured, answer: ans }, blocking: true, verdict: 'pass', why, look: key, line: passLine(why) });
+    } else if (seen && angle !== null && angle <= HAND_REVERSED) {
+      const fixed = h.flipped === 'model' ? ' 윤곽만으로는 손목을 반대쪽 끝에서 찾았는데, 모델이 손끝을 또렷이 반대쪽으로 봐서 반대쪽 끝을 손목으로 바꿔 썼어요.' : '';
+      if (angle > HAND_WRIST_WARN) {
+        // 같은 끝이기는 하지만 손목이 굽을 수 있는 범위(80도)를 넘게 꺾여 붙는다: 만들기는 하되, 그림을 보고 답해야 합격한다.
+        look(base, 'warn', `wrist_${h.id}`, LIMITS.handWrist, {
+          ask: `${h.id}번 파츠(${h.name}): 손끝 방향이 팔에 이어지는 방향과 ${angle.toFixed(0)}도 벌어져 붙어요 (손목이 굽는 범위는 ${HAND_WRIST_WARN}도까지). debug/hands.webp와 후보 그림에서 이 손을 보고, 손이 팔에 자연스럽게 이어지면 ok, 손이 옆이나 거꾸로 붙었으면 problem.`,
+          openCode: 'HAND_ANGLE_REVIEW', open: `손끝 방향이 팔과 ${angle.toFixed(0)}도 벌어져 붙어요 (${HAND_WRIST_WARN}도 초과). 그림을 보고 답해야 합격해요.${fixed}`,
+          ok: `손끝 방향이 팔과 ${angle.toFixed(0)}도 벌어져 붙지만, 그림을 보고 괜찮다고 답했어요.`,
+          problemCode: 'HAND_ANGLE_WRONG', problem: `손끝 방향이 팔과 ${angle.toFixed(0)}도 벌어져 붙고, 그림을 보고 손이 잘못 붙었다고 답했어요. 손 그림을 손목이 한쪽 끝에 오게 다시 받아 주세요.`,
+        });
+      } else {
+        const why = `손 인식 모델이 찾은 손끝 방향과 손목에서 손끝으로 가는 방향이 ${angle.toFixed(0)}도 차이예요. 손이 팔에 맞는 쪽으로 붙어요.${fixed}`;
+        items.push({ ...base, blocking: true, verdict: 'pass', why, line: passLine(why) });
+      }
+    } else {
+      const clash = seen && angle !== null;
+      const seenWhy = clash
+        ? `손 인식 모델은 손끝이 반대쪽을 향한다고 봐요 (윤곽에서 찾은 방향과 ${angle!.toFixed(0)}도 차이). 도구가 손목을 반대쪽 끝에서 찾았을 수 있어요.`
+        : p ? `손 인식 모델이 이 그림을 손으로 또렷이 알아보지 못해서(알아본 정도 ${p.presence.toFixed(2)}, 기준 ${HAND_SEEN}), 손목을 맞는 끝에서 찾았는지 견줄 것이 없어요.` : '손 인식 모델을 돌리지 않아서, 손목을 맞는 끝에서 찾았는지 견줄 것이 없어요.';
+      look(base, 'ask', where, clash ? [LIMITS.handReversed, LIMITS.handSeen] : LIMITS.handSeen, {
+        ask: `${h.id}번 파츠(${h.name}): debug/hands.webp의 가운데 그림은 도구가 찾은 손목이 아래로 가게 돌린 그림이에요. 그 그림에서 정말 손목(팔에 이어지는 끝)이 아래에 있나요? ${seenWhy} 손목이 아래에 있으면 ok, 손목이 위에 있으면(손끝이 아래를 보면) problem이라고 답해 주세요. problem이라고 답하면 반대쪽 끝을 손목으로 바꿔 붙여요.`,
+        openCode: 'HAND_WRIST_UNSURE', open: `${seenWhy} 이대로 리깅하면 손이 팔에 거꾸로 붙을 수 있어서, 그림을 보고 답해야 리깅해요.`,
+        ok: '', problemCode: 'HAND_WRIST_UNSURE', problem: '',
+      });
+    }
+  }
 
   // 팔꿈치(나2)와 무릎(나3): 파츠 안에서 굽은 방향.
   /** 파츠 → 거꾸로 굽은 각도 (양수가 거꾸로). 좌우 방향을 물을 때 까닭에 같이 적는다. */
@@ -383,8 +455,19 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const foot = { check: 'foot_dir' as const, part: fa !== fb ? bad.name : a.name, id: fa !== fb ? bad.id : a.id, measured: dirs, table: '나4' };
     const backward = '두 발끝이 서로 반대쪽을 향해요. 이 다리는 발끝이 캐릭터의 등 쪽을 향해 그려져 있어요 (좌우가 뒤집힌 다리).';
     let footOk = false;
-    if (clear && fa !== fb) items.push({ ...foot, blocking: true, verdict: 'fail', grade: 'error', code: 'FOOT_BACKWARD', why: backward });
-    else if (clear) { footOk = true; for (const f of feet) items.push({ check: 'foot_dir', part: f.name, id: f.id, blocking: true, verdict: 'pass', measured: { forward: f.landmarks.foot!.forward, foot_lean: +leanOf(f).toFixed(2) }, table: '나4', why: f.landmarks.foot!.forward === 1 ? '발끝이 캐릭터가 보는 쪽(화면 오른쪽)을 향해요.' : '발끝이 화면 왼쪽을 향해요. 두 발이 같은 쪽이라 한쪽 다리만 뒤집힌 것은 아니에요.' }); }
+    // 서로 반대일 때: 뒤쪽을 본 발이 아주 또렷하면(FOOT_BACKWARD_CLEAR 이상) 뒤집힌 다리로 막고, 그보다 흐리면 두 발을 벌리고 선 그림일 수 있어 묻는다.
+    const badLean = leanOf(bad), splayed = fa !== fb && clear && badLean < FOOT_BACKWARD_CLEAR;
+    if (fa !== fb) Object.assign(dirs, { backward_lean: +badLean.toFixed(2), backward_needed: FOOT_BACKWARD_CLEAR });
+    if (clear && fa !== fb && !splayed) items.push({ ...foot, blocking: true, verdict: 'fail', grade: 'error', code: 'FOOT_BACKWARD', why: backward });
+    else if (splayed) {
+      look(foot, 'ask', 'feet', GATE_LIMITS.footBackward, {
+        ask: `${bad.id}번 ${bad.name}의 발끝이 다른 발과 반대쪽(화면 왼쪽)을 향해 보이는데, 또렷하지는 않아요 (또렷한 정도 ${badLean.toFixed(2)}, ${FOOT_BACKWARD_CLEAR} 이상이면 묻지 않고 막아요). 두 발을 벌리고 선 그림이면 괜찮아요. debug/numbered.webp에서 두 발을 보고, 벌리고 선 그림이거나 두 발이 같은 쪽을 향하면 ok, 이 다리만 좌우가 뒤집혀 그려졌으면 problem.`,
+        openCode: 'FOOT_DIR_UNSURE', open: `${bad.name}의 발끝이 다른 발과 반대쪽을 향해 보이지만 또렷하지 않아요 (또렷한 정도 ${badLean.toFixed(2)}, ${FOOT_BACKWARD_CLEAR} 미만). 두 발을 벌리고 선 그림일 수 있어, 그림을 보고 답해야 리깅해요.`,
+        ok: '발끝이 서로 조금 다른 쪽을 향해 보였지만, 그림을 보고 뒤집힌 다리가 아니라고(벌리고 선 그림) 답했어요.',
+        problemCode: 'FOOT_BACKWARD', problem: `${backward} 그림을 보고 그렇다고 답했어요.`,
+      });
+      footOk = items[items.length - 1].verdict === 'pass';
+    } else if (clear) { footOk = true; for (const f of feet) items.push({ check: 'foot_dir', part: f.name, id: f.id, blocking: true, verdict: 'pass', measured: { forward: f.landmarks.foot!.forward, foot_lean: +leanOf(f).toFixed(2) }, table: '나4', why: f.landmarks.foot!.forward === 1 ? '발끝이 캐릭터가 보는 쪽(화면 오른쪽)을 향해요.' : '발끝이 화면 왼쪽을 향해요. 두 발이 같은 쪽이라 한쪽 다리만 뒤집힌 것은 아니에요.' }); }
     else {
       look(foot, 'ask', 'feet', GATE_LIMITS.footClear, {
         ask: `두 다리(${a.id}번 ${a.name}, ${b.id}번 ${b.name})의 발끝이 같은 쪽을 향하나요? 발 모양이 둥글어 계산으로는 또렷이 가리지 못했어요 (재진 값: ${a.name} ${dirKo(fa)}, ${b.name} ${dirKo(fb)}). debug/numbered.webp에서 두 발을 보고, 같은 쪽을 향하면 ok, 서로 반대쪽이면 problem.`,

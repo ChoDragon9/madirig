@@ -374,7 +374,11 @@ export function torsoLandmarks(part: PartPiece): TorsoLandmarks {
   return { profile: p, neck, neckWidth, shoulderT, waistT, shoulder, hip, lobes, bottomY };
 }
 
-export function handLandmarks(part: PartPiece): HandLandmarks {
+/**
+ * 손 파츠에서 손목 그루터기와 손끝 쪽을 찾는다. 두 끝 가운데 폭이 고른 쪽을 손목으로 본다.
+ * flip을 주면 반대쪽 끝을 손목으로 쓴다: 윤곽만으로는 손목을 반대로 찾는 손이 있어서(손 49장 가운데 9장), 그림을 보고 반대라고 답한 손에 쓴다 (검사 기준표 나15).
+ */
+export function handLandmarks(part: PartPiece, opts: { flip?: boolean } = {}): HandLandmarks {
   const p = buildProfile(part);
   const L = p.L;
   // 양 끝 30%에서 폭이 고른 쪽이 손목 그루터기.
@@ -392,7 +396,8 @@ export function handLandmarks(part: PartPiece): HandLandmarks {
   const flatA = p.wid[Math.round(L * 0.04)] / Math.max(1, a.mean), flatB = p.wid[L - 1 - Math.round(L * 0.04)] / Math.max(1, b.mean);
   const scoreA = (1 - Math.min(1, a.cv * 3)) + Math.min(1, flatA) * 0.6 + (a.mean < maxW * 0.8 ? 0.3 : 0);
   const scoreB = (1 - Math.min(1, b.cv * 3)) + Math.min(1, flatB) * 0.6 + (b.mean < maxW * 0.8 ? 0.3 : 0);
-  const wristEnd: 0 | 1 = scoreA >= scoreB ? 0 : 1;
+  const found: 0 | 1 = scoreA >= scoreB ? 0 : 1;
+  const wristEnd: 0 | 1 = opts.flip ? (found === 0 ? 1 : 0) : found;
   const confidence = clamp(Math.abs(scoreA - scoreB) / 0.8, 0, 1);
   const at = (d: number): number => (wristEnd === 0 ? d : L - 1 - d); // 손목 끝에서 d만큼 들어간 t
   const wristWidth = wristEnd === 0 ? a.mean : b.mean;
