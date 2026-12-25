@@ -4,7 +4,7 @@ import { loadInput } from '../io/input.js';
 import { Raster } from '../core/raster.js';
 import { PartPiece } from '../core/split.js';
 import { handLandmarks } from '../core/landmarks.js';
-import { classifyHandSide, SIDE_MARGIN, SIDE_PRESENCE } from '../vision/handside.js';
+import { classifyHandBothWays, classifyHandSide, SIDE_MARGIN, SIDE_PRESENCE } from '../vision/handside.js';
 import { out, EXIT } from './main.js';
 
 /** 투명 배경 그림 한 장을 파츠 한 개로 만든다. */
@@ -32,7 +32,8 @@ export async function cmdHandside(path: string | undefined, axis: number | undef
   let dir: [number, number], axisNote: string, axisConfidence: number | null = null;
   if (axis !== undefined) { const a = axis * Math.PI / 180; dir = [Math.cos(a), Math.sin(a)]; axisNote = '--axis로 준 값'; }
   else { const lm = handLandmarks(piece); dir = lm.dir; axisConfidence = +lm.confidence.toFixed(2); axisNote = '윤곽에서 찾은 손목 끝 기준'; }
-  const r = classifyHandSide(img, dir);
+  // 방향을 직접 준 것은 그 방향으로만, 윤곽에서 찾은 것은 반대쪽 끝도 손목으로 넣어 본다.
+  const r = axis !== undefined ? classifyHandSide(img, dir) : classifyHandBothWays(img, dir);
   out({
     status: 'ok', image: path,
     side: r.side, side_ko: r.side === 'right' ? '오른손' : r.side === 'left' ? '왼손' : '판정 못함',

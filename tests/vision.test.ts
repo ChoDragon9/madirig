@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { conv1x1, TfliteModel } from '../src/vision/tflite.js';
-import { classifyHandSide, handDirection, loadHandModel, modelPath, prepareHand } from '../src/vision/handside.js';
+import { classifyHandBothWays, classifyHandSide, handDirection, loadHandModel, modelPath, prepareHand } from '../src/vision/handside.js';
 import { handLandmarks } from '../src/core/landmarks.js';
 import { splitSheet } from '../src/core/split.js';
 import { drawPuppetSheet } from './helpers/puppet.js';
@@ -85,30 +85,66 @@ test('사전 검수: 모델이 두 손을 서로 반대로 판정하면 바꿔 �
   assert.equal(g.verdict, 'pass');
 });
 
-test('사전 검수: 모델과 눈 확인 답이 다르면 멈추고, 사람이 확인했다고 적으면 그 답을 따른다', () => {
+test('사전 검수: 모델과 눈 확인 답이 다르면 멈추고, 사용자가 확인해 준 쪽이 있으면 그쪽을 따른다', () => {
   const hs = (): HandInput[] => [hand('hand_R', 9, model('right')), hand('hand_L', 8, model('left'))];
   const g = anatomyGate(hs(), [], [], { hand_9_is: 'left' });
   assert.equal(g.verdict, 'unknown');
   assert.ok(g.items.some(i => i.code === 'HAND_MODEL_CONFLICT' && i.id === 9));
-  const h = anatomyGate(hs(), [], [], { hand_9_is: 'left', hand_9_by: 'human' });
+  const h = anatomyGate(hs(), [], [], { hand_9_is: 'right' }, { human: { 9: 'left' } });
   assert.equal(h.verdict, 'fail');
   assert.equal(h.items.find(i => i.id === 9)!.measured.source, 'human');
+  // 답 파일에 사람이라고 적은 줄은 비서도 적을 수 있다. 사람의 확인으로 치지 않는다.
+  const forged = anatomyGate(hs(), [], [], { hand_9_is: 'left', hand_9_by: 'human' });
+  assert.equal(forged.verdict, 'unknown'); assert.match(forged.items.find(i => i.id === 9)!.why, /hand_9_by는 사람의 확인으로 치지 않아요/);
 });
 
-test('사전 검수: 모델이 못 가린 손은 눈 확인 답으로 정하고, 답도 없으면 멈춘다', () => {
+test('사전 검수: 모델이 못 가린 손은 답이 없으면 멈추고, 비서가 맞다고 답해도 사용자가 확인하기 전에는 통과하지 않는다', () => {
   const hs = (): HandInput[] => [hand('hand_R', 9, model(null)), hand('hand_L', 8, model('left'))];
   const g = anatomyGate(hs(), [], [], undefined);
   assert.equal(g.verdict, 'unknown');
   assert.ok(g.items.some(i => i.code === 'HAND_SIDE_UNKNOWN' && i.id === 9));
   const ok = anatomyGate(hs(), [], [], { hand_9_surface: 'back', hand_9_thumb: 'left', hand_9_is: 'right' });
-  assert.equal(ok.verdict, 'pass');
-  assert.equal(ok.items.find(i => i.id === 9)!.measured.source, 'answer');
+  assert.equal(ok.verdict, 'unknown');
+  assert.equal(ok.items.find(i => i.id === 9)!.code, 'HAND_HUMAN_NEEDED'); assert.equal(ok.items.find(i => i.id === 9)!.blocking, true);
+  // 답 파일에 무엇을 더 적어도 그대로다.
+  assert.equal(anatomyGate(hs(), [], [], { hand_9_is: 'right', hand_9_by: 'human' }).verdict, 'unknown');
+  // 사용자가 확인하면 답이 없어도 통과하고, 반대쪽이라고 하면 불합격이다.
+  assert.equal(anatomyGate(hs(), [], [], undefined, { human: { 9: 'right' } }).verdict, 'pass');
+  assert.equal(anatomyGate(hs(), [], [], { hand_9_is: 'right' }, { human: { 9: 'left' } }).verdict, 'fail');
 });
 
 test('사전 검수: 한 손만 반대쪽으로 판정되고 다른 손을 모르면 불합격을 미룬다', () => {
   const g = anatomyGate([hand('hand_R', 9, model('left')), hand('hand_L', 8, model(null))], [], [], undefined);
   assert.equal(g.verdict, 'unknown');
   assert.ok(g.items.some(i => i.code === 'HAND_PAIR_PENDING' && i.id === 9));
+});
+
+test('손 인식: 손목 방향을 두 가지로 넣어 판정이 갈리면 정하지 않는다', () => {
+  // 아래를 향한 막대, 손끝 쪽에 초록 점. 넣은 그림에서 점이 위에 있으면 손목을 맞게 넣은 것, 아래에 있으면 반대로 넣은 것이다.
+  const img = newRaster(60, 120, [0, 0, 0, 0]);
+  strokeLine(img, 30, 15, 30, 105, 22, [240, 200, 170, 255]); fillCircle(img, 24, 100, 7, [0, 200, 0, 255]);
+  const S = 64;
+  /** up, down: 맞게 넣은 그림과 거꾸로 넣은 그림에서, 점이 왼쪽에 보일 때의 "오른손" 출력. 좌우를 뒤집은 그림에서는 반대가 된다.
+   *  그림을 거꾸로 돌리면 점의 좌우도 바뀌므로, up과 down이 서로 반대일 때 두 방향의 판정이 같다. */
+  const fake = (up: number, down: number, downSeen = 1): Parameters<typeof handDirection>[1] => ({
+    inputShape: [1, S, S, 3],
+    run(x: Float32Array): Float32Array[] {
+      let gx = 0, gy = 0, n = 0;
+      for (let y = 0; y < S; y++) for (let k = 0; k < S; k++) { const o = (y * S + k) * 3; if (x[o + 1] > 0.6 && x[o] < 0.3) { gx += k; gy += y; n++; } }
+      const top = gy / n < S / 2, v = top ? up : down;
+      return [new Float32Array(63), new Float32Array([top ? 1 : downSeen]), new Float32Array([gx / n < S / 2 ? v : 1 - v])];
+    },
+  }) as unknown as Parameters<typeof handDirection>[1];
+  const down: [number, number] = [0, 1], one = classifyHandSide(img, down, fake(0.95, 0.05)).side!, other = one === 'right' ? 'left' : 'right';
+  assert.ok(one);
+  // 두 방향의 답이 같으면 그대로 판정한다.
+  assert.equal(classifyHandBothWays(img, down, fake(0.95, 0.05)).side, one);
+  // 갈리면, 어느 쪽 끝을 손목이라고 넣었든 정하지 않는다. 한 방향만 보면 서로 반대인 판정이 또렷하게 나온다.
+  const split = fake(0.95, 0.95);
+  assert.equal(classifyHandSide(img, down, split).side, one); assert.equal(classifyHandSide(img, [0, -1], split).side, other);
+  for (const d of [down, [0, -1]] as Array<[number, number]>) { const r = classifyHandBothWays(img, d, split); assert.equal(r.side, null); assert.match(r.why, /답이 갈려요/); }
+  // 거꾸로 넣은 그림을 손으로 알아보지 못하면 갈린 것이 아니다.
+  assert.equal(classifyHandBothWays(img, down, fake(0.95, 0.95, 0.1)).side, one);
 });
 
 test('손끝 방향: 네 방향으로 돌려 넣고, 모델이 손으로 가장 잘 알아본 방향에서 찾은 손끝 쪽을 그림 좌표로 되돌린다', () => {

@@ -135,6 +135,20 @@ export function handDirection(img: Raster, model = loadHandModel()): HandDirecti
 }
 
 /**
+ * 손목 방향을 dir과 그 반대, 두 가지로 넣어 보고 가린다. 두 판정이 서로 반대로 갈리면 판정하지 않는다:
+ * 손목을 어느 끝에서 찾았는지에 따라 답이 뒤집히는 손이라, 손목을 잘못 찾은 것이면 반대쪽 손을 또렷하게 맞다고 하게 된다.
+ * 반대로 넣은 쪽이 판정하지 못했으면(거꾸로 선 손은 대개 알아보지 못한다) dir로 넣은 판정을 쓴다.
+ */
+export function classifyHandBothWays(img: Raster, dir: [number, number], model = loadHandModel()): HandSideResult {
+  const r = classifyHandSide(img, dir, model);
+  if (!r.side) return r;
+  const back = classifyHandSide(img, [-dir[0], -dir[1]], model);
+  if (!back.side || back.side === r.side) return r;
+  const ko = (s: HandSide): string => (s === 'right' ? '오른손' : '왼손');
+  return { ...r, side: null, why: `손목이 어느 끝인지에 따라 답이 갈려요: 찾은 손목대로 넣으면 ${ko(r.side)}(점수 ${r.score.toFixed(2)}), 반대쪽 끝을 손목으로 넣으면 ${ko(back.side)}(점수 ${back.score.toFixed(2)})이라 정하지 않았어요.` };
+}
+
+/**
  * 손 파츠 한 장이 오른손인지 왼손인지 가린다.
  * 모델의 "어느 쪽 손" 출력은 뒤집지 않은 그림에서 값이 크면 오른손이다 (손 파츠 17개로 맞춰 봄).
  */

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseArgs, str, num, need, onlyOptions } from './args.js';
+import { parseArgs, str, num, need, onlyOptions, humanHands } from './args.js';
 import { explain, PROBLEMS } from '../core/problems.js';
 import { doctor } from './doctor.js';
 import { cmdSplit } from './split.js';
@@ -32,12 +32,14 @@ export function log(msg: string): void {
 
 const HELP = `madirig <명령> [옵션]
 
-  run <파츠 이미지|폴더> --ref 기준그림 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision]
+  run <파츠 이미지|폴더> --ref 기준그림 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--human-hand 번호=right|left,...]
       분리 → 이름 → 사전 검수 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 수정 가이드까지 한 번에
       기준 그림(조립된 전신 그림)은 꼭 있어야 한다. <이름>_ref.png가 입력 옆에 있으면 --ref 없이도 자동으로 쓴다
       리깅 전에 손 좌우(손 인식 모델), 팔꿈치 방향, 팔의 위아래, 발끝 방향, 보는 쪽, 파츠의 좌우(기준 그림과 견줌)를
       검수하고 정상이 아니면 리깅하지 않는다. 소품을 붙일 곳을 가리지 못하면 어림으로 붙이지 않고 묻는다
-      --no-vision을 주면 손 인식 모델을 쓰지 않고 눈 확인 답으로만 손 좌우를 정한다
+      --no-vision을 주면 손 인식 모델을 쓰지 않는다. 그러면 좌우가 있는 손은 모두 --human-hand가 있어야 리깅한다
+      --human-hand는 모델이 가리지 못한 손을 사용자가 debug/hands.webp로 직접 보고 확인한 쪽이다 (예: --human-hand 8=left,9=right)
+      답 파일(--answers)에 적은 손 좌우만으로는 통과하지 않는다. 비서는 사용자가 정해 준 쪽만 이 옵션에 옮긴다
   animate <파츠 이미지|run 결과 폴더|rig.json> [--style 묶음] [--setup 설정.json] [--motions 파일,...] [--only 동작,...] [--out 폴더] [--height 640] [--candidate 1]
       리그에 동작을 입히고 검사해서 게임에 넣는 폴더(game/)와 확인용 페이지(demo.html)를 만든다. 이미지를 주면 run부터 한다
       손과 팔의 방향 검수를 통과하지 못한 그림에는 동작을 입히지 않는다. run의 옵션(--ref, --answers 등)도 쓸 수 있다
@@ -97,14 +99,14 @@ export async function main(argv: string[]): Promise<number> {
         if (!input) { out({ status: 'error', error: '파츠 이미지나 폴더 경로를 주세요. 예: madirig run lumino_parts.png' }); return EXIT.ERROR; }
         return await cmdRun({
           input, ref: str(args.options.ref), out: str(args.options.out), answers: str(args.options.answers), name: str(args.options.name),
-          noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true,
+          noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true, humanHands: humanHands(args.options),
           maxRefine: num(args.options['max-refine'], 40), keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
         });
       }
       case 'animate': {
         const input = args.positional[0];
         if (!input) { out({ status: 'error', error: '파츠 이미지, run의 결과 폴더, rig.json 중 하나를 주세요. 예: madirig animate lumino_parts.png --style child_lantern' }); return EXIT.ERROR; }
-        onlyOptions(args.options, ['out', 'name', 'style', 'setup', 'motions', 'only', 'candidate', 'height', 'no-preview', 'ref', 'answers', 'no-ask', 'no-vision', 'max-refine', 'key-tolerance']);
+        onlyOptions(args.options, ['out', 'name', 'style', 'setup', 'motions', 'only', 'candidate', 'height', 'no-preview', 'ref', 'answers', 'no-ask', 'no-vision', 'human-hand', 'max-refine', 'key-tolerance']);
         for (const k of ['out', 'name', 'style', 'setup', 'motions', 'only', 'ref', 'answers']) if (args.options[k] === true) throw new Error(`--${k}에 값을 주세요.`);
         const height = need(args.options, 'height') ?? 640, candidate = need(args.options, 'candidate') ?? 1;
         if (!(height >= 64 && height <= 2048)) throw new Error(`--height는 64에서 2048 사이여야 해요 (${height}).`);
@@ -113,7 +115,7 @@ export async function main(argv: string[]): Promise<number> {
           input, out: str(args.options.out), name: str(args.options.name), style: str(args.options.style), setup: str(args.options.setup), motions: list(args.options.motions),
           only: list(args.options.only).length ? list(args.options.only) : undefined, candidate, height: Math.round(height), noPreview: args.options['no-preview'] === true,
           run: {
-            ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, maxRefine: num(args.options['max-refine'], 40),
+            ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, humanHands: humanHands(args.options), maxRefine: num(args.options['max-refine'], 40),
             keyTolerance: str(args.options['key-tolerance']) ? num(args.options['key-tolerance'], 110) : undefined,
           },
         });

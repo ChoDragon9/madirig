@@ -54,6 +54,28 @@ test('해부학 사전 검수: 두 손이 모두 왼손이면 리깅하지 않�
   assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /리깅하지 않음/);
 });
 
+test('사람 확인: 답 파일에 손 좌우를 어떻게 적어도 그것만으로는 리깅하지 않고, --human-hand로 확인해야 리깅한다', async () => {
+  const first = await run({ thumbs: true }), hands = stopped(first).parts.filter(p => p.role === 'hand');
+  const right = (h: { name: string }): 'right' | 'left' => (h.name === 'hand_R' ? 'right' : 'left');
+  // 비서가 두 손이 다 맞다고 적고, 사람이라고도 적은 답. 그림이 뒤집힌 손이어도 똑같이 적을 수 있다.
+  const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
+  for (const h of hands) { checks[`hand_${h.id}_is`] = right(h); checks[`hand_${h.id}_by`] = 'human'; }
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ checks }));
+  const r = await run({ thumbs: true }, { answers });
+  assert.equal(r.code, EXIT.NEEDS_INPUT); assert.ok(!(await exists(join(r.dir, 'candidates'))));
+  assert.equal(stopped(r).anatomy.items.filter(i => i.code === 'HAND_HUMAN_NEEDED').length, 2);
+  assert.ok(stopped(r).next.some(n => hands.every(h => n.includes(`${h.id}=<right|left>`))), '어떻게 확인해 주는지 적는다');
+  // 사용자가 한 손이 반대쪽이라고 하면, 비서의 답과 상관없이 막는다.
+  const bad = await run({ thumbs: true }, { answers, humanHands: Object.fromEntries(hands.map(h => [h.id, 'left' as const])) });
+  assert.equal(bad.code, EXIT.BLOCKED); assert.ok(stopped(bad).anatomy.items.some(i => i.code === 'HAND_WRONG_SIDE' && i.part === 'hand_R'));
+  // 사용자가 맞다고 확인하면 답 파일의 손 답이 없어도 리깅하고 합격한다.
+  const ok = await runSeen({ thumbs: true }, { humanHands: Object.fromEntries(hands.map(h => [h.id, right(h)])) });
+  assert.equal(ok.code, EXIT.OK); assert.ok(ok.report!.anatomy.items.filter(i => i.check === 'hand_side').every(i => i.verdict === 'pass' && i.measured.source === 'human'));
+  // 손이 아닌 번호를 적으면 넘겨짚지 않는다.
+  await assert.rejects(run({ thumbs: true }, { answers, humanHands: { 99: 'left' } }), /99번은 손 파츠가 아니에요/);
+});
+
 test('해부학 사전 검수: 손 답이 서로 맞지 않으면 다시 묻는다', async () => {
   const first = await run({ thumbs: true });
   const hands = stopped(first).parts.filter(p => p.role === 'hand');
@@ -74,7 +96,10 @@ test('해부학 사전 검수: 두 손이 서로 반대쪽 손이면 바꿔 붙�
   for (const h of hands) checks[`hand_${h.id}_is`] = h.name === 'hand_R' ? 'left' : 'right';
   const answers = join(first.dir, 'answers.json');
   await writeFile(answers, JSON.stringify({ checks }));
-  const r = await run({ thumbs: true }, { answers });
+  // 답만으로는 바꿔 붙인 채로 리깅하지 않는다. 사용자가 확인하면 리깅한다.
+  const asked = await run({ thumbs: true }, { answers });
+  assert.equal(asked.code, EXIT.NEEDS_INPUT); assert.equal(stopped(asked).anatomy.hands_swapped, true);
+  const r = await run({ thumbs: true }, { answers, humanHands: Object.fromEntries(hands.map(h => [h.id, h.name === 'hand_R' ? 'left' as const : 'right' as const])) });
   assert.notEqual(r.code, EXIT.BLOCKED);
   assert.notEqual(r.code, EXIT.NEEDS_INPUT);
   assert.equal(r.report!.anatomy.hands_swapped, true);
