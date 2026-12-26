@@ -31,5 +31,5 @@ export function show(hidden: Buffer, name = '파일'): Buffer {
   return image;
 }
 
-/** tests/images/의 그림을 되돌려 읽는다. 이름은 'mix-hair.png.hidden'처럼 파일 이름 그대로 적는다 (그래야 쓰는 테스트가 있는지 찾는다). */
+/** tests/images/의 그림을 되돌려 읽는다. 이름은 파일 이름 그대로, 따옴표 안에 적는다 (그래야 쓰는 테스트가 있는지 찾는다). */
 export const hiddenImage = async (name: string): Promise<Buffer> => show(await readFile(join(IMAGES, name)), name);

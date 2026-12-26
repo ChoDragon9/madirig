@@ -325,7 +325,7 @@ npm run smoke -- <폴더> --expect <앞선 결과>/smoke.json  # 앞선 결과�
 고친 것을 커밋한 뒤, 사람이나 AI가 읽기 전에 기계가 가릴 수 있는 것을 먼저 봐요.
 
 ```sh
-npm run review -- main                     # main과 다른 곳만 검사해요. 막을 것이 있으면 종료 코드 2, 자세한 것은 out/review.md
+npm run review -- <고치기 전 커밋>          # 그 커밋과 다른 곳만 검사해요 (가지에서 일하면 main). 막을 것이 있으면 종료 코드 2, 자세한 것은 out/review.md
 node examples/review.mjs --ci               # GitHub에서 쓰는 것: 견줄 곳을 스스로 골라요 (main은 마지막으로 통과한 커밋부터)
 npm run compare -- <폴더> --base main      # 실제 그림을 고치기 전후의 코드로 동시에 돌려, 달라진 판정과 파츠 그림을 알려요 (--out, --refs, --only, --jobs, --no-vision)
 npm test -- --coverage=out/lcov.info       # 전체 테스트를 돌리면서 지나간 줄도 남겨요

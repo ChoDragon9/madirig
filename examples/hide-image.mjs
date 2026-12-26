@@ -1,6 +1,6 @@
 // 테스트에 쓸 그림을 깨뜨려 tests/images/에 둔다. 테스트는 tests/helpers/hidden.ts의 hiddenImage()로 되돌려 읽는다.
 //   npm run hide-image -- <그림 파일> [이름] [--to=<폴더>]
-// 저장소는 공개다. 깨뜨려도 숨기는 것일 뿐이니, 사용자가 허락한 그림만 넣는다 (CLAUDE.md의 "테스트 그림").
+// 저장소는 공개다. 깨뜨려도 숨기는 것일 뿐이니, 어떤 그림을 넣어도 되는지 먼저 본다 (CLAUDE.md의 "테스트 그림").
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 

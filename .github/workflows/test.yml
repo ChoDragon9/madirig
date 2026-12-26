@@ -1,4 +1,4 @@
-# 올릴 때마다 Linux에서 npm test를 돌린다 (macOS와 Windows는 사용자 결정으로 돌리지 않는다). 저장소에 든 가짜 그림만 쓴다 (실제 그림은 npm run smoke로 밖에서 돌린다).
+# 올릴 때마다 Linux에서 npm test를 돌린다 (macOS와 Windows는 사용자 결정으로 돌리지 않는다). 저장소에 든 그림만 쓴다: 코드로 그린 것과 깨뜨려 둔 것 (tests/images/). 실제 캐릭터 전체는 npm run smoke와 compare로 밖에서 돌린다.
 name: test
 
 on:
@@ -16,7 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     # 테스트 파일을 열 몫으로 나눠 동시에 돌린다. 열 몫을 합치면 모든 파일이다.
-    timeout-minutes: 120
+    # 몫 하나에 2분쯤 걸린다. 멎은 테스트를 오래 기다리지 않게 넉넉히만 둔 임시 한도다.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -59,4 +60,5 @@ jobs:
           if [ "$GITHUB_REF_NAME" != main ] && [ -z "$GITHUB_BASE_REF" ] && git diff --quiet origin/main...HEAD; then echo '견줄 차이가 없어요'; exit 0; fi
           npm run review -- --ci
       - if: always()
-        run: cat out/review.md >> "$GITHUB_STEP_SUMMARY" || true
+        # 로그에도 남긴다. Claude는 실행 결과의 요약을 읽을 수 없고 로그만 읽는다.
+        run: tee -a "$GITHUB_STEP_SUMMARY" < out/review.md || true

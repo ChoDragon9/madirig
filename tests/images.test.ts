@@ -31,12 +31,12 @@ test('깨뜨린 그림: 빈 파일과 길이가 어중간한 파일도 되돌리
   assert.throws(() => show(bad, 'x'), /x: 파일이 상해서/); assert.throws(() => show(bad.subarray(0, HEAD.length + 3)), /상해서/); assert.throws(() => show(Buffer.from('그냥 그림')), /깨뜨려 둔 그림이 아니에요/);
 });
 
-/** 테스트 폴더의 images/에서 약속을 어긴 파일: 어느 테스트 코드에도 이름이 나오지 않거나, 깨뜨리지 않은 것. */
+/** 테스트 폴더의 images/에서 약속을 어긴 파일: 어느 테스트도 hiddenImage('<이름>')으로 읽지 않거나, 깨뜨리지 않은 것. */
 async function wrong(dir: string): Promise<string[]> {
   const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter(f => f.isFile()).map(f => join(f.parentPath, f.name)), out: string[] = [];
-  const code = (await Promise.all(files.filter(f => f.endsWith('.ts')).map(f => readFile(f, 'utf8')))).join('\n');
+  const code = (await Promise.all(files.filter(f => f.endsWith('.test.ts') && basename(f) !== 'images.test.ts').map(f => readFile(f, 'utf8')))).join('\n');
   for (const f of files.filter(x => x.startsWith(join(dir, 'images') + sep))) {
-    if (!code.includes(`'${basename(f)}'`)) out.push(`${basename(f)}: 쓰는 테스트 없음`);
+    if (!code.includes(`hiddenImage('${basename(f)}')`)) out.push(`${basename(f)}: 쓰는 테스트 없음`);
     try { show(await readFile(f)); if (!f.endsWith(EXT)) throw new Error('이름'); } catch { out.push(`${basename(f)}: 깨뜨리지 않음`); }
   }
   return out.sort();
@@ -44,10 +44,10 @@ async function wrong(dir: string): Promise<string[]> {
 
 test('테스트 그림: tests/images/의 그림은 모두 깨뜨려져 있고 쓰는 테스트가 있다', async () => {
   const dir = await temp(); await mkdir(join(dir, 'images'));
-  await writeFile(join(dir, 'a.test.ts'), "hiddenImage('used.png.hidden'); 'raw.png'"); await writeFile(join(dir, 'images', 'used.png.hidden'), hide(Buffer.from('a')));
+  await writeFile(join(dir, 'a.test.ts'), "hiddenImage('used.png.hidden'); // 전에는 'old.png.hidden'도 썼다"); await writeFile(join(dir, 'images', 'used.png.hidden'), hide(Buffer.from('a')));
   assert.deepEqual(await wrong(dir), []);
-  // 틀린 예: 버그가 풀려 테스트를 지웠는데 그림만 남았다. 이름의 뒤가 같은 다른 그림에 묻어가지 않는다. 깨뜨리지 않고 넣었다.
-  await writeFile(join(dir, 'images', 'sed.png.hidden'), hide(Buffer.from('b'))); await writeFile(join(dir, 'images', 'raw.png'), 'PNG');
-  assert.deepEqual(await wrong(dir), ['raw.png: 깨뜨리지 않음', 'sed.png.hidden: 쓰는 테스트 없음']);
+  // 틀린 예: 버그가 풀려 테스트를 지웠는데 그림만 남았다. 이름의 뒤가 같은 다른 그림이나 주석에 적힌 이름에 묻어가지 않는다. 깨뜨리지 않고 넣었다.
+  await writeFile(join(dir, 'images', 'sed.png.hidden'), hide(Buffer.from('b'))); await writeFile(join(dir, 'images', 'old.png.hidden'), hide(Buffer.from('c'))); await writeFile(join(dir, 'images', 'raw.png'), 'PNG');
+  assert.deepEqual(await wrong(dir), ['old.png.hidden: 쓰는 테스트 없음', 'raw.png: 깨뜨리지 않음', 'raw.png: 쓰는 테스트 없음', 'sed.png.hidden: 쓰는 테스트 없음']);
   assert.deepEqual(await wrong(dirname(IMAGES)), []);
 });
