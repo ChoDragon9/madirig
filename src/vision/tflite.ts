@@ -51,25 +51,36 @@ function activate(a: Float32Array, act: number): void {
 }
 
 /**
- * 1×1 합성곱: 픽셀마다 입력 C채널에 가중치를 곱해 더해 O채널을 낸다. 모델 곱셈의 대부분이 여기라 출력 네 채널을 한 번에 더한다
- * (입력 값을 한 번 읽어 네 번 쓴다). 채널마다 더하는 순서는 한 채널씩 할 때와 같아서 결과가 비트까지 같다.
+ * 1×1 합성곱: 픽셀마다 입력 C채널에 가중치를 곱해 더해 O채널을 낸다. 모델 곱셈의 대부분이 여기라 두 픽셀의 출력 네 채널(여덟 값)을 한 번에 더한다
+ * (가중치를 한 번 읽어 두 번, 입력 값을 한 번 읽어 네 번 쓴다). 값마다 더하는 순서는 하나씩 할 때와 같아서 결과가 비트까지 같다.
  */
 export function conv1x1(x: Float32Array, w: Float32Array, bias: Float32Array | null, pixels: number, C: number, O: number, out: Float32Array): void {
-  for (let p = 0; p < pixels; p++) {
-    const xi = p * C, oi = p * O;
+  let p = 0;
+  for (; p + 1 < pixels; p += 2) {
+    const xi = p * C, xj = xi + C, oi = p * O, oj = oi + O;
     let k = 0;
     for (; k + 3 < O; k += 4) {
       const w0 = k * C, w1 = w0 + C, w2 = w1 + C, w3 = w2 + C;
-      let a = bias ? bias[k] : 0, b = bias ? bias[k + 1] : 0, d = bias ? bias[k + 2] : 0, e = bias ? bias[k + 3] : 0;
-      for (let c = 0; c < C; c++) { const v = x[xi + c]; a += v * w[w0 + c]; b += v * w[w1 + c]; d += v * w[w2 + c]; e += v * w[w3 + c]; }
+      let a = bias ? bias[k] : 0, b = bias ? bias[k + 1] : 0, d = bias ? bias[k + 2] : 0, e = bias ? bias[k + 3] : 0, f = a, g = b, h = d, i = e;
+      for (let c = 0; c < C; c++) {
+        const u = x[xi + c], v = x[xj + c], q = w[w0 + c], r = w[w1 + c], s = w[w2 + c], t = w[w3 + c];
+        a += u * q; b += u * r; d += u * s; e += u * t; f += v * q; g += v * r; h += v * s; i += v * t;
+      }
       out[oi + k] = a; out[oi + k + 1] = b; out[oi + k + 2] = d; out[oi + k + 3] = e;
+      out[oj + k] = f; out[oj + k + 1] = g; out[oj + k + 2] = h; out[oj + k + 3] = i;
     }
-    // 네 개가 안 남으면 하나씩.
+    // 네 채널이 안 남으면 하나씩.
     for (; k < O; k++) {
-      let s = bias ? bias[k] : 0; const wi = k * C;
-      for (let c = 0; c < C; c++) s += x[xi + c] * w[wi + c];
-      out[oi + k] = s;
+      let s = bias ? bias[k] : 0, t = s; const wi = k * C;
+      for (let c = 0; c < C; c++) { s += x[xi + c] * w[wi + c]; t += x[xj + c] * w[wi + c]; }
+      out[oi + k] = s; out[oj + k] = t;
     }
+  }
+  // 픽셀 수가 홀수면 마지막 하나.
+  if (p < pixels) for (let k = 0; k < O; k++) {
+    let s = bias ? bias[k] : 0; const wi = k * C, xi = p * C;
+    for (let c = 0; c < C; c++) s += x[xi + c] * w[wi + c];
+    out[p * O + k] = s;
   }
 }
 

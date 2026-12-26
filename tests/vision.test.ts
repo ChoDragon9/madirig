@@ -27,9 +27,9 @@ test('TFLite 실행기: 정해진 입력에서 원래 실행기(LiteRT)와 같�
   assert.ok(Math.abs(flags[1][0] - 0.34346) < 0.001, `handedness ${flags[1][0]}`);
 });
 
-test('1×1 합성곱: 출력 네 채널씩 묶어 더해도 한 채널씩 더한 값과 비트까지 같다 (채널 수가 4로 나뉘지 않아도)', () => {
-  const pixels = 5, C = 7, f32 = (n: number, k: number): Float32Array => Float32Array.from({ length: n }, (_, i) => Math.sin(i * k + k) * 3);
-  for (const O of [1, 3, 4, 5, 8, 11]) for (const bias of [null, f32(O, 0.7)]) {
+test('1×1 합성곱: 두 픽셀의 출력 네 채널씩 묶어 더해도 하나씩 더한 값과 비트까지 같다 (채널이 4로, 픽셀이 2로 나뉘지 않아도)', () => {
+  const C = 7, f32 = (n: number, k: number): Float32Array => Float32Array.from({ length: n }, (_, i) => Math.sin(i * k + k) * 3);
+  for (const pixels of [1, 4, 5]) for (const O of [1, 3, 4, 5, 8, 11]) for (const bias of [null, f32(O, 0.7)]) {
     const x = f32(pixels * C, 1.3), w = f32(O * C, 2.1), want = new Float32Array(pixels * O), got = new Float32Array(pixels * O).fill(NaN);
     for (let p = 0; p < pixels; p++) for (let k = 0; k < O; k++) {
       let s = bias ? bias[k] : 0;
@@ -37,7 +37,7 @@ test('1×1 합성곱: 출력 네 채널씩 묶어 더해도 한 채널씩 더한
       want[p * O + k] = s;
     }
     conv1x1(x, w, bias, pixels, C, O, got);
-    assert.deepEqual(got, want, `O=${O} bias=${!!bias}`);
+    assert.deepEqual(got, want, `pixels=${pixels} O=${O} bias=${!!bias}`);
   }
 });
 

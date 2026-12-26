@@ -168,53 +168,59 @@ function sampleSet(piece: PartPiece, q: number, maxSamples: number, heavy?: Matc
 const TAU = 72;       // 색 차이가 이 값 이상이면 "안 맞음"
 const EDGE = 26;      // 고리와 안쪽 짝의 색 차이가 이보다 작으면 "경계가 없음"
 
-interface Offs { ox: Int32Array; oy: Int32Array; ox2: Int32Array; oy2: Int32Array }
+/** 표본마다의 자리 (칸 단위). li, li2는 너비 W인 그림에서의 한 줄 번호 차이이고, x0..y1은 모든 자리를 감싸는 네모다. */
+interface Offs { ox: Int32Array; oy: Int32Array; ox2: Int32Array; oy2: Int32Array; li: Int32Array; li2: Int32Array; x0: number; x1: number; y0: number; y1: number }
+
+// 색 차이는 세 채널 차이의 합(0에서 765)을 3으로 나눈 값이라, 나올 수 있는 766가지를 미리 셈해 두고 찾아 쓴다. 값은 그때마다 셈한 것과 비트까지 같다.
+const MISS = new Float64Array(766), NOEDGE = new Float64Array(766);
+for (let v = 0; v < 766; v++) { const d = v / 3; MISS[v] = d >= TAU ? 1 : d / TAU; NOEDGE[v] = d < EDGE ? 1 - d / EDGE : 0; }
 
 /**
  * 한 변환에서의 평균 비용 (0 = 완벽). limit(가려지지 않았다고 쳤을 때의 평균 비용)를 넘으면 일찍 그만둔다.
  * claimed: 이미 자리 잡은 앞쪽 파츠가 차지한 픽셀. 그 위에 떨어진 표본은 "가려졌다"고 보고 세지 않는다.
  */
 function cost(s: Samples, of: Offs, tx: number, ty: number, lvImg: Raster, lvMask: Uint8Array, claimed: Uint8Array | null, limit: number): number {
-  const W = lvImg.w, H = lvImg.h, D = lvImg.data;
+  const W = lvImg.w, H = lvImg.h, D = new Int32Array(lvImg.data.buffer, lvImg.data.byteOffset, W * H), { ox, oy, ox2, oy2, li, li2 } = of, { n, wt, ring, r, g, b } = s;
+  // 모든 표본이 그림 안에 들어오는 자리(대부분)에서는 표본마다 가장자리를 다시 보지 않는다.
+  const all = tx + of.x0 >= 0 && ty + of.y0 >= 0 && tx + of.x1 < W && ty + of.y1 < H, base = ty * W + tx;
+  /** 그림 밖이면 -1. */
+  const at = (dx: number, dy: number): number => { const x = dx + tx, y = dy + ty; return x >= 0 && y >= 0 && x < W && y < H ? y * W + x : -1; };
   let c = 0, counted = 0;
   const stop = limit * s.total;
-  for (let i = 0; i < s.n; i++) {
-    const x = of.ox[i] + tx, y = of.oy[i] + ty;
-    const inb = x >= 0 && y >= 0 && x < W && y < H;
-    if (inb && claimed && claimed[y * W + x]) continue;
-    const on = inb && lvMask[y * W + x] === 1;
-    if (s.ring[i]) {
+  for (let i = 0; i < n; i++) {
+    const p = all ? base + li[i] : at(ox[i], oy[i]);
+    if (p >= 0 && claimed && claimed[p]) continue;
+    const on = p >= 0 && lvMask[p] === 1;
+    if (ring[i]) {
       if (on) {
-        const x2 = of.ox2[i] + tx, y2 = of.oy2[i] + ty;
-        if (x2 >= 0 && y2 >= 0 && x2 < W && y2 < H && lvMask[y2 * W + x2] === 1 && !(claimed && claimed[y2 * W + x2])) {
-          const o = (y * W + x) * 4, o2 = (y2 * W + x2) * 4;
-          const d = (Math.abs(D[o] - D[o2]) + Math.abs(D[o + 1] - D[o2 + 1]) + Math.abs(D[o + 2] - D[o2 + 2])) / 3;
-          if (d < EDGE) c += s.wt[i] * (1 - d / EDGE);
+        const p2 = all ? base + li2[i] : at(ox2[i], oy2[i]);
+        if (p2 >= 0 && lvMask[p2] === 1 && !(claimed && claimed[p2])) {
+          const u = D[p], v = D[p2];
+          c += wt[i] * NOEDGE[Math.abs((u & 255) - (v & 255)) + Math.abs(((u >> 8) & 255) - ((v >> 8) & 255)) + Math.abs(((u >> 16) & 255) - ((v >> 16) & 255))];
         }
       }
       continue;
     }
-    counted += s.wt[i];
-    if (!on) c += s.wt[i];
-    else {
-      const o = (y * W + x) * 4;
-      const d = (Math.abs(D[o] - s.r[i]) + Math.abs(D[o + 1] - s.g[i]) + Math.abs(D[o + 2] - s.b[i])) / 3;
-      c += s.wt[i] * (d >= TAU ? 1 : d / TAU);
-    }
+    counted += wt[i];
+    if (!on) c += wt[i];
+    else { const u = D[p]; c += wt[i] * MISS[Math.abs((u & 255) - r[i]) + Math.abs(((u >> 8) & 255) - g[i]) + Math.abs(((u >> 16) & 255) - b[i])]; }
     if (c > stop) return 2;
   }
   if (counted < s.total * MIN_VISIBLE) return 1.5;
   return c / counted;
 }
 
-function offsets(s: Samples, scale: number, rotDeg: number, factor: number): Offs {
+function offsets(s: Samples, scale: number, rotDeg: number, factor: number, W: number): Offs {
   const r = rotDeg * Math.PI / 180, cs = Math.cos(r) * scale / factor, sn = Math.sin(r) * scale / factor;
-  const ox = new Int32Array(s.n), oy = new Int32Array(s.n), ox2 = new Int32Array(s.n), oy2 = new Int32Array(s.n);
+  const ox = new Int32Array(s.n), oy = new Int32Array(s.n), ox2 = new Int32Array(s.n), oy2 = new Int32Array(s.n), li = new Int32Array(s.n), li2 = new Int32Array(s.n);
+  let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  const grow = (x: number, y: number): void => { if (x < x0) x0 = x; else if (x > x1) x1 = x; if (y < y0) y0 = y; else if (y > y1) y1 = y; };
   for (let i = 0; i < s.n; i++) {
     ox[i] = Math.round(cs * s.x[i] - sn * s.y[i]); oy[i] = Math.round(sn * s.x[i] + cs * s.y[i]);
-    if (s.ring[i]) { ox2[i] = Math.round(cs * s.x2[i] - sn * s.y2[i]); oy2[i] = Math.round(sn * s.x2[i] + cs * s.y2[i]); }
+    li[i] = oy[i] * W + ox[i]; grow(ox[i], oy[i]);
+    if (s.ring[i]) { ox2[i] = Math.round(cs * s.x2[i] - sn * s.y2[i]); oy2[i] = Math.round(sn * s.x2[i] + cs * s.y2[i]); li2[i] = oy2[i] * W + ox2[i]; grow(ox2[i], oy2[i]); }
   }
-  return { ox, oy, ox2, oy2 };
+  return { ox, oy, ox2, oy2, li, li2, x0, x1, y0, y1 };
 }
 
 /**
@@ -223,19 +229,19 @@ function offsets(s: Samples, scale: number, rotDeg: number, factor: number): Off
  */
 function fineCost(s: Samples, scale: number, rotDeg: number, tx: number, ty: number, lv: RefImage['levels'][number], claimed: Uint8Array | null, limit: number): number {
   const W = lv.img.w, H = lv.img.h, D = lv.img.data, M = lv.mask, r = rotDeg * Math.PI / 180, cs = Math.cos(r) * scale / lv.factor, sn = Math.sin(r) * scale / lv.factor;
-  let c = 0, counted = 0, pr = 0, pg = 0, pb = 0;
-  const stop = limit * s.total;
-  /** 그 자리의 색을 pr, pg, pb에 넣는다. 인물 밖이면 false. 색은 인물 안의 칸만 섞는다. */
+  let c = 0, counted = 0;
+  const stop = limit * s.total, rgb = new Float64Array(3);
+  /** 그 자리의 색을 rgb에 넣는다. 인물 밖이면 false. 색은 인물 안의 칸만 섞는다. */
   const read = (x: number, y: number): boolean => {
     const u = x - 0.5, v = y - 0.5, x0 = Math.floor(u), y0 = Math.floor(v), fx = u - x0, fy = v - y0;
-    let on = 0; pr = 0; pg = 0; pb = 0;
+    let on = 0, pr = 0, pg = 0, pb = 0;
     for (let k = 0; k < 4; k++) {
       const xx = x0 + (k & 1), yy = y0 + (k >> 1), w = (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy);
       if (xx < 0 || yy < 0 || xx >= W || yy >= H || !M[yy * W + xx]) continue;
       const o = (yy * W + xx) * 4; on += w; pr += D[o] * w; pg += D[o + 1] * w; pb += D[o + 2] * w;
     }
     if (on < 0.5) return false;
-    pr /= on; pg /= on; pb /= on;
+    rgb[0] = pr / on; rgb[1] = pg / on; rgb[2] = pb / on;
     return true;
   };
   const taken = (x: number, y: number): boolean => { if (!claimed) return false; const a = Math.floor(x), b = Math.floor(y); return a >= 0 && b >= 0 && a < W && b < H && claimed[b * W + a] === 1; };
@@ -245,14 +251,14 @@ function fineCost(s: Samples, scale: number, rotDeg: number, tx: number, ty: num
     const on = read(x, y);
     if (s.ring[i]) {
       if (!on) continue;
-      const x2 = tx + cs * s.x2[i] - sn * s.y2[i], y2 = ty + sn * s.x2[i] + cs * s.y2[i], a = pr, g = pg, b = pb;
+      const x2 = tx + cs * s.x2[i] - sn * s.y2[i], y2 = ty + sn * s.x2[i] + cs * s.y2[i], a = rgb[0], g = rgb[1], b = rgb[2];
       if (taken(x2, y2) || !read(x2, y2)) continue;
-      const d = (Math.abs(a - pr) + Math.abs(g - pg) + Math.abs(b - pb)) / 3;
+      const d = (Math.abs(a - rgb[0]) + Math.abs(g - rgb[1]) + Math.abs(b - rgb[2])) / 3;
       if (d < EDGE) c += s.wt[i] * (1 - d / EDGE);
       continue;
     }
     counted += s.wt[i];
-    const d = on ? (Math.abs(pr - s.r[i]) + Math.abs(pg - s.g[i]) + Math.abs(pb - s.b[i])) / 3 : TAU;
+    const d = on ? (Math.abs(rgb[0] - s.r[i]) + Math.abs(rgb[1] - s.g[i]) + Math.abs(rgb[2] - s.b[i])) / 3 : TAU;
     c += s.wt[i] * (d >= TAU ? 1 : d / TAU);
     if (c > stop) return 2;
   }
@@ -289,6 +295,8 @@ const pull = (scale: number, prefer?: number): number => (prefer ? SCALE_PULL * 
 
 /** c는 비용에 배율 벌점을 더한 것. */
 interface Cand { c: number; scale: number; rot: number; cx: number; cy: number }
+
+const worst = (all: Cand[]): number => { let w = all[0].c; for (let i = 1; i < all.length; i++) if (all[i].c > w) w = all[i].c; return w; };
 
 /** 찾기 시작하는 단계에서 파츠의 크기(넓이의 제곱근)가 이만큼은 되어야 한다 (칸, 출처 없는 임시 값). */
 const SMALL_CELLS = 14;
@@ -343,7 +351,7 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
   const turnNear = Math.min(21, 1.5 * Math.min(...opt.rotations.slice(1).map((r, i) => Math.abs(r - opt.rotations[i])), 21));
   let worstKept = 1e9;
   for (const rot of opt.rotations) for (const scale of scales) {
-    const of = offsets(sc, scale, rot, coarse.factor), pen = pull(scale, opt.prefer);
+    const of = offsets(sc, scale, rot, coarse.factor, coarse.img.w), pen = pull(scale, opt.prefer);
     let ax0 = x0, ax1 = x1, ay0 = y0, ay1 = y1;
     if (opt.pin) {
       // 고정점이 제자리에 오려면 무게중심이 놓여야 하는 곳.
@@ -361,7 +369,7 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
       const near = keep.findIndex(k => Math.abs(k.cx - cx) < apart && Math.abs(k.cy - cy) < apart && Math.abs(Math.log(k.scale / scale)) < 0.1 && Math.abs(k.rot - rot) < turnNear);
       if (near >= 0) { if (c < keep[near].c) keep[near] = { c, scale, rot, cx, cy }; }
       else { keep.push({ c, scale, rot, cx, cy }); if (keep.length > K) { keep.sort((a, b) => a.c - b.c); keep.length = K; } }
-      worstKept = keep.length >= K ? Math.max(...keep.map(k => k.c)) : 1e9;
+      worstKept = keep.length >= K ? worst(keep) : 1e9;
     }
   }
   // 고운 단계에서 둘레를 다시 찾는다. 걸음을 거듭해도 처음 받은 배율 범위에서 한 걸음(4.5%) 넘게 벗어나지 않게 한다.
@@ -378,7 +386,7 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
       for (const ds of [0.955, 1, 1.045]) for (const dr of rotStep ? [-rotStep, 0, rotStep] : [0]) {
         const scale = k.scale * ds, rot = k.rot + dr;
         if (!within(scale, rot)) continue;
-        const of = offsets(ss, scale, rot, lv.factor), pen = pull(scale, opt.prefer);
+        const of = offsets(ss, scale, rot, lv.factor, lv.img.w), pen = pull(scale, opt.prefer);
         const bx = Math.round(k.cx / lv.factor - 0.5), by = Math.round(k.cy / lv.factor - 0.5);
         for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
           const c = cost(ss, of, bx + dx, by + dy, lv.img, lv.mask, claimedOf(li), best.c - pen) + pen;
