@@ -53,13 +53,14 @@ export function startCover(root: string): { env: Record<string, string>; finish:
   return { env: { MADIRIG_COVER: dir, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${hook}`.trim() }, finish };
 }
 
-/** 줄마다 지나갔는지 (1 또는 0): 그 줄에서 시작하는 것 가운데 하나라도 지나갔는지, 없으면 그 줄을 감싼 가장 작은 것이 지나갔는지. */
-function lineHits(marks: Mark[], hit: Set<number>): Array<[number, number]> {
+/** 줄마다 지나갔는지 (1 또는 0): 그 줄에서 시작하는 것이 모두 지나갔는지 (`if (x) return;`의 return이 안 돌았으면 0),
+ * 시작하는 것이 없으면 그 줄을 감싼 가장 작은 것이 지나갔는지. */
+export function lineHits(marks: Mark[], hit: Set<number>): Array<[number, number]> {
   const got = new Map<number, { size: number; hit: boolean }>();
   marks.forEach(([start, end], i) => {
     for (let l = start; l <= end; l++) {
       const size = l === start ? 0 : end - start, was = got.get(l);
-      if (!was || size < was.size) got.set(l, { size, hit: hit.has(i) }); else if (size === was.size) was.hit ||= hit.has(i);
+      if (!was || size < was.size) got.set(l, { size, hit: hit.has(i) }); else if (size === was.size) was.hit = size ? was.hit || hit.has(i) : was.hit && hit.has(i);
     }
   });
   return [...got].sort((a, b) => a[0] - b[0]).map(([l, g]) => [l, g.hit ? 1 : 0]);

@@ -1,34 +1,43 @@
 // 검수에서 기계가 할 몫 (npm run review -- [base]). base와 갈라진 곳부터 HEAD까지의 차이만 본다.
 // 막음은 고쳐야 하는 것(종료 코드 2), 알림은 볼 것, "AI가 볼 것"은 기계가 가리지 못해 사람이나 비서가 읽을 것이다.
-import { appendFile, readFile, stat } from 'node:fs/promises';
+import { appendFile, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
-import { behaviour, imports, readLimits, readTests, runnable, type TestBlock } from './code.js';
-import { exec, fileAt, git, readDiff, tool, withWorktree, type Diff, type FileDiff } from './git.js';
+import { behaviour, imports, korean, readLimits, readTests, runnable, type TestBlock } from './code.js';
+import { exec, fileAt, git, history, readDiff, tool, withWorktree, type Diff, type FileDiff } from './git.js';
 
 export interface Finding { check: string; where: string; text: string }
 export interface Part { block?: Finding[]; note?: Finding[]; proof?: Proof[]; codes?: string[] }
 export interface Proof { file: string; name: string; before: 'fails' | 'passes' | 'cannot_load' | 'not_run'; why?: string }
-export interface Review { diff: Diff; block: Finding[]; note: Finding[]; proof: Proof[]; codes: string[]; calls: Map<string, string[]>; seconds: Record<string, number>; code: number }
+export interface Review { diff: Diff; block: Finding[]; note: Finding[]; proof: Proof[]; codes: string[]; calls: Map<string, string[]>; said: Array<{ path: string; lines: number[] }>; seconds: Record<string, number>; code: number }
 interface Cx { root: string; diff: Diff; head: (path: string) => Promise<string>; base: (path: string) => Promise<string | null> }
 
 const CODE = /^(src|bin|examples|tools)\/.*\.(ts|mjs|js)$/, TEST = /^tests\/.*\.ts$/;
+/** 실행기(examples/test.mjs)가 돌리는 파일. */
+const RUNS = /^tests\/.*\.test\.ts$/;
 const live = (cx: Cx, at: RegExp): FileDiff[] => cx.diff.files.filter(f => !f.gone && !f.binary && at.test(f.path));
 const has = (f: FileDiff, start: number, end: number): boolean => [...f.added.keys()].some(l => l >= start && l <= end) || f.cuts.some(l => l >= start && l < end);
 
 // ── 도구를 부르는 검사
 
-export async function types({ root }: Cx): Promise<Part> {
-  const r = await tool(root, 'typescript/bin/tsc', ['-p', '.', '--noEmit']); if (r.code === 0) return {};
-  const all = [...r.out.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+: .+)$/gm)].map(m => ({ check: '타입 오류', where: `${m[1]}:${m[2]}`, text: m[3] }));
-  if (!all.length) throw new Error(`tsc: ${r.out || r.err}`);
-  return { block: all };
+export async function types(cx: Cx): Promise<Part> {
+  const { root } = cx, block: Finding[] = [], note: Finding[] = [];
+  const r = await tool(root, 'typescript/bin/tsc', ['-p', '.', '--noEmit']);
+  if (r.code !== 0) {
+    block.push(...[...r.out.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+: .+)$/gm)].map(m => ({ check: '타입 오류', where: `${m[1]}:${m[2]}`, text: m[3] })));
+    if (!block.length) throw new Error(`tsc: ${r.out || r.err}`);
+  }
+  // tsc가 보지 않는 js와 mjs는 읽히는지만 본다.
+  for (const f of live(cx, /\.(m|c)?js$/)) { const c = await exec(process.execPath, ['--check', f.path], root); if (c.code !== 0) block.push({ check: '문법 오류', where: f.path, text: /SyntaxError.*/.exec(c.err)?.[0] ?? c.err.slice(0, 200) }); }
+  for (const f of live(cx, /\.(ts|mjs|js)$/)) for (const [line, text] of f.added) { const m = /(?:\/\/|\/\*)\s*(@ts-(?:nocheck|ignore|expect-error)|eslint-disable[\w-]*)/.exec(text); if (m) note.push({ check: '검사를 끈 곳', where: `${f.path}:${line}`, text: `${m[1]}을 새로 넣었어요. 까닭이 있는지 보세요.` }); }
+  return { block, note };
 }
 
 export async function lint(cx: Cx): Promise<Part> {
   const files = live(cx, /\.ts$/); if (!files.length) return {};
   const r = await tool(cx.root, 'eslint/bin/eslint.js', ['--no-warn-ignored', '-f', 'json', ...files.map(f => f.path)]); if (r.code !== 0 && r.code !== 1) throw new Error(`eslint: ${r.err}`);
   const rows = JSON.parse(r.out) as Array<{ filePath: string; messages: Array<{ line: number; ruleId: string | null; message: string }> }>;
-  return { note: files.flatMap(f => (rows.find(x => x.filePath === join(cx.root, f.path))?.messages ?? []).filter(m => !m.ruleId || f.added.has(m.line)).map(m => ({ check: '흔한 실수', where: `${f.path}:${m.line}`, text: `${m.message} (${m.ruleId ?? '읽지 못함'})` }))) };
+  const of = (path: string) => { const row = rows.find(x => x.filePath === join(cx.root, path)); if (!row) throw new Error(`eslint가 ${path}의 결과를 내지 않았어요.`); return row.messages; };
+  return { note: files.flatMap(f => of(f.path).filter(m => !m.ruleId || f.added.has(m.line)).map(m => ({ check: '흔한 실수', where: `${f.path}:${m.line}`, text: `${m.message} (${m.ruleId ?? '읽지 못함'})` }))) };
 }
 
 const UNUSED: Record<string, string> = { files: '아무도 쓰지 않는 파일', dependencies: '쓰지 않는 의존성', devDependencies: '쓰지 않는 의존성', unlisted: 'package.json에 없는 의존성', unresolved: '찾을 수 없는 import', exports: '다른 파일이 쓰지 않는 export', types: '다른 파일이 쓰지 않는 export 타입', duplicates: '같은 것을 두 이름으로 내보냄' };
@@ -46,7 +55,9 @@ async function knip(root: string, cwd: string): Promise<Map<string, Finding>> {
 const NEW_NAME = '고치기 전에는 없던 이름';
 /** 새로 쓰거나 고친 테스트를 고치기 전 코드에서 돌린다. 하나도 떨어지지 않으면 그 테스트들은 고침을 증명하지 못한다. */
 async function prove(cx: Cx, dir: string, picked: Array<{ file: string; tests: TestBlock[] }>): Promise<Proof[]> {
-  if (!picked.length) return [];
+  const named = picked.map(p => ({ file: p.file, tests: p.tests.filter(t => t.name !== null) })).filter(p => p.tests.length);
+  const unnamed = picked.flatMap(p => p.tests.filter(t => t.name === null).map((t): Proof => ({ file: p.file, name: t.label, before: 'not_run', why: '이름이 글자로 적혀 있지 않아 가려낼 수 없어요' })));
+  if (!named.length) return unnamed;
   await git(dir, 'rm', '-rq', '--ignore-unmatch', 'tests'); await git(dir, 'checkout', cx.diff.head, '--', 'tests');
   // 고치기 전 코드에 없는 것을 부르는 테스트는 타입 오류가 나지만, tsc는 그래도 파일을 만든다.
   const built = await tool(cx.root, 'typescript/bin/tsc', ['-p', dir], dir);
@@ -59,15 +70,16 @@ async function prove(cx: Cx, dir: string, picked: Array<{ file: string; tests: T
   const reporter = 'data:text/javascript,' + encodeURIComponent('export default async function*(s){for await(const e of s)if(e.type==="test:pass"||e.type==="test:fail")yield JSON.stringify({ok:e.type==="test:pass",name:e.data.name,file:e.data.file,nesting:e.data.nesting,why:String(e.data.details?.error?.cause?.message??e.data.details?.error?.message??"").split("\\n")[0]})+"\\n"}');
   const js = (f: string): string => join(dir, 'dist', f.replace(/\.ts$/, '.js')), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
   // 4분: 검수 전체를 5분 안에 마치려는 임시 한도. 넘긴 테스트는 막지 않고 돌리지 못했다고 적는다.
-  const r = await exec(process.execPath, ['--test', `--test-reporter=${reporter}`, '--test-reporter-destination=stdout', ...picked.flatMap(p => p.tests.map(t => `--test-name-pattern=/^${t.name}$/`)), ...picked.map(p => js(p.file))], dir, { timeout: 240_000, env });
+  const r = await exec(process.execPath, ['--test', `--test-reporter=${reporter}`, '--test-reporter-destination=stdout', ...named.flatMap(p => p.tests.map(t => `--test-name-pattern=/^${t.name}$/`)), ...named.map(p => js(p.file))], dir, { timeout: 240_000, env });
   const rows = r.out.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l) as { ok: boolean; name: string; file?: string; nesting: number; why: string });
   if (!rows.length && r.code !== null) throw new Error(`고치기 전 코드에서 테스트를 돌리지 못했어요: ${r.err.slice(-500) || built.out.slice(-500)}`);
-  return picked.flatMap(p => p.tests.map((t): Proof => {
-    const own = rows.filter(x => x.nesting === 0 && x.file === js(p.file)), hit = own.filter(x => new RegExp(`^${t.name}$`).test(x.name)), broken = own.find(x => !x.ok && !p.tests.some(q => new RegExp(`^${q.name}$`).test(x.name)));
+  return [...unnamed, ...named.flatMap(p => p.tests.map((t): Proof => {
+    const is = (name: string | null, got: string): boolean => new RegExp(`^${name}$`).test(got);
+    const own = rows.filter(x => x.nesting === 0 && x.file === js(p.file)), hit = own.filter(x => is(t.name, x.name)), broken = own.find(x => !x.ok && !p.tests.some(q => is(q.name, x.name)));
     const base = { file: p.file, name: t.label };
     if (hit.length) { const bad = hit.find(x => !x.ok); return bad ? { ...base, before: bad.why.includes(NEW_NAME) ? 'cannot_load' : 'fails', why: bad.why } : { ...base, before: 'passes' }; }
-    return broken ? { ...base, before: 'cannot_load' } : { ...base, before: 'not_run' };
-  }));
+    return broken ? { ...base, before: 'cannot_load' } : { ...base, before: 'not_run', why: '고치기 전 코드에서 끝까지 돌지 못했어요 (시간 초과나 이름을 못 찾음)' };
+  }))];
 }
 
 /** 고치기 전 코드가 필요한 두 검사. 작업 폴더 하나를 차례로 쓴다. */
@@ -78,7 +90,10 @@ export async function against(cx: Cx): Promise<Part> {
   return withWorktree(cx.root, cx.diff.base, async dir => {
     const before = await knip(cx.root, dir), note = [...await now].filter(([k]) => !before.has(k)).map(([, v]) => v);
     const proof = changed.length ? await prove(cx, dir, picked) : [], block: Finding[] = [], check = '고침을 증명하는 테스트';
-    if (changed.length && await testsChanged(cx) && !proof.some(p => p.before !== 'passes')) block.push({ check, where: 'tests/', text: proof.length ? `새로 쓰거나 고친 테스트 ${proof.length}개가 고치기 전 코드에서도 모두 통과해요. 고치기 전에 떨어지는 테스트를 하나는 넣으세요 (동작을 안 바꾸는 정리라면 그렇다고 적고 사람이 넘기세요).` : '바뀐 줄에 걸친 test()가 하나도 없어요. 이 고침을 확인하는 테스트를 넣으세요.' });
+    const lost = proof.filter(p => p.before === 'not_run');
+    for (const p of lost) note.push({ check: '돌리지 못한 테스트', where: p.file, text: `"${p.name}": ${p.why}` });
+    // 돌지 못한 테스트는 증명으로 치지 않는다.
+    if (changed.length && await testsChanged(cx) && !proof.some(p => p.before === 'fails' || p.before === 'cannot_load')) block.push({ check, where: 'tests/', text: lost.length ? `돌리지 못해 증명이 안 돼요: ${lost.length}개를 고치기 전 코드에서 돌리지 못했고, 떨어진 테스트는 없어요. 4분 안에 끝나고 이름을 글자로 적은 테스트로 고침을 확인하세요.` : proof.length ? `새로 쓰거나 고친 테스트 ${proof.length}개가 고치기 전 코드에서도 모두 통과해요. 고치기 전에 떨어지는 테스트를 하나는 넣으세요 (동작을 안 바꾸는 정리라면 커밋 글에 적고 사람이 넘기세요).` : '바뀐 줄에 걸친 test()가 하나도 없어요. 이 고침을 확인하는 테스트를 넣으세요.' });
     return { block, note, proof };
   });
 }
@@ -95,33 +110,63 @@ const testsChanged = async (cx: Cx): Promise<boolean> => (await codeFiles(cx, TE
 
 export async function untested(cx: Cx): Promise<Part> {
   const changed = await codeChanged(cx);
-  return changed.length && !await testsChanged(cx) ? { block: [{ check: '테스트 없는 변경', where: changed.join(', '), text: '동작이 바뀌었는데 tests/는 그대로예요. 이 변경을 확인하는 테스트를 넣으세요 (주석과 타입만 바꾼 것은 세지 않아요).' }] } : {};
+  if (await testsChanged(cx)) return {};
+  const data = cx.diff.files.map(f => f.path).filter(p => /^(motions|models)\//.test(p));
+  const deps = (text: string | null): string => JSON.stringify(text ? (JSON.parse(text) as { dependencies?: object }).dependencies ?? {} : {});
+  if (cx.diff.files.some(f => f.path === 'package.json') && deps(await cx.base('package.json')) !== deps(await cx.head('package.json') || null)) data.push('package.json의 dependencies');
+  return {
+    block: changed.length ? [{ check: '테스트 없는 변경', where: changed.join(', '), text: '동작이 바뀌었는데 tests/는 그대로예요. 이 변경을 확인하는 테스트를 넣으세요 (주석과 타입만 바꾼 것은 세지 않아요).' }] : [],
+    note: data.length ? [{ check: '테스트 없는 데이터 변경', where: data.join(', '), text: '동작 데이터나 의존성이 바뀌었는데 tests/는 그대로예요. 결과가 달라지는지 확인하는 테스트가 필요한지 보세요.' }] : [],
+  };
 }
 
 export async function skipped(cx: Cx): Promise<Part> {
   const block: Finding[] = [], before = new Map<string, string>(), after = new Set<string>();
   for (const f of cx.diff.files.filter(x => TEST.test(x.path) || TEST.test(x.from))) {
-    if (!f.isNew) for (const t of readTests(await cx.base(f.from) ?? '').tests) before.set(t.label, f.from);
+    const old = !f.isNew && RUNS.test(f.from) ? readTests(await cx.base(f.from) ?? '').tests : [];
+    for (const t of old) before.set(t.label, f.from);
     if (f.gone) continue;
-    const { tests, off } = readTests(await cx.head(f.path)); for (const t of tests) after.add(t.label);
+    const { tests, off } = readTests(await cx.head(f.path));
+    // 실행기는 *.test.ts만 돌린다. 다른 이름의 파일에 있는 테스트는 있는 것으로 치지 않는다.
+    if (RUNS.test(f.path)) for (const t of tests) after.add(t.label);
+    else if (old.length && tests.length) block.push({ check: '돌지 않게 된 테스트', where: f.path, text: `${f.from}의 테스트가 실행기가 돌리지 않는 이름(tests/…*.test.ts가 아님)으로 옮겨졌어요.` });
     for (const o of off) if (f.added.has(o.line)) block.push({ check: '건너뛴 테스트', where: `${f.path}:${o.line}`, text: `${o.how}을 새로 넣었어요. 빼고 테스트가 돌게 하세요.` });
   }
   return { block, note: [...before].filter(([name]) => !after.has(name)).map(([name, file]) => ({ check: '없어진 테스트', where: file, text: `"${name}" (이름만 바꿨는지, 확인하던 것이 없어졌는지 보세요)` })) };
 }
 
-const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?|ico|heic|psd|pdf|zip|mp4|mov|webm)$/i, MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, MAIL_OK = /(@users\.noreply\.github\.com|^noreply@(?:anthropic|github)\.com)$/i, PLACE = /(?<![\w.])\/(?:home|mnt|Users)\/[\w.-]+|\b[A-Z]:\\+Users\\+\w+/g;
+const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?|ico|heic|psd|pdf|zip|mp4|mov|webm|svg)$/i, MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi;
+const MAIL_OK = /(@users\.noreply\.github\.com|^noreply@(?:anthropic|github)\.com|^git@(?:github|gitlab)\.com|^git@bitbucket\.org)$/i;
+// 이름 자리에는 한글도 온다. <이름>, …, $USER 같은 자리 표시는 빼고 본다.
+const NAME = '(?![<…$*{.])[^\\s/\\\\"\'`<>()\\[\\],:;|]+';
+const SECRETS: Array<[RegExp, string]> = [
+  [new RegExp(`(?<![\\w.])/(?:home|mnt|Users)/${NAME}|(?<![\\w./])/root/${NAME}|\\b[A-Z]:\\\\+Users\\\\+${NAME}`, 'g'), '내 컴퓨터의 경로 $. 빼거나 <폴더>처럼 적으세요.'],
+  [/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|sk-[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16})/g, '열쇠(토큰)로 보이는 글자가 있어요. 빼고 그 열쇠는 버리세요.'],
+  [/(?<![\w-])01[016789][- ]\d{3,4}[- ]\d{4}(?![\w-])/g, '전화번호로 보이는 $. 빼세요.'],
+  [/data:image\/[\w+.-]+;base64,[A-Za-z0-9+/]{40}/g, '그림을 글자로 넣었어요. 저장소는 공개라 넣지 않아요.'],
+];
 export async function personal(cx: Cx): Promise<Part> {
-  const block: Finding[] = [], check = '공개되면 안 되는 것';
-  const read = (where: string, text: string): void => {
-    for (const m of text.match(MAIL) ?? []) if (!MAIL_OK.test(m)) block.push({ check, where, text: `이메일 주소 ${m}. 빼거나 noreply 주소로 바꾸세요.` });
-    for (const m of text.match(PLACE) ?? []) block.push({ check, where, text: `내 컴퓨터의 경로 ${m}. 빼거나 <폴더>처럼 적으세요.` });
+  const block: Finding[] = [], check = '공개되면 안 되는 것', seen = new Set<string>();
+  // key는 같은 것을 두 번 알리지 않으려고 둔다: 끝 상태에서 알린 것은 이력에서 다시 알리지 않는다.
+  const read = (where: string, path: string, text: string, tail = ''): void => {
+    const add = (what: string, say: string): void => { const k = `${path}\0${what}`; if (tail && seen.has(k)) return; seen.add(k); block.push({ check, where, text: `${say}${tail}` }); };
+    for (const m of text.match(MAIL) ?? []) if (!MAIL_OK.test(m)) add(m, `이메일 주소 ${m}. 빼거나 noreply 주소로 바꾸세요.`);
+    for (const [at, say] of SECRETS) for (const m of text.match(at) ?? []) add(m, say.replace('$', () => m));
   };
+  const bytes = '그림이나 바이너리 파일이에요. 저장소는 공개라 넣지 않아요. 저장소 밖에 두세요.';
   for (const f of cx.diff.files) {
-    if (!f.gone && (f.binary || (PICTURE.test(f.path) && f.isNew))) block.push({ check, where: f.path, text: '그림이나 바이너리 파일이에요. 저장소는 공개라 넣지 않아요. 저장소 밖에 두세요.' });
-    for (const [line, text] of f.added) read(`${f.path}:${line}`, text);
+    if (!f.gone && (f.binary || (PICTURE.test(f.path) && f.isNew))) { seen.add(`${f.path}\0binary`); block.push({ check, where: f.path, text: bytes }); }
+    if (!f.gone) read(f.path, f.path, f.path);
+    for (const [line, text] of f.added) read(`${f.path}:${line}`, f.path, text);
+  }
+  const past = ' 뒤 커밋에서 지웠어도 올리면 이력에 남아요. 그 커밋을 고쳐 쓰세요.';
+  for (const a of await history(cx.root, cx.diff.base, cx.diff.head)) {
+    const where = `커밋 ${a.commit} ${a.path}${a.line ? `:${a.line}` : ''}`;
+    if (a.text === null || (!a.line && PICTURE.test(a.path))) { if (!seen.has(`${a.path}\0binary`)) { seen.add(`${a.path}\0binary`); block.push({ check, where, text: `${bytes}${past}` }); } }
+    else read(where, a.path, a.line ? a.text : a.path, past);
   }
   // 커밋 글과 지은이도 함께 공개된다 (GitHub에서 합친 커밋은 noreply@github.com이 적는다).
-  for (const c of (await git(cx.root, 'log', '--format=%h%x00%ae %ce%n%B%x01', `${cx.diff.base}..${cx.diff.head}`)).split('\x01')) { const [hash, text] = c.trim().split('\0'); if (text) read(`커밋 ${hash}`, text); }
+  for (const c of (await git(cx.root, 'log', '--format=%h%x00%ae %ce%n%B%x01', `${cx.diff.base}..${cx.diff.head}`)).split('\x01')) { const [hash, text] = c.trim().split('\0'); if (text) read(`커밋 ${hash}`, `커밋 ${hash}`, text); }
   return { block };
 }
 
@@ -178,7 +223,7 @@ export async function uncovered(cx: Cx, lcov: string): Promise<Part> {
     const code = runnable(await cx.head(f.path)), mine = [...f.added.keys()].filter(l => code.has(l)), got = hits.get(f.path);
     if (!mine.length) continue;
     if (!got) { note.push({ check, where: f.path, text: '어느 테스트도 이 파일을 부르지 않아요.' }); continue; }
-    const miss = mine.filter(l => got.get(l) === 0); if (miss.length) note.push({ check, where: `${f.path}:${ranges(miss)}`, text: `바뀐 ${mine.length}줄 가운데 ${miss.length}줄. 이 길을 지나는 테스트가 필요한지 보세요.` });
+    const miss = mine.filter(l => got.get(l) === 0); if (miss.length) note.push({ check, where: `${f.path}:${ranges(miss)}`, text: `바뀐 ${mine.length}줄 가운데 ${miss.length}줄에 지나가지 않은 곳이 있어요. 이 길을 지나는 테스트가 필요한지 보세요.` });
   }
   return { note };
 }
@@ -193,12 +238,14 @@ export function ranges(lines: number[]): string {
 const CHECKS: Record<string, (cx: Cx) => Promise<Part>> = { types, lint, against, untested, skipped, personal, limits, documented };
 
 /** lcov를 주면 지나가지 않은 줄만 본다 (전체 테스트는 나머지 검사와 검수를 마친 뒤 한 번만 돌린다). only는 볼 검사의 이름들. */
-export async function review(root: string, base: string, more: { lcov?: string; only?: string[] } = {}): Promise<Review> {
+export async function review(at_: string, base: string, more: { lcov?: string; only?: string[] } = {}): Promise<Review> {
+  const root = await realpath(at_);
   if ((await git(root, 'status', '--porcelain', '--untracked-files=no')).trim()) throw new Error('커밋하지 않은 변경이 있어요. 커밋한 것만 검수하니, 먼저 커밋하세요.');
   const diff = await readDiff(root, base), seen = new Map<string, Promise<string | null>>();
+  if (!diff.files.length) throw new Error(`${base}와 견줄 차이가 없어요. 고친 것을 가지에 커밋했는지, 견줄 곳이 맞는지 보세요.`);
   const at = (rev: string, path: string): Promise<string | null> => { const k = `${rev}:${path}`; if (!seen.has(k)) seen.set(k, fileAt(root, rev, path)); return seen.get(k)!; };
   const cx: Cx = { root, diff, base: p => at(diff.base, p), head: async p => await at(diff.head, p) ?? '' };
-  const res: Review = { diff, block: [], note: [], proof: [], codes: [], calls: new Map(), seconds: {}, code: 0 }, { lcov, only } = more;
+  const res: Review = { diff, block: [], note: [], proof: [], codes: [], calls: new Map(), said: [], seconds: {}, code: 0 }, { lcov, only } = more;
   const checks = Object.entries(lcov ? { coverage: (c: Cx) => uncovered(c, lcov) } : CHECKS).filter(([n]) => !only || only.includes(n));
   const parts = await Promise.all(checks.map(async ([name, check]): Promise<Part> => {
     const t0 = Date.now();
@@ -207,8 +254,21 @@ export async function review(root: string, base: string, more: { lcov?: string; 
   }));
   for (const p of parts) { res.block.push(...p.block ?? []); res.note.push(...p.note ?? []); res.proof.push(...p.proof ?? []); res.codes.push(...p.codes ?? []); }
   for (const f of live(cx, TEST)) res.calls.set(f.path, imports(await cx.head(f.path)).map(i => posix.join(posix.dirname(f.path), i)));
+  for (const f of live(cx, /^(src|bin)\//)) { const has = korean(await cx.head(f.path)), lines = [...f.added.keys()].filter(l => has.has(l)); if (lines.length) res.said.push({ path: f.path, lines }); }
+  await passed(cx, res);
   res.code = res.block.length ? 2 : 0;
   return res;
+}
+
+/** 사람이 넘긴 것: 커밋 글의 `검수-넘김: <검사 이름>: <까닭>`. 테스트에 대한 검사만 넘길 수 있고, 넘긴 것은 알림에 까닭과 함께 남는다. */
+async function passed(cx: Cx, res: Review): Promise<void> {
+  const why = new Map<string, string>();
+  for (const c of (await git(cx.root, 'log', '--format=%h%x00%B%x01', `${cx.diff.base}..${cx.diff.head}`)).split('\x01')) {
+    const [hash, text] = c.trim().split('\0');
+    for (const m of (text ?? '').matchAll(/^검수-넘김: *(고침을 증명하는 테스트|테스트 없는 변경|건너뛴 테스트) *: *(\S.*)$/gm)) why.set(m[1], `커밋 ${hash}: ${m[2]}`);
+  }
+  for (const f of res.block.filter(x => why.has(x.check))) res.note.push({ ...f, check: `넘긴 ${f.check}`, text: `사람이 넘김 (${why.get(f.check)}). ${f.text}` });
+  res.block = res.block.filter(x => !why.has(x.check));
 }
 
 /** SmartBear: 200줄을 넘으면 결함을 찾는 밀도가 크게 떨어지고 400줄을 넘으면 거의 0 (한 번에 볼 양). */
@@ -232,10 +292,10 @@ export function split(files: FileDiff[], calls: Map<string, string[]>): Array<{ 
 }
 
 const list = (all: Finding[]): string => [...new Set(all.map(f => f.check))].map(c => `### ${c}\n\n${all.filter(f => f.check === c).map(f => `- \`${f.where}\` ${f.text}`).join('\n')}\n`).join('\n') || '없어요.\n';
-const BEFORE = { fails: '고치기 전에 떨어짐 (좋음)', passes: '고치기 전에도 통과', cannot_load: '고치기 전에는 돌 수 없음 (새로 생긴 것을 부름)', not_run: '돌리지 못함 (시간 초과나 이름을 못 찾음)' };
+const BEFORE = { fails: '고치기 전에 떨어짐 (좋음)', passes: '고치기 전에도 통과', cannot_load: '고치기 전에는 돌 수 없음 (새로 생긴 것을 부름)', not_run: '돌리지 못함 (증명으로 치지 않아요)' };
 
 export function toMarkdown(r: Review, base: string, coverageOnly = false): string {
-  const files = r.diff.files.filter(f => f.path !== 'package-lock.json'), total = size(files), said = files.filter(f => /^(src|bin)\//.test(f.path)).map(f => ({ f, lines: [...f.added].filter(([, t]) => /['"`][^'"`]*[가-힣]/.test(t.replace(/\/\/.*$/, ''))).map(([l]) => l) })).filter(x => x.lines.length);
+  const files = r.diff.files.filter(f => f.path !== 'package-lock.json'), total = size(files), said = r.said;
   const head = `# 검수 결과: ${base}와 견줌\n\n\`${r.diff.base.slice(0, 7)}\`부터 \`${r.diff.head.slice(0, 7)}\`까지, 파일 ${files.length}개, 더한 줄 ${total}. 막음 ${r.block.length}, 알림 ${r.note.length}.\n\n## 막음\n\n${list(r.block)}\n## 알림\n\n${list(r.note)}`;
   if (coverageOnly) return head;
   return `${head}
@@ -248,8 +308,8 @@ ${(Object.keys(BEFORE) as Array<keyof typeof BEFORE>).map(k => ({ k, all: r.proo
 
 1. 검사를 피해 가는 새 길이 있는가 (틀린 입력이 묻지 않고 통과하는 길).
 2. 고침이 요구를 제대로 풀었는가, 기준값이 알맞은가.
-3. 안내 글이 사용자에게 뜻이 통하는가.${said.length ? `\n${said.map(x => `   - \`${x.f.path}:${ranges(x.lines)}\``).join('\n')}` : ' (바뀐 안내 글이 없어요)'}
-4. "고치기 전에도 통과"한 테스트가 있으면, 맞는 입력을 지키는 테스트인가 아무것도 보지 않는 테스트인가.${r.proof.length && !r.proof.some(p => p.before === 'fails') ? ' **고치기 전에 떨어진 테스트가 하나도 없어요.** 새로 생긴 것을 부르거나 돌지 못한 것뿐이라, 테스트가 정말 고침을 보는지 읽어 보세요.' : ''}${r.codes.length ? `\n5. 새 문제 코드가 설명서에 없어도 되는가: ${r.codes.join(', ')}` : ''}
+3. 안내 글이 사용자에게 뜻이 통하는가.${said.length ? `\n${said.map(x => `   - \`${x.path}:${ranges(x.lines)}\``).join('\n')}` : ' (바뀐 안내 글이 없어요)'}
+4. "고치기 전에 떨어짐"인 테스트가 이 고침을 보는 것인가 (상관없는 테스트 하나만 떨어져도 도구는 지나가요). "고치기 전에도 통과"한 테스트가 있으면, 맞는 입력을 지키는 테스트인가 아무것도 보지 않는 테스트인가.${r.proof.length && !r.proof.some(p => p.before === 'fails') ? ' **고치기 전에 떨어진 테스트가 하나도 없어요.** 새로 생긴 것을 부르거나 돌지 못한 것뿐이라, 테스트가 정말 고침을 보는지 읽어 보세요.' : ''}${r.codes.length ? `\n5. 새 문제 코드가 설명서에 없어도 되는가: ${r.codes.join(', ')}` : ''}
 
 아직 보지 않은 것: 테스트가 지나가지 않은 줄 (전체 테스트 뒤에 \`npm run review:coverage\`), 실제 그림의 앞뒤 (\`npm run compare -- <폴더>\`).
 
