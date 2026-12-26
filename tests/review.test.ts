@@ -8,11 +8,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { compareRows, pictureDiff } from '../tools/compare.js';
-import { behaviour, korean, readLimits, readTests } from '../tools/code.js';
+import { changes, compareRows, pictureDiff, rigDiff, type Compared } from '../tools/compare.js';
+import { behaviour, readAsserts, readLimits, readTests } from '../tools/code.js';
+import { faults, readMessages } from '../tools/messages.js';
 import { instrument, lineHits } from '../tools/cover.js';
-import { ciBase, exec, git } from '../tools/git.js';
-import { ranges, review, split, toMarkdown, type Finding, type Review } from '../tools/review.js';
+import { ciBase, exec, git, tool } from '../tools/git.js';
+import { forAi, ranges, review, toMarkdown, type Finding, type Review } from '../tools/review.js';
 import { smoke, type SmokeRow } from '../src/cli/smoke.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -22,6 +23,8 @@ const BASE: Files = {
   '.gitignore': 'node_modules/\ndist/\nout/\n',
   'README.md': '# x\n\n`--ref`는 기준 그림이에요.\n',
   'src/cli/main.ts': `import { grade } from '../core/grade.js';\nconst OPTIONS = { run: ['ref'] };\nlet old = 1;\nconsole.log(OPTIONS, old, grade(Number(process.argv[2])));\n`,
+  // 진짜 madirig 대신, 받은 그림의 크기와 grade.ts의 판정만 내는 가짜 도구.
+  'bin/madirig.js': "import { mkdirSync, statSync, writeFileSync } from 'node:fs';\nimport { grade } from '../dist/src/core/grade.js';\nconst a = process.argv, out = a[a.indexOf('--out') + 1]; mkdirSync(out, { recursive: true }); writeFileSync(out + '/report.json', '{}');\nconsole.log(JSON.stringify({ status: grade(15) ? 'pass' : 'review', problems: [String(statSync(a[3]).size)] }));\n",
   'src/core/grade.ts': `/** 점수가 넉넉한가. */\nexport function grade(score: number): boolean {\n  return score > 10;\n}\n`,
   'tests/grade.test.ts': `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { grade } from '../src/core/grade.js';\n\ntest('큰 점수는 통과한다', () => {\n  assert.equal(grade(50), true);\n});\n\ntest('0점은 떨어진다', () => {\n  assert.equal(grade(0), false);\n});\n`,
 };
@@ -117,19 +120,20 @@ test('검수 도구: 그림, 이메일 주소, 내 컴퓨터의 경로는 더한
 
 test('검수 도구: 출처 없는 새 기준값만 알리고, 출처나 임시라고 적은 것, 옮긴 것, 세는 수는 알리지 않는다', async () => {
   const grade = (body: string): Files => ({ 'src/core/grade.ts': `${base('src/core/grade.ts')}\n\n\n${body}\n` });
-  for (const body of ['export const a = (x: number): boolean => x >= 0.62;', 'export const LIMIT = 0.62;', 'export const TABLE = { arm: { value: 22 } } as const;']) {
+  for (const body of ['export const a = (x: number): object => ({ pass: x >= 0.62 });', 'export const LIMIT = 0.62;', 'export const TABLE = { arm: { value: 22 } } as const;']) {
     const r = await run(['limits'], grade(body)); assert.equal(r.code, 0); assert.equal(r.note.length, 1, body); assert.match(said(r.note)[0], /0\.62|22/);
   }
-  const fine = ['// 임시: 여섯 장을 재어 정함\nexport const LIMIT = 0.62;', "export const TABLE = { arm: { value: 22, source: '교과서' } } as const;", 'export const a = (x: number[]): boolean => x.length > 1;', 'export function a(): void { for (let i = 0; i < 3; i++) console.log(i); }'];
+  const fine = ['export const spin = (x: number): object => ({ pass: x > 180 || x < 1e-9 });', 'export const step = (x: number): number => x > 0.62 ? 1 : 0;', '// 임시: 여섯 장을 재어 정함\nexport const LIMIT = 0.62;', "export const TABLE = { arm: { value: 22, source: '교과서' } } as const;", 'export const a = (x: number[]): boolean => x.length > 1;', 'export function a(): void { for (let i = 0; i < 3; i++) console.log(i); }'];
   for (const body of fine) assert.deepEqual(said((await run(['limits'], grade(body))).note), [], body);
   assert.deepEqual((await run(['limits'], { 'src/core/grade.ts': 'export function grade(score: number): boolean {\n  if (!(score <= 10)) return true;\n  return false;\n}\n' })).note, []);
 });
 
-test('검수 도구: 설명서에 없는 새 옵션은 알리고, 새 문제 코드는 AI가 볼 것에 적는다', async () => {
-  const code = { ...swap('src/cli/main.ts', "['ref']", "['ref', 'deep']"), 'src/core/problems.ts': 'export const PROBLEMS = {\n  NEW_CODE: { title: 1 },\n};\n' };
-  const bad = await run(['documented'], code); assert.match(said(bad.note).join(), /--deep/); assert.equal(bad.note.length, 1); assert.deepEqual(bad.codes, ['NEW_CODE']); assert.match(toMarkdown(bad, 'main'), /새 문제 코드.*NEW_CODE/);
-  const good = await run(['documented'], { ...code, 'docs/more.md': '`--deep`은 깊이 봐요. NEW_CODE는 새 코드예요.\n' }); assert.deepEqual([good.note, good.codes], [[], []]);
+test('검수 도구: 설명서에 없는 새 옵션은 알리고, 배열의 함수를 옵션으로 읽지 않는다', async () => {
+  const code = swap('src/cli/main.ts', "['ref']", "['ref', 'deep']");
+  const bad = await run(['documented'], code); assert.match(said(bad.note).join(), /--deep/); assert.equal(bad.note.length, 1);
+  assert.deepEqual((await run(['documented'], { ...code, 'docs/more.md': '`--deep`은 깊이 봐요.\n' })).note, []);
   assert.equal((await run(['documented'], { ...code, 'docs/more.md': '--deeper\n' })).note.length, 1, '더 긴 이름은 그 옵션의 설명이 아니다');
+  assert.deepEqual((await run(['documented'], { 'src/cli/more.ts': "const options = ['a'];\nconsole.log(options.includes('a'), options.map(x => x));\n" })).note, []);
 });
 
 test('검수 도구: 바뀐 줄 가운데 테스트가 지나가지 않은 줄만 알리고, 오래된 결과로는 재지 않는다', async () => {
@@ -139,15 +143,6 @@ test('검수 도구: 바뀐 줄 가운데 테스트가 지나가지 않은 줄�
   assert.deepEqual((await see([0, 5, 5, 1, 0, 5, 5])).note, []);
   await utimes(lcov, 1, 1); const stale = await review(dir, 'main', { lcov }); assert.equal(stale.code, 2); assert.match(said(stale.block)[0], /마지막 커밋보다 먼저/);
   assert.equal(ranges([5, 1, 2, 3, 9]), '1-3, 5, 9');
-});
-
-test('검수 도구: 결과 글은 막음, 알림, AI가 볼 것을 나누고, 400줄을 넘을 때만 묶음으로 나눠 맡기라고 한다', async () => {
-  const long = (n: number): Files => ({ 'src/core/long.ts': Array.from({ length: n }, (_, i) => `export const a${i} = '안내 ${i}';`).join('\n') + '\n', 'tests/x.test.ts': "import { a0 } from '../src/core/long.js';\nconsole.log(a0);\n" });
-  const r = await run(['skipped'], long(401)), text = toMarkdown(r, 'main');
-  assert.ok(text.indexOf('## 막음') < text.indexOf('## 알림') && text.indexOf('## 알림') < text.indexOf('## AI가 볼 것'));
-  assert.match(text, /나눠 맡기세요/); assert.match(text, /`src\/core\/long\.ts:1-401`/);
-  assert.deepEqual(split(r.diff.files, r.calls).map(g => [g.name, g.files.map(f => f.path)]), [['src/core', ['src/core/long.ts', 'tests/x.test.ts']]]);
-  assert.doesNotMatch(toMarkdown(await run(['skipped'], long(100)), 'main'), /나눠 맡기세요/);
 });
 
 test('앞뒤 비교: 판정이나 파츠 그림이 달라진 캐릭터만 알리고, 달라진 그림을 나란히 남긴다', async () => {
@@ -277,13 +272,12 @@ test('검수 도구: js와 mjs의 문법 오류를 막고, 검사를 끈 주석�
   assert.equal(behaviour('export const a = 1 + 2;'), behaviour('// 설명\nexport const a: number = 1 +\n  2;'));
 });
 
-test('검수 도구: source라는 이름의 값이 있다고 출처로 치지 않고, 여러 줄 글의 안내도 찾고, 링크로 바뀐 파일에도 멎지 않는다', async () => {
-  const sourced = (code: string): boolean[] => readLimits(code).map(l => l.sourced);
+test('검수 도구: source라는 이름의 값이 있다고 출처로 치지 않고, 링크로 바뀐 파일에도 멎지 않는다', async () => {
+  const sourced = (code: string): boolean[] => readLimits(code).map(l => l.source !== 'none');
   assert.deepEqual(sourced('const source = 1;\nexport const a = (x: number): boolean => x > 0.62 && !!source;'), [false]);
   assert.deepEqual(sourced("const url = 'x';\n// 출처: 교과서\nexport const LIMIT = 0.62;"), [true]);
   assert.deepEqual(sourced("export const TABLE = { arm: {\n  value: 22,\n\n\n\n\n  source: '교과서' } };"), [true]);
-  assert.deepEqual([...korean("export const a = `첫 줄\nsecond\n셋째 ${1} 넷째`;\nexport const b = 'https://x.y/ 한글';\n// 주석 한글\n")], [1, 3, 4]);
-  assert.deepEqual(readTests('for (const c of cases) test(c.name, () => {});').tests.map(t => t.name), [null]);
+assert.deepEqual(readTests('for (const c of cases) test(c.name, () => {});').tests.map(t => t.name), [null]);
   const dir = await repo({ 'src/core/a.ts': 'export {};\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, { 'docs/l.md': '글\n', 'docs/z.md': '글\n' }); await commit(dir, '글');
   await git(dir, 'checkout', '-qb', 'link'); await rm(join(dir, 'docs', 'l.md'));
   const blob = (await git(dir, 'hash-object', '-w', 'README.md')).trim(); await git(dir, 'update-index', '--add', '--cacheinfo', `120000,${blob},docs/l.md`);
@@ -297,6 +291,7 @@ test('테스트가 지나간 줄: 한 줄에 적은 갈래가 하나라도 안 �
   const run = new Function('__cover0', `${code.replace('export ', '')}\nreturn f;`) as (hit: number[]) => (x: number) => number;
   const hit: number[] = []; run(hit)(3);
   assert.deepEqual(lineHits(marks, new Set(hit.flatMap((v, i) => v ? [i] : []))).filter(([l]) => l >= 2 && l <= 4), [[2, 0], [3, 1], [4, 0]]);
+  assert.deepEqual(lineHits(marks, new Set(hit.flatMap((v, i) => v ? [i] : [])), true).filter(([l]) => l >= 2 && l <= 4), [[2, 1], [3, 1], [4, 0]], '한 갈래라도 돌았는지 볼 때');
 });
 
 test('앞뒤 비교: 뼈대가 달라진 캐릭터와 견주지 못한 캐릭터를 알린다', async () => {
@@ -305,16 +300,17 @@ test('앞뒤 비교: 뼈대가 달라진 캐릭터와 견주지 못한 캐릭터
   const rig = async (side: string, name: string, x: number): Promise<void> => put(join(at, side, name), { 'candidates/1/rig.json': JSON.stringify({ x, dir: join(at, side, name) }) });
   await rig('a', 'moved', 1); await rig('b', 'moved', 2); await rig('a', 'still', 1); await rig('b', 'still', 1);
   const r = await compareRows([row('a', 'moved'), row('a', 'still')], [row('b', 'moved'), row('b', 'still')], out);
-  assert.deepEqual([r.code, r.rigs, r.checked], [2, [{ name: 'moved', files: ['candidates/1/rig.json'] }], 2]);
+  assert.deepEqual([r.code, r.rigs, r.checked], [2, [{ name: 'moved', files: ['candidates/1/rig.json'], how: '숫자 1곳, 가장 큰 차이 1 (x)' }], 2]);
   const none = await compareRows([row('a', 'x', { status: 'no_reference' })], [row('b', 'x', { status: 'no_reference' })], out);
   assert.deepEqual([none.code, none.unchecked, none.checked], [2, ['x'], 0]);
 });
 
-/** 저장소에 examples/review.mjs와 만들어 둔 도구를 넣고, 사람이나 GitHub이 부르는 그대로 돌린다. */
-async function command(dir: string, args: string[], env: Record<string, string> = {}): Promise<{ code: number | null; out: string; err: string; md: string }> {
-  await mkdir(join(dir, 'examples'), { recursive: true }); await copyFile(join(ROOT, 'examples', 'review.mjs'), join(dir, 'examples', 'review.mjs'));
-  for (const d of ['src', 'tools']) await cp(join(ROOT, 'dist', d), join(dir, 'dist', d), { recursive: true });
-  const r = await exec(process.execPath, [join(dir, 'examples', 'review.mjs'), ...args], dir, { env: { ...process.env, ...env } });
+/** 저장소에 examples/의 명령과 만들어 둔 도구를 넣고, 사람이나 GitHub이 부르는 그대로 돌린다. */
+async function command(dir: string, args: string[], env: Record<string, string> = {}, name = 'review'): Promise<{ code: number | null; out: string; err: string; md: string }> {
+  await mkdir(join(dir, 'examples'), { recursive: true }); await copyFile(join(ROOT, 'examples', `${name}.mjs`), join(dir, 'examples', `${name}.mjs`));
+  for (const d of ['src', 'tools', 'tests/helpers']) await cp(join(ROOT, 'dist', d), join(dir, 'dist', d), { recursive: true });
+  if (name === 'compare') await tool(dir, 'typescript/bin/tsc', ['-p', dir]); // npm run compare가 먼저 하는 빌드
+  const r = await exec(process.execPath, [join(dir, 'examples', `${name}.mjs`), ...args], dir, { env: { ...process.env, ...env } });
   return { ...r, md: await readFile(join(dir, 'out', 'review.md'), 'utf8').catch(() => '') };
 }
 
@@ -322,7 +318,7 @@ test('검수 도구: GitHub이 부르는 --ci는 값 없이 돌아서, 가지는
   const dir = await repo({ ...swap('src/core/grade.ts', '> 10', '> 20'), ...swap('tests/grade.test.ts', 'grade(0)', 'grade(15)') });
   await git(dir, 'update-ref', 'refs/remotes/origin/main', 'main');
   const branch = await command(dir, ['--ci'], { GITHUB_REF_NAME: 'work', GITHUB_BASE_REF: '' });
-  assert.equal(branch.code, 0, branch.err || branch.out); assert.match(branch.md, /^# 검수 결과: origin\/main와 견줌/);
+  assert.equal(branch.code, 0, branch.err || branch.out); assert.match(branch.md, /^# 검수 결과: origin\/main와 견줌/); assert.match(branch.md, /달라진 결과[\s\S]*bent_back: 판정 pass/, '--ci는 기계가 그린 그림도 견준다');
 
   const green = (await git(dir, 'rev-parse', 'main')).trim(), asked: string[] = [];
   const api = createServer((q, a) => { asked.push(q.url ?? ''); a.end(JSON.stringify({ check_runs: [{ conclusion: q.url?.includes(green) ? 'success' : 'failure' }] })); });
@@ -331,4 +327,109 @@ test('검수 도구: GitHub이 부르는 --ci는 값 없이 돌아서, 가지는
     const main = await command(dir, ['--ci'], { GITHUB_REF_NAME: 'main', GITHUB_BASE_REF: '', GITHUB_REPOSITORY: 'a/b', GH_TOKEN: 'x', GITHUB_API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}` });
     assert.equal(main.code, 0, main.err || main.out); assert.ok(main.md.startsWith(`# 검수 결과: ${green}와 견줌`)); assert.equal(asked.length, 1);
   } finally { api.close(); }
+});
+
+const PROBLEM = (code: string, fix = '다시 받으세요.'): string => `  ${code}: { kind: 'input', title: '제목', meaning: '뜻이에요.', fix: '${fix}' },\n`;
+const problems = (...rows: string[]): Files => ({ 'src/core/problems.ts': `export const PROBLEMS = {\n${rows.join('')}};\n` });
+test('안내 글: 빈 글, 덜 쓴 글, 값이 안 들어간 글, 설명 없는 새 문제 코드, 쓰지 않기로 한 말은 막고, 온전한 글은 지나간다', async () => {
+  const at = (body: string): Files => ({ 'src/core/say.ts': `export function f(x: string): unknown {\n  ${body}\n}\n` }), human = ['_by: "hu', 'man"'].join('');
+  for (const [body, check] of [
+    ["throw new Error('');", '빈 안내'], ['throw new Error();', '빈 안내'], ["return { status: 'error', error: '' };", '빈 안내'],
+    ["throw new Error('TODO: 글 쓰기' + x);", '덜 쓴 안내'], ["throw new Error('폴더가 없어요: ${x}. 만드세요.');", '덜 쓴 안내'],
+    [`return '답 파일에 hand_3${human}이라고 적으세요.' + x;`, '쓰지 않기로 한 말'], ["return { code: 'NEW_CODE', text: x };", '설명 없는 문제 코드'],
+  ]) { const r = await run(['messages'], { ...at(body), ...problems(PROBLEM('OLD_CODE')) }); assert.deepEqual([r.code, r.block.map(b => b.check)], [2, [check]], body); assert.match(r.block[0].where, /^src\/core\/say\.ts:2$/); }
+  assert.deepEqual((await run(['messages'], problems(PROBLEM('A_B', '')))).block.map(b => b.check), ['빈 안내']);
+  for (const body of ["throw new Error(`폴더가 없어요: ${x}`);", "throw new Error('그림 폴더 하나를 주세요.');", 'throw new Error(x);', "return { code: 'NEW_CODE', text: x };", "return { code: 'FACE_ODD', message: `${x}를 다시 그려 주세요.` };", "return ['TODO', x];"]) {
+    const r = await run(['messages'], { ...at(body), ...problems(PROBLEM('NEW_CODE')) }); assert.deepEqual([said(r.block), said(r.note)], [[], []], body);
+  }
+});
+
+test('안내 글: 고치는 법이 없는 오류, 우리말이 아닌 오류, 없는 옵션을 가리키는 안내는 알린다', async () => {
+  const at = (body: string): Files => ({ 'src/core/say.ts': `export function f(x: string): void {\n  throw new Error(${body});\n}\n` });
+  for (const [body, check] of [["'이 그림에는 동작이 없어요.'", '고치는 법이 없는 오류'], ["'File not found'", '우리말이 아닌 안내'], ["`${x}가 없어요. --reff로 주세요.`", '없는 것을 가리키는 안내'], ["`${x}가 없어요. npm run nothing을 돌리세요.`", '없는 것을 가리키는 안내']]) {
+    const r = await run(['messages'], at(body)); assert.deepEqual([r.code, r.note.map(n => n.check)], [0, [check]], body);
+  }
+  for (const body of ["`${x}가 없어요. --ref로 주세요.`", "'<style>:root{--ink:#111} b{color:var(--ink)}</style> 글을 보세요.'", "'glTF 2만 읽어요.'"]) assert.deepEqual(said((await run(['messages'], at(body))).note), [], body);
+  // 옵션을 없애면, 고치지 않은 파일의 안내도 틀리게 된다.
+  const dir = await repo({ 'README.md': '# y\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, { 'src/core/old.ts': "export const how = (): string => '--ref로 그림을 주세요.';\n" }); await commit(dir, '안내');
+  await git(dir, 'checkout', '-qb', 'gone'); await put(dir, swap('src/cli/main.ts', "['ref']", "['picture']")); await commit(dir, '이름 바꿈');
+  assert.match(said((await review(dir, 'main', { only: ['messages'] })).note).join(), /^없는 것을 가리키는 안내 src\/core\/old\.ts:1 --ref/);
+  assert.deepEqual(readMessages("const e = new Error(a ? '가' : `나 ${b}` + '다');").map(m => m.text), ['가', '나 ${…}다']);
+  assert.deepEqual(faults({ kind: 'error', name: 'Error', text: 'eslint failed badly', start: 1, end: 1, mixed: false, plain: true }, true), [], '도구 안쪽의 글은 우리말을 따지지 않는다');
+});
+
+test('고친 내용: 떨어지던 테스트가 지나가지 않는 고침은 알리고, 지나가면 알리지 않는다. 고친 뒤에도 떨어지면 막는다', async () => {
+  const two = { 'src/core/grade.ts': `${base('src/core/grade.ts').replace('> 10', '> 20')}export function rank(n: number): string {\n  return n > 7 ? '위' : '아래';\n}\n` };
+  const proof = swap('tests/grade.test.ts', 'grade(0)', 'grade(15)')['tests/grade.test.ts'] as string, check = '증명하는 테스트가 지나가지 않는 변경';
+  const half = await run(['against'], { ...two, 'tests/grade.test.ts': proof });
+  assert.equal(half.code, 0); const lost = half.note.filter(n => n.check === check); assert.equal(lost.length, 1); assert.equal(lost[0].where, 'src/core/grade.ts:5'); assert.match(lost[0].text, /^rank:/);
+  const whole = await run(['against'], { ...two, 'tests/grade.test.ts': `${proof.replace('{ grade }', '{ grade, rank }')}\ntest('등급', () => { assert.equal(rank(9), '위'); });\n` });
+  assert.deepEqual(whole.note.filter(n => n.check === check), []);
+  const wrong = await run(['against'], { ...swap('src/core/grade.ts', '> 10', '> 20'), ...swap('tests/grade.test.ts', 'grade(0), false', 'grade(15), null') });
+  assert.equal(wrong.code, 2); assert.match(said(wrong.block).join(), /고친 뒤에도 떨어지는 테스트 .*0점은 떨어진다/);
+});
+
+test('고친 내용: 확인하는 것이 없거나 줄어든 테스트를 알리고, 기대값을 고친 테스트는 AI가 볼 것에 적는다', async () => {
+  const path = 'tests/grade.test.ts', more = (body: string): Files => ({ [path]: `${base(path)}\n${body}\n` });
+  assert.deepEqual((await run(['asserts'], more("test('빈 것', () => { grade(3); });"))).note.map(n => n.check), ['확인하는 것이 없는 테스트']);
+  for (const body of ["test('확인', () => { assert.ok(grade(30)); });", "const ok = (n: number): void => assert.ok(grade(n));\ntest('도우미', () => { ok(30); });", "import { seen } from './helpers/seen.js';\ntest('밖의 도우미', () => { seen(grade(30)); });"]) assert.deepEqual((await run(['asserts'], more(body))).note, [], body);
+  const less = await run(['asserts'], swap(path, "assert.equal(grade(0), false)", 'grade(0)')); assert.ok(less.note.some(n => n.check === '확인이 줄어든 테스트' && n.where === `${path}:9`));
+  const moved = await run(['asserts'], swap(path, 'grade(0), false', 'grade(0), true')); assert.deepEqual([moved.note, moved.expects], [[], [{ file: path, name: '0점은 떨어진다' }]]);
+  assert.match(forAi(moved)[0], /0점은 떨어진다 \(\*\*있던 테스트의 기대값을 고침/);
+  assert.deepEqual(readAsserts("import assert from 'node:assert/strict';\ntest('a', () => { assert.ok(1); assert.ok(2); });").map(t => t.asserts), [['assert.ok(1)', 'assert.ok(2)']]);
+});
+
+test('합격 기준: 새 값과 바꾼 값을 앞의 값과 출처 표시와 함께 적고, 바뀐 검사 함수와 문제 코드를 적는다', async () => {
+  const main = { 'src/core/rule.ts': "/** 출처: 교과서 */\nexport const ARM_LIMIT = 22;\nexport function arm(d: number): object { return { pass: d < ARM_LIMIT, code: 'ARM_BENT' }; }\nexport function leg(d: number): object { return { pass: d < 1, code: 'LEG_BENT' }; }\nexport const half = (d: number): number => d / 2;\n" };
+  const dir = await repo({ 'README.md': '# y\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, main); await commit(dir, '검사'); await git(dir, 'checkout', '-qb', 'rule');
+  await put(dir, { 'src/core/rule.ts': `${main['src/core/rule.ts'].replace('= 22', '= 25').replace('pass: d < ARM', 'pass: Math.abs(d) < ARM').replace('d / 2', 'd / 3')}// 임시: 열 장으로 정함\nexport const TOE_LIMIT = 0.7;\n\n\n\n\nexport const HIP_LIMIT = 0.9;\n` }); await commit(dir, '팔 기준을 넓힘');
+  const r = await review(dir, 'main', { only: ['limits', 'judges'] });
+  assert.deepEqual(r.limits.map(l => [l.where, l.was, l.source]), [['src/core/rule.ts:2', 22, 'cited'], ['src/core/rule.ts:7', undefined, 'provisional'], ['src/core/rule.ts:12', undefined, 'none']]);
+  assert.deepEqual(r.note.map(n => n.where), ['src/core/rule.ts:12']); assert.deepEqual(r.judges, [{ where: 'src/core/rule.ts:3', name: 'arm', codes: ['ARM_BENT'] }], '바꾸지 않은 다리 검사와 합격을 정하지 않는 함수는 적지 않는다');
+  const ai = forAi(r); assert.equal(ai.length, 1); assert.match(ai[0], /arm: ARM_BENT[\s\S]*\(전에는 22\): 출처 적음[\s\S]*\(새 값\): 임시라고 적음/);
+});
+
+test('검수 도구: AI가 볼 것은 바뀐 것만 적고, 바뀐 것이 없으면 없다고 한다', async () => {
+  const quiet = await run(['skipped', 'messages', 'limits', 'judges', 'asserts'], { 'src/core/grade.ts': `// 설명\n${base('src/core/grade.ts')}` });
+  assert.deepEqual(forAi(quiet), []); assert.match(toMarkdown(quiet, 'main'), /## AI가 볼 것\n\n없어요\./);
+  const say = { 'src/core/say.ts': "export const a = '점수가 모자라요. 그림을 다시 그리세요.';\nexport const b = '그대로인 글이에요.';\n" };
+  const dir = await repo({ 'README.md': '# y\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, say); await commit(dir, '글'); await git(dir, 'checkout', '-qb', 'say');
+  await put(dir, { 'src/core/say.ts': say['src/core/say.ts'].replace('점수가 모자라요.', '점수가 조금 모자라요.') }); await commit(dir, '글을 고침');
+  const r = await review(dir, 'main', { only: ['messages'] }), text = toMarkdown(r, 'main');
+  assert.deepEqual(forAi(r), ['1. **바뀐 안내 글이 뜻이 통하는가.**\n   - `src/core/say.ts:1` 앞: "점수가 모자라요. 그림을 다시 그리세요." → "점수가 조금 모자라요. 그림을 다시 그리세요."']);
+  assert.ok(text.indexOf('## 막음') < text.indexOf('## 알림') && text.indexOf('## 알림') < text.indexOf('## AI가 볼 것')); assert.match(text, /새 길을 찾는 일은 여기에 들지 않아요/); assert.doesNotMatch(text, /그대로인 글/);
+});
+
+const nothing: Compared = { out: '', checked: 6, status: [], asks: [], parts: [], rigs: [], poses: [], unchecked: [], crashed: [], code: 0 };
+test('결과 변화: 코드가 그대로면 견주지 않고, 달라진 것이 없으면 없다고 하고, 있으면 그것만 AI에게 보이고, 멎으면 막는다', async () => {
+  let calls = 0; const see = async (change: Files, r: Compared): Promise<Review> => review(await repo(change), 'main', { only: ['skipped'], drawn: () => { calls++; return Promise.resolve(r); } }), fix = swap('src/core/grade.ts', '> 10', '> 20');
+  const doc = await see({ 'README.md': '# y\n', 'src/core/grade.ts': `// 설명\n${base('src/core/grade.ts')}` }, nothing); assert.deepEqual([calls, doc.drawn, doc.code], [0, 'same_code', 0]); assert.match(toMarkdown(doc, 'main'), /그대로라 견줄 것이 없어요/);
+  const same = await see(fix, nothing); assert.equal(calls, 1); assert.match(toMarkdown(same, 'main'), /달라진 것 없음/); assert.deepEqual(forAi(same), []);
+  const moved = await see(fix, { ...nothing, code: 2, status: [{ name: 'props', before: 'review', after: 'blocked' }], asks: [{ name: 'props', gone: ['view'], fresh: ['look_나9'] }] });
+  assert.equal(moved.code, 0); assert.match(forAi(moved)[0], /달라진 결과[\s\S]*props: 판정 review → blocked\. 묻는 것 -view, \+look_나9/);
+  const down = await see(fix, { ...nothing, code: 2, crashed: ['white'] }); assert.deepEqual([down.code, down.block.map(b => b.check)], [2, ['멎은 캐릭터']]);
+  const broken = await review(await repo(fix), 'main', { only: ['skipped'], drawn: () => Promise.reject(new Error('빌드 실패')) }); assert.deepEqual([broken.code, broken.block[0].check], [2, '돌리지 못한 검사']);
+});
+
+test('앞뒤 비교: 묻는 것이 달라진 것과 조립 그림이 달라진 것도 알리고, 뼈대는 얼마나 달라졌는지 적는다', async () => {
+  const at = await mkdtemp(join(tmpdir(), 'madirig-compare-more-')), out = join(at, 'out'); await mkdir(out);
+  const row = (side: string, name: string): SmokeRow => ({ name, code: 5, status: 'review', codes: [], unseen: 0, seconds: 1, out: join(at, side, name) });
+  const make = async (side: string, name: string, asks: string[], color: string): Promise<void> => {
+    await put(join(at, side, name), { 'questions.json': JSON.stringify({ questions: asks.map(id => ({ id })) }), 'candidates/1/rig.json': '{"x":1}' });
+    await sharp({ create: { width: 8, height: 8, channels: 4, background: color } }).webp({ lossless: true }).toFile(join(at, side, name, 'candidates/1/poses.webp'));
+  };
+  await make('a', 'asks', ['view_0a1b2c3d', 'hair_0a1b2c3d'], '#ff0000'); await make('b', 'asks', ['view_9z8y7x6w', 'look_나9_0a1b2c3d'], '#ff0000');
+  await make('a', 'pose', [], '#ff0000'); await make('b', 'pose', [], '#0000ff');
+  const r = await compareRows(['asks', 'pose'].map(n => row('a', n)), ['asks', 'pose'].map(n => row('b', n)), out);
+  assert.deepEqual([r.code, r.asks, r.rigs], [2, [{ name: 'asks', gone: ['hair'], fresh: ['look_나9'] }], []], '그림의 지문만 달라진 질문은 같은 질문이다');
+  assert.deepEqual(r.poses.map(p => [p.name, p.changes[0].part]), [['pose', 'candidates/1/poses.webp']]); assert.equal(changes(r).length, 2);
+  assert.equal(rigDiff('{"b":[{"x":1,"n":"a"}]}', '{"b":[{"x":1.25,"n":"c"}]}'), '숫자 1곳, 가장 큰 차이 0.25 (b.0.x), 숫자가 아닌 값 1곳'); assert.equal(rigDiff(undefined, '{}'), '새로 생김');
+});
+
+test('앞뒤 비교: --drawn은 기계가 그린 그림을 두 코드에 똑같이 주고, 달라진 것이 있으면 2, 없으면 0으로 끝난다', async () => {
+  const main = await repo({ 'README.md': '# y\n' });
+  const same = await command(main, ['--drawn'], {}, 'compare'); assert.equal(same.code, 0, same.err || same.out); assert.match(same.out, /^달라진 것 없음 \(견준 곳: main\)\. 캐릭터 6개/);
+  await put(main, swap('src/core/grade.ts', '> 10', '> 20')); await commit(main, '기준');
+  const moved = await command(main, ['--drawn', '--base', 'main'], {}, 'compare'); assert.equal(moved.code, 2, moved.err); assert.match(moved.out, /달라진 캐릭터 6[\s\S]*- props: 판정 pass \d+ → review \d+/);
+  assert.equal((await command(main, [], {}, 'compare')).code, 1, '폴더도 --drawn도 없으면 돌리지 못한 것이다');
 });

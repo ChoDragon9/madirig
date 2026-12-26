@@ -36,7 +36,7 @@ export function instrument(text: string, id: number): { code: string; marks: Mar
 }
 
 /** 표시를 넣은 사본을 임시 폴더에 만들고, 테스트에 줄 환경 값과, 다 돈 뒤 lcov를 모으는 함수를 돌려준다. */
-export function startCover(root: string): { env: Record<string, string>; finish: () => string } {
+export function startCover(root: string): { env: Record<string, string>; finish: (any?: boolean) => string } {
   const dir = mkdtempSync(join(tmpdir(), 'madirig-cover-')), real = realpathSync(root), files: Record<string, Marked> = {};
   readdirSync(join(real, 'src'), { recursive: true, encoding: 'utf8' }).filter(p => p.endsWith('.ts')).sort().forEach((p, id) => {
     const { code, marks } = instrument(readFileSync(join(real, 'src', p), 'utf8'), id); writeFileSync(join(dir, `${id}.js`), code);
@@ -44,23 +44,23 @@ export function startCover(root: string): { env: Record<string, string>; finish:
   });
   writeFileSync(join(dir, 'files.json'), JSON.stringify(files));
   const hook = pathToFileURL(join(fileURLToPath(new URL('.', import.meta.url)), 'cover-hook.js')).href;
-  const finish = (): string => {
+  const finish = (any = false): string => {
     const hits = new Map<number, Set<number>>();
     for (const f of readdirSync(dir).filter(n => n.startsWith('hits-'))) for (const [id, marks] of JSON.parse(readFileSync(join(dir, f), 'utf8')) as Array<[number, string]>) { const s = hits.get(id) ?? new Set<number>(); hits.set(id, s); for (let i = marks.indexOf('1'); i >= 0; i = marks.indexOf('1', i + 1)) s.add(i); }
     rmSync(dir, { recursive: true, force: true });
-    return Object.values(files).filter(f => hits.has(f.id)).map(f => `SF:${f.path}\n${lineHits(f.marks, hits.get(f.id)!).map(([l, n]) => `DA:${l},${n}`).join('\n')}\nend_of_record\n`).join('');
+    return Object.values(files).filter(f => hits.has(f.id)).map(f => `SF:${f.path}\n${lineHits(f.marks, hits.get(f.id)!, any).map(([l, n]) => `DA:${l},${n}`).join('\n')}\nend_of_record\n`).join('');
   };
   return { env: { MADIRIG_COVER: dir, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${hook}`.trim() }, finish };
 }
 
 /** 줄마다 지나갔는지 (1 또는 0): 그 줄에서 시작하는 것이 모두 지나갔는지 (`if (x) return;`의 return이 안 돌았으면 0),
- * 시작하는 것이 없으면 그 줄을 감싼 가장 작은 것이 지나갔는지. */
-export function lineHits(marks: Mark[], hit: Set<number>): Array<[number, number]> {
+ * 시작하는 것이 없으면 그 줄을 감싼 가장 작은 것이 지나갔는지. any면 그 줄에서 시작하는 것 가운데 하나라도 지나갔는지. */
+export function lineHits(marks: Mark[], hit: Set<number>, any = false): Array<[number, number]> {
   const got = new Map<number, { size: number; hit: boolean }>();
   marks.forEach(([start, end], i) => {
     for (let l = start; l <= end; l++) {
       const size = l === start ? 0 : end - start, was = got.get(l);
-      if (!was || size < was.size) got.set(l, { size, hit: hit.has(i) }); else if (size === was.size) was.hit = size ? was.hit || hit.has(i) : was.hit && hit.has(i);
+      if (!was || size < was.size) got.set(l, { size, hit: hit.has(i) }); else if (size === was.size) was.hit = size || any ? was.hit || hit.has(i) : was.hit && hit.has(i);
     }
   });
   return [...got].sort((a, b) => a[0] - b[0]).map(([l, g]) => [l, g.hit ? 1 : 0]);

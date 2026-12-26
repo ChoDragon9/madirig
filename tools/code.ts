@@ -1,9 +1,9 @@
 // 검수 도구가 코드에서 읽는 것: 테스트 이름, 건너뛴 테스트, 기준값, 실행되는 줄. 타입스크립트의 읽개를 써서 글 안의 비슷한 글자에 속지 않는다.
 import ts from 'typescript';
 
-const parse = (text: string): ts.SourceFile => ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
-const lineOf = (f: ts.SourceFile, pos: number): number => f.getLineAndCharacterOfPosition(pos).line + 1;
-function walk(n: ts.Node, see: (n: ts.Node) => boolean | void): void { if (see(n) !== false) ts.forEachChild(n, c => walk(c, see)); }
+export const parse = (text: string): ts.SourceFile => ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
+export const lineOf = (f: ts.SourceFile, pos: number): number => f.getLineAndCharacterOfPosition(pos).line + 1;
+export function walk(n: ts.Node, see: (n: ts.Node) => boolean | void): void { if (see(n) !== false) ts.forEachChild(n, c => walk(c, see)); }
 
 /** 가장 작은 조각(낱말)들. 조각의 글은 그대로라, 여러 줄 글 안의 공백이 바뀐 것도 다른 것으로 본다. */
 function leaves(f: ts.SourceFile): ts.Node[] {
@@ -82,10 +82,16 @@ export function readTests(text: string): { tests: TestBlock[]; off: Array<{ line
 const COMPARE = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken]);
 /** 기준값으로 볼 만한 수가 아닌 것: 개수를 세고 차례를 가리키는 수와, 절반 (0..1의 0.5, 투명도의 128). */
 const PLAIN = new Set([0, 1, 2, 0.5, 128]);
-const SOURCED = /출처|근거|임시|잠정|기준표|source|basis|https?:/, KEY = /(?:\bsource|\bbasis|출처|근거)['"]?\s*:/;
+const PROVISIONAL = /임시|잠정/, SOURCED = /출처|근거|기준표|source|basis|https?:/, KEY = /(?:\bsource|\bbasis|출처|근거)['"]?\s*:/;
+
+/** 반 바퀴와 한 바퀴(각도를 고르게 펴는 데 쓴다), 색의 끝값. 합격선으로 고른 수가 아니다. */
+const TURN = new Set([180, 360, 255]);
+/** 셈에만 쓰는 상수(반올림, 차례, 기억의 크기)와, 합격선으로 이름 붙인 상수. */
+const NOT_LIMIT = /^(?:EPS|RANK|CACHE)/, LIMIT_NAME = /LIMIT|THRESH|TOLER|^MIN_|_MIN$/;
+const keyName = (p: ts.Node): string => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) ? p.name.text : '';
 
 /** 줄 번호(1부터)마다 그 줄의 주석 글. */
-function comments(f: ts.SourceFile): Map<number, string> {
+export function comments(f: ts.SourceFile): Map<number, string> {
   const text = f.text, got = new Map<number, string>(), seen = new Set<number>();
   for (const n of [...leaves(f), f.endOfFileToken]) for (const r of [...ts.getLeadingCommentRanges(text, n.pos) ?? [], ...ts.getTrailingCommentRanges(text, n.end) ?? []]) {
     if (seen.has(r.pos)) continue; seen.add(r.pos);
@@ -94,22 +100,27 @@ function comments(f: ts.SourceFile): Map<number, string> {
   return got;
 }
 
-export interface Limit { value: number; text: string; line: number; sourced: boolean }
+/** source는 가까운 주석이나 같은 묶음에 적힌 것: 출처, 임시라는 말, 없음. */
+export interface Limit { value: number; text: string; line: number; source: 'cited' | 'provisional' | 'none'; /** 이름이나 자리로 보아 합격을 가르는 값인가. 아니면(계산의 걸음, 세는 한도) 출처를 따져 묻지 않고 적기만 한다. */ judging: boolean }
+/** 문제 코드나 합격 여부를 정하는 코드. */
+export const DECIDES = /\b(?:pass|grade|verdict|blocking|provisional)\s*[:,}]|\bcode: ['"`][A-Z]/;
 /** 기준값으로 보이는 수: 견주는 수(x < 0.62)와, 파일 바깥쪽의 대문자 상수와 표 안의 수. 가까운 주석이나 같은 묶음에 출처나 임시라는 말이 있는지도 본다. */
 export function readLimits(text: string): Limit[] {
-  const f = parse(text), notes = comments(f), got: Limit[] = [];
+  const f = parse(text), notes = comments(f), got: Limit[] = [], decides = DECIDES.test(text);
   walk(f, n => {
     if (!ts.isNumericLiteral(n) || PLAIN.has(Number(n.text))) return;
     let top: ts.Node = n; while (ts.isPrefixUnaryExpression(top.parent)) top = top.parent;
     const p = top.parent;
+    // 반올림을 봐주는 아주 작은 값과, 끝이 없다는 뜻의 큰 값은 기준값이 아니다.
+    const size = Math.abs(Number(n.text)); if (size < 1e-3 || size >= 1e6 || TURN.has(size)) return;
     const compared = ts.isBinaryExpression(p) && COMPARE.has(p.operatorToken.kind) && !(ts.isForStatement(p.parent) && p.parent.condition === p);
     let owner: ts.Node = p; while (ts.isPropertyAssignment(owner) || ts.isObjectLiteralExpression(owner) || ts.isAsExpression(owner) || ts.isSatisfiesExpression(owner)) owner = owner.parent;
     const constant = ts.isVariableDeclaration(owner) && ts.isIdentifier(owner.name) && /^[A-Z][A-Z0-9_]+$/.test(owner.name.text) ? owner.name.text : null;
-    if (!compared && !constant) return;
+    if ((!compared && !constant) || (constant && NOT_LIMIT.test(constant)) || (compared && (size <= 4 && Number.isInteger(size) || /\.length$/.test((p.left === top ? p.right : p.left).getText())))) return;
     const line = lineOf(f, n.getStart()), group = ts.isPropertyAssignment(p) ? p.parent.getText() : p.getText();
     const g = ts.isPropertyAssignment(p) ? p.parent : p, near = Array.from({ length: lineOf(f, g.getEnd()) - lineOf(f, g.getStart()) + 1 }, (_, i) => lineOf(f, g.getStart()) + i);
     const said = [line - 3, line - 2, line - 1, line, line + 1, ...near].map(l => notes.get(l) ?? '').join('\n');
-    got.push({ value: Number(n.text), text: constant ? `${constant}: ${p.getText()}` : p.getText(), line, sourced: SOURCED.test(said) || KEY.test(group) });
+    got.push({ value: Number(n.text), text: constant ? `${constant}: ${p.getText()}` : p.getText(), line, source: PROVISIONAL.test(said) ? 'provisional' : SOURCED.test(said) || KEY.test(group) ? 'cited' : 'none', judging: (compared && decides) || LIMIT_NAME.test(constant!) || (!compared && keyName(p) === 'value') });
   });
   return got;
 }
@@ -125,16 +136,42 @@ export function runnable(text: string): Set<number> {
   return got;
 }
 
-const HANGUL = /[가-힣]/;
-/** 한글이 든 글(따옴표와 `로 적은 것)이 있는 줄. 안내 글을 바꾼 곳을 찾는 데 쓴다. */
-export function korean(text: string): Set<number> {
-  const f = parse(text), lines = text.split('\n'), got = new Set<number>();
-  walk(f, n => {
-    if (!(ts.isStringLiteralLike(n) || n.kind === ts.SyntaxKind.TemplateHead || n.kind === ts.SyntaxKind.TemplateMiddle || n.kind === ts.SyntaxKind.TemplateTail) || !HANGUL.test(n.getText(f))) return;
-    for (let l = lineOf(f, n.getStart(f)); l <= lineOf(f, n.getEnd()); l++) if (HANGUL.test(lines[l - 1])) got.add(l);
-  });
+/** 줄이 든 함수(이름이 있는 것) 가운데 가장 바깥쪽의 이름과 자리. 함수 밖의 줄은 그 선언의 이름. */
+export interface Block { name: string; start: number; end: number; text: string }
+export function blocks(text: string): Block[] {
+  const f = parse(text), got: Block[] = [];
+  const add = (name: string, n: ts.Node): void => { got.push({ name, start: lineOf(f, n.getStart(f)), end: lineOf(f, n.getEnd()), text: n.getText(f) }); };
+  for (const s of f.statements) {
+    if (ts.isImportDeclaration(s) || ts.isExportDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) continue;
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) add(d.name.getText(f), d);
+    else if (ts.isClassDeclaration(s)) for (const m of s.members) add(`${s.name?.text ?? ''}.${m.name?.getText(f) ?? 'constructor'}`, m);
+    else add(ts.isFunctionDeclaration(s) && s.name ? s.name.text : `${lineOf(f, s.getStart(f))}번째 줄`, s);
+  }
   return got;
 }
 
-/** 이 파일이 부르는 저장소 안의 파일들 (import에 적힌 그대로). */
-export const imports = (text: string): string[] => ts.preProcessFile(text).importedFiles.map(i => i.fileName).filter(n => n.startsWith('.'));
+/** 테스트 이름마다, 그 안에서 확인하는 글(assert…). 확인하는 도우미를 부르는지 모르면(이 파일 밖의 함수) unknown. */
+export function readAsserts(text: string): Array<{ label: string; start: number; end: number; asserts: string[]; unknown: boolean }> {
+  const f = parse(text), helpers = new Map<string, ts.Node>(), outside = new Set<string>();
+  for (const s of f.statements) {
+    if (ts.isFunctionDeclaration(s) && s.name) helpers.set(s.name.text, s);
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) helpers.set(d.name.text, d.initializer);
+    if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && /^\.\/helpers\//.test(s.moduleSpecifier.text) && s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings)) for (const e of s.importClause.namedBindings.elements) outside.add(e.name.text);
+  }
+  const look = (n: ts.Node, seen: Set<string>): { asserts: string[]; unknown: boolean } => {
+    const asserts: string[] = []; let unknown = false;
+    walk(n, c => {
+      if (ts.isCallExpression(c) && /^(assert|t\.assert)\b/.test(c.expression.getText(f))) { asserts.push(c.getText(f).replace(/\s+/g, ' ')); return false; }
+      if (!ts.isIdentifier(c) || (ts.isPropertyAccessExpression(c.parent) && c.parent.name === c)) return;
+      if (outside.has(c.text)) unknown = true;
+      const h = helpers.get(c.text); if (h && !seen.has(c.text) && !(c.pos >= h.pos && c.end <= h.end)) { seen.add(c.text); const r = look(h, seen); asserts.push(...r.asserts); unknown ||= r.unknown; }
+    });
+    return { asserts, unknown };
+  };
+  const lines: number[] = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') lines.push(i + 1);
+  return readTests(text).tests.map(t => {
+    const from = lines[t.start - 1], to = lines[t.end] ?? text.length; let node: ts.Node | undefined;
+    walk(f, n => { if (!node && ts.isCallExpression(n) && n.getStart(f) >= from && n.end <= to && lineOf(f, n.getStart(f)) === t.start) { node = n; return false; } });
+    return { label: t.label, start: t.start, end: t.end, ...(node ? look(node, new Set()) : { asserts: [], unknown: true }) };
+  });
+}

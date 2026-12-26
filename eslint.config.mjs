@@ -27,5 +27,6 @@ export default tseslint.config(
     },
   },
   // 테스트는 결과 JSON을 any로 읽어 견준다. 틀리면 견줌에서 떨어진다 (any 관련 지적 대부분).
-  { files: ['tests/**/*.ts'], rules: Object.fromEntries(ANY.map(r => [`@typescript-eslint/${r}`, 'off'])) },
+  // require-await: 약속을 돌려주는 가짜 함수를 적느라 나온 지적뿐이었다 (알림 13건 가운데 5건).
+  { files: ['tests/**/*.ts'], rules: Object.fromEntries([...ANY, 'require-await'].map(r => [`@typescript-eslint/${r}`, 'off'])) },
 );
