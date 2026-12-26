@@ -4,6 +4,7 @@ import { Lab, deltaE } from '../core/color.js';
 import { JointPick, xfAbout, xfInvert, Xf } from '../core/assemble.js';
 import { CheckLine, Grade, Limit, isProvisional } from '../core/verdict.js';
 import { COLOR_LIMIT, bareSkin, nearSkin, sideColor, skinDelta } from './seamcolor.js';
+import { scratch } from '../native/kernel.js';
 import { SEAM_LIMITS, HoleResult, StepResult, HOLE_SHORT_PX, MEASURE_ERROR_PX, holeMeter, measureStep } from './seam.js';
 
 export interface CheckItem {
@@ -114,40 +115,6 @@ function maskAt(piece: PartPiece, x: number, y: number): boolean {
   return px >= 0 && py >= 0 && px < piece.box.w && py < piece.box.h && piece.mask[py * piece.box.w + px] === 1;
 }
 
-/** 체스판 근사 거리 변환: 0인 픽셀까지의 거리 (src가 1인 곳에서만 값이 큼). */
-function distTo(zero: Uint8Array, n: number): Float32Array {
-  // zero[p] === 1 인 픽셀까지의 거리
-  const d = new Float32Array(n * n).fill(1e6);
-  const A = 1, B = 1.4142;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const p = y * n + x;
-    if (zero[p]) { d[p] = 0; continue; }
-    let v = d[p];
-    if (x > 0) v = Math.min(v, d[p - 1] + A);
-    if (y > 0) { v = Math.min(v, d[p - n] + A); if (x > 0) v = Math.min(v, d[p - n - 1] + B); if (x < n - 1) v = Math.min(v, d[p - n + 1] + B); }
-    d[p] = v;
-  }
-  for (let y = n - 1; y >= 0; y--) for (let x = n - 1; x >= 0; x--) {
-    const p = y * n + x;
-    let v = d[p];
-    if (x < n - 1) v = Math.min(v, d[p + 1] + A);
-    if (y < n - 1) { v = Math.min(v, d[p + n] + A); if (x < n - 1) v = Math.min(v, d[p + n + 1] + B); if (x > 0) v = Math.min(v, d[p + n - 1] + B); }
-    d[p] = v;
-  }
-  return d;
-}
-
-/** 반지름 rho로 닫기(팽창 후 침식)한 뒤 새로 채워진 픽셀. */
-function closingFill(mask: Uint8Array, n: number, rho: number): Uint8Array {
-  const d1 = distTo(mask, n);
-  const notDil = new Uint8Array(n * n);
-  for (let p = 0; p < n * n; p++) notDil[p] = d1[p] > rho ? 1 : 0;
-  const d2 = distTo(notDil, n);
-  const out = new Uint8Array(n * n);
-  for (let p = 0; p < n * n; p++) out[p] = (!mask[p] && d2[p] > rho) ? 1 : 0;
-  return out;
-}
-
 /** 검사 한 칸을 결과 한 줄로 바꾼다. */
 export function itemLine(it: CheckItem, where: string, about?: string, show?: string): CheckLine {
   const n = (v: number): string => (it.unit === 'ΔE' ? v.toFixed(1) : it.unit === '화면 px' ? `${v.toFixed(1)}px` : `${(v * 100).toFixed(1)}%`);
@@ -190,81 +157,19 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
   const n = Math.max(24, Math.ceil(half * 2 * res));
   const J: [number, number] = [inp.pick.parent[0] * inp.parentScale, inp.pick.parent[1] * inp.parentScale];
   const cx: Xf = xfAbout(inp.pick.child, J, inp.childScale, inp.childRot);
-  const toRest = (i: number): number => (i + 0.5) / res - half;
-  const rDisc = 0.45 * w, rEnd = 0.5 * w;
-
-  // 부모 마스크 (고정).
-  const P = new Uint8Array(n * n);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const rx = J[0] + toRest(x), ry = J[1] + toRest(y);
-    if (maskAt(inp.parent, rx / inp.parentScale, ry / inp.parentScale)) P[y * n + x] = 1;
-  }
-  const pxArea = 1 / (res * res);
-  let discN = 0, coverP = 0, coverC0 = 0;
-  const C = new Uint8Array(n * n), E = new Uint8Array(n * n);
-  const renderChild = (deg: number): void => {
-    const r = -deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const vx = toRest(x), vy = toRest(y);
-      const [sx, sy] = xfInvert(cx, J[0] + c * vx - s * vy, J[1] + s * vx + c * vy);
-      C[y * n + x] = maskAt(inp.child, sx, sy) ? 1 : 0;
-    }
-  };
-
-  const rho = Math.max(2, 0.18 * w * res);
-  const notchOwnP = inp.widths && !inp.skipContour ? closingFill(P, n, rho) : null;
-  let gapMax = 0, expMax = 0, contourMax = 0, worstAngle = 0, worst = -1;
-  for (const deg of sampleAngles(inp.range)) {
-    renderChild(deg);
-    const rr = deg * Math.PI / 180;
-    const dx = Math.cos(rr) * inp.childDir[0] - Math.sin(rr) * inp.childDir[1], dy = Math.sin(rr) * inp.childDir[0] + Math.cos(rr) * inp.childDir[1];
-    let gap = 0, exposed = 0, disc = 0, cP = 0, cC = 0;
-    E.fill(0);
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const vx = toRest(x), vy = toRest(y), p = y * n + x;
-      const d2 = vx * vx + vy * vy;
-      if (d2 <= rDisc * rDisc) {
-        disc++;
-        if (P[p]) cP++; if (C[p]) cC++;
-        if (!P[p] && !C[p]) gap++;
-      }
-      if (!inp.childInFront) {
-        // 자식이 뒤: 자식의 관절 너머 끝은 부모에 가려져야 한다.
-        if (C[p] && !P[p] && vx * dx + vy * dy < 0) E[p] = 1;
-      } else if (inp.parentDir) {
-        // 자식이 앞이고 부모가 여기서 끝남: 부모의 관절 너머 끝은 자식에 가려져야 한다.
-        if (P[p] && !C[p] && vx * inp.parentDir[0] + vy * inp.parentDir[1] < 0 && d2 > rEnd * rEnd * 0.25) E[p] = 1;
-      }
-    }
-    // 가장자리 한 줄은 뺀다: 외곽선의 번짐 때문에 생기는 한 픽셀 띠는 보이지 않고, 작은 그림에서 값을 흔든다.
-    for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) { const p = y * n + x; if (E[p] && E[p - 1] && E[p + 1] && E[p - n] && E[p + n]) exposed++; }
-    if (Math.abs(deg) < 1e-6) { discN = disc; coverP = cP; coverC0 = cC; }
-    const gapF = gap / Math.max(1, disc), expF = exposed * pxArea / (w * w);
-    let contour = 0;
-    if (inp.widths && notchOwnP) {
-      const U = new Uint8Array(n * n);
-      for (let p = 0; p < n * n; p++) U[p] = P[p] | C[p];
-      const fU = closingFill(U, n, rho), fC = closingFill(C, n, rho);
-      let area = 0;
-      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        const p = y * n + x;
-        if (!fU[p] || notchOwnP[p] || fC[p]) continue;
-        const vx = toRest(x), vy = toRest(y);
-        if (vx * vx + vy * vy <= w * w) area++;
-      }
-      contour = (area * pxArea) / (2 * rho / res) / w;
-    }
-    const bad = gapF / LIMITS.gap + expF / LIMITS.exposed + contour / LIMITS.contour;
-    if (bad > worst) { worst = bad; worstAngle = deg; }
-    gapMax = Math.max(gapMax, gapF); expMax = Math.max(expMax, expF); contourMax = Math.max(contourMax, contour);
-  }
+  // 각도마다 두 파츠를 놓고 재는 계산은 C++가 한다 (native/rigid.cpp).
+  const pa = inp.parent.box, ch = inp.child.box, k = scratch(), angles = sampleAngles(inp.range);
+  let at = 0;
+  k.own({}, () => {
+    const set = k.put(Float64Array.of(w, res, half, J[0], J[1], inp.parentScale, cx.s, cx.cos, cx.sin, cx.tx, cx.ty, pa.x, pa.y, pa.w, pa.h, ch.x, ch.y, ch.w, ch.h,
+      inp.childInFront ? 1 : 0, inp.childDir[0], inp.childDir[1], inp.parentDir ? 1 : 0, inp.parentDir?.[0] ?? 0, inp.parentDir?.[1] ?? 0, inp.widths && !inp.skipContour ? 1 : 0, LIMITS.gap, LIMITS.exposed, LIMITS.contour));
+    at = k.room(8);
+    k.call.rigid_scan(set, n, k.put(inp.parent.mask), k.put(inp.child.mask), k.put(Float64Array.from(angles)), angles.length, at);
+  });
+  const [gapMax, expMax, contourMax, worstAngle, discN, coverP, coverC0, inside] = k.doubles(at, 8);
   const cover = (1 - coverP / Math.max(1, discN)) + (1 - coverC0 / Math.max(1, discN));
   // 관절점이 두 파츠 가장자리에서 얼마나 안쪽인지.
-  renderChild(0);
-  const notP = new Uint8Array(n * n), notC = new Uint8Array(n * n);
-  for (let p = 0; p < n * n; p++) { notP[p] = P[p] ? 0 : 1; notC[p] = C[p] ? 0 : 1; }
-  const mid = Math.floor(n / 2) * n + Math.floor(n / 2);
-  const depth = Math.min(distTo(notP, n)[mid], distTo(notC, n)[mid]) / res / w;
+  const depth = inside / res / w;
 
   // 폭과 색.
   let widthV = 0, colorV = 0, colorSkipped = true, tone: number | undefined, parentSkin = false, parentDoubt = false;

@@ -1,15 +1,16 @@
 // npm test가 부르는 실행기. node --test와 같은 테스트를 모두 돌리되, 코어 수만큼 한꺼번에 돌리고 오래 걸리는 파일을 먼저 시작한다.
-//   node examples/test.mjs [테스트 폴더] [--shard=1/3] [--coverage=<파일>]
+//   node examples/test.mjs [테스트 폴더] [--shard=1/10] [--coverage=<파일>]
 // --shard는 파일을 몇 몫으로 나눠 한 몫만 돌린다 (GitHub에서 몫마다 다른 기계가 돌린다). 모든 몫을 합치면 모든 파일이다.
+// 몫마다 걸리는 시간이 비슷하도록, 오래 걸리는 파일부터 지금까지 가장 가벼운 몫에 넣는다. 시간은 test-times.json에 있다 (GitHub에서 잰 초).
 // --coverage는 같은 한 번의 실행에서, 지나간 줄을 lcov 파일로 남긴다 (npm run review:coverage가 읽는다).
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { run } from 'node:test';
 import { spec } from 'node:test/reporters';
 
-/** 오래 걸리는 파일 (오래 걸리는 차례). 늦게 시작하면 마지막에 혼자 돌아서 전체가 늘어난다. 목록에 없어도 빠지지 않는다. */
-const SLOW = ['run-gate', 'run', 'direction', 'run-direction', 'run-hands', 'run-names', 'run-scale', 'animate', 'run-size'];
+/** 파일마다 걸리는 초. 늦게 시작하면 마지막에 혼자 돌아서 전체가 늘어난다. 목록에 없는 파일은 5초로 치고, 빠지지 않는다. */
+const TIMES = JSON.parse(readFileSync(new URL('./test-times.json', import.meta.url), 'utf8'));
 
 const args = process.argv.slice(2);
 const fail = why => { console.error(why); process.exit(2); };
@@ -25,10 +26,11 @@ for (const a of args) {
   else folder = a;
 }
 const dir = resolve(folder ?? 'dist/tests');
-const rank = f => { const i = SLOW.indexOf(basename(f, '.test.js')); return i < 0 ? SLOW.length : i; };
-const files = readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.test.js')).map(f => join(dir, f))
-  .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1))
-  .filter((_, i) => i % shard.total === shard.index - 1);
+const seconds = f => TIMES[basename(f, '.test.js')] ?? 5;
+const all = readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.test.js')).map(f => join(dir, f)).sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : 1));
+const loads = Array.from({ length: shard.total }, () => ({ sum: 0, files: [] }));
+for (const f of all) { const l = loads.reduce((a, b) => (b.sum < a.sum ? b : a)); l.sum += seconds(f); l.files.push(f); }
+const { files } = loads[shard.index - 1];
 if (!files.length) fail(`${dir}에 돌릴 테스트 파일이 없어요.`);
 // 표시를 넣은 사본으로 돌린다. 테스트가 띄우는 명령들도 이 환경 값을 물려받는다.
 const cover = coverage && (await import('../dist/tools/cover.js')).startCover(process.cwd());

@@ -2,3 +2,4 @@
 *.png binary
 *.webp binary
 *.tflite binary
+*.hidden binary
