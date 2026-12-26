@@ -87,7 +87,7 @@ test('표2 감은 눈: 뜬 눈이나 눈동자가 켜진 채면 오류, 흰자�
   // 머리 그림에 눈이 박혀 있어 감은 눈 밑으로 비친다.
   caught(await closed({ head: EYE, parts: { eye_open: EYE }, faces: { blink: { eye_open: LID } } }), '표2', 'warn');
   // 머리를 통째로 그린 표정은 똑같은 그림만 가려낸다.
-  caught(await closed({ head: EYE, faces: { blink: () => undefined } }), '표2', 'error', /똑같아/); skipped(await closed({ head: EYE, faces: { blink: LID } }), '표2', /함께 그려져/);
+  caught(await closed({ head: EYE, faces: { blink: () => undefined } }), '표2', 'error', /똑같아/); caught(await closed({ head: EYE, faces: { blink: LID } }), '표2', 'ask', /함께 그려져/);
   skipped(run(await simple(), say([])), '표2', /감지 않는/); assert.equal(FACE_LIMITS.eyeLeft.value, 1); assert.ok(!('source' in FACE_LIMITS.eyeLeft));
 });
 
@@ -199,7 +199,7 @@ test('표14 표정을 바꿀 때 튐: 감은 눈이나 머리가 옆으로 6px �
 
 test('기준: 출처 없는 숫자는 임시로 남고 오류를 내지 않으며, 오류는 표1과 표2뿐이다', () => {
   assert.deepEqual(IDS.filter(id => FACE_RULES[id as keyof typeof FACE_RULES].grade === 'error'), ['표1', '표2']);
-  assert.deepEqual(Object.entries(FACE_LIMITS).filter(([, l]) => !('source' in l)).map(([k]) => k), ['eyeLeft', 'eyeLike', 'pupilOut', 'blinkSame', 'mouthOut', 'mouthClosed', 'lipTime', 'moodShift', 'faceJump']);
+  assert.deepEqual(Object.entries(FACE_LIMITS).filter(([, l]) => !('source' in l)).map(([k]) => k), ['eyeLeft', 'eyeLike', 'eyeRest', 'pupilOut', 'blinkSame', 'mouthOut', 'mouthClosed', 'lipTime', 'mouthMissing', 'moodShift', 'faceJump']);
 });
 
 test('형식: 소리 시간표와 얼굴 파츠 설정의 잘못을 짚는다', async () => {
@@ -219,4 +219,29 @@ test('animate: 얼굴 파츠와 감은 눈을 넣어 끝까지 돌리면 표2를
   const go = async (setup: string, out: string): Promise<{ code: number; line: CheckLine }> => { const code = await quiet(() => main(['animate', at, '--setup', setup, '--only', 'idle', '--no-preview', '--height', '128', '--out', out])); const r = JSON.parse(await readFile(join(out, 'motion-report.json'), 'utf8')) as { motions: MotionReport[] }; return { code, line: r.motions[0].checks.find(c => c.id === '표2')! }; };
   const f = join(at, 's.json'); await writeFile(f, JSON.stringify({ faces: { blink: { eye_white: 'lid.png', pupil: null } } })); const one = await go(f, join(at, '../a')); assert.equal(one.line.pass, true, one.line.text); assert.ok(!one.line.skipped); assert.deepEqual((await go(join(at, '../a/setup.json'), join(at, '../b'))).line, one.line);
   await writeFile(f, JSON.stringify({ faces: { blink: { eye_white: 'lid.png' } } })); const bad = await go(f, join(at, '../c')); assert.equal(bad.line.grade, 'error'); assert.equal(bad.code, 2);
+});
+
+test('표2 감은 눈: 옮기거나 줄여 그린 뜬 눈은 묻고, 감은 선과 눈꺼풀과 작은 점 눈은 통과한다', async () => {
+  const near = (c: RGBA): RGBA => [c[0] - 5, c[1] - 5, c[2] - 5, 255], eye = (dy: number, s: number): Draw => all(dot(15, dy, 10 * s, near(INK)), dot(15, dy, 8 * s, near(WHITE)), dot(15, dy, 4 * s, near(BLUE)));
+  const closed = async (blink: Draw, open: Draw = EYE): Promise<MotionReport> => run(await kit({ parts: { eye_open: open }, faces: { blink: { eye_open: blink } } }), say(nap));
+  for (const b of [eye(4, 1), eye(8, 1), eye(0, 0.8), eye(0, 0.6)]) { const r = await closed(b); caught(r, '표2', 'ask', /안쪽의 색.*임시/); assert.notEqual(r.result, 'fail'); }
+  const h = (await puppet()).images.get('head')!, i = (Math.floor(h.w / 2) * h.w + Math.floor(h.w / 2)) * 4, skin = [...h.data.slice(i, i + 4)] as RGBA;
+  fine(await closed(LID), '표2'); fine(await closed(bar(6, 3, 24, 3, 5)), '표2'); fine(await closed(all(dot(15, 0, 10, [200, 130, 170, 255]), LID)), '표2'); fine(await closed(all(dot(15, 0, 10, skin), LID)), '표2');
+  fine(await closed(bar(12, 0, 18, 0, 2), dot(15, 0, 3, INK)), '표2');
+});
+
+test('표2 감은 눈: 머리를 통째로 그린 표정은 점 하나만 달라도 재지 않고 넘기지 않고 묻는다', async () => {
+  const tint: Draw = g => { for (let i = 0; i < g.data.length; i += 4) g.data[i] = Math.max(0, g.data[i] - 6); };
+  caught(run(await kit({ head: EYE, faces: { blink: all(tint, dot(-20, 20, 1, INK)) } }), say(nap)), '표2', 'ask', /머리 그림/);
+});
+
+test('표11 소리와 입: 절반 넘는 소리에 맞는 입 모양이 없으면 묻고, 하나쯤 빠진 것은 통과한다', async () => {
+  const k = await speaker(), sound: Array<[number, string]> = [[10, 'C'], [20, 'D'], [30, 'B'], [40, 'C'], [50, 'E']], go = (l: Array<[number, string]>): MotionReport => talk(k, l, { voice: sound });
+  const wrong = go([[10, 'C'], [20, 'F'], [30, 'F'], [40, 'F'], [50, 'F']]), c = caught(wrong, '표11', 'ask', /5곳 가운데 4곳은 맞는 입 모양이 없음/); assert.equal(c.where, 'D 20프레임'); assert.ok(lines(wrong, '표11').every(q => !/함께 나옴/.test(q.text)));
+  fine(go([[10, 'C'], [30, 'B'], [40, 'C'], [50, 'E']]), '표11');
+});
+
+test('표11 소리와 입: 같은 소리가 되풀이되면 시각이 가까운 것끼리 짝짓는다', async () => {
+  assert.deepEqual(pairUp(['D', 'B', 'D'], ['D'], i => [10, 0, 0][i]), [[2, 0]]);
+  const k = await speaker(); fine(talk(k, [[5, 'A'], [24, 'D'], [40, 'C'], [50, 'A']], { voice: [[5, 'A'], [14, 'D'], [20, 'B'], [24, 'D'], [40, 'C'], [50, 'A']] }), '표11');
 });

@@ -326,3 +326,28 @@ test('quad 명령: 합격 0, 불합격 2, 확인 필요 5, 판정 못 함 6, 잘
   const broken = await cli('quad', await put('broken.json', { format: 'x' })); assert.equal(broken.code, 1); assert.ok(broken.json.problems.length > 3);
   for (const a of [['quad'], ['quad', join(dir, 'none.json')], ['quad', await put('text.json', '{')], ['quad', look, look], ['quad', look, '--answer', 'x'], ['quad', look, '--answers']]) assert.equal((await cli(...a)).code, 1, a.join(' '));
 });
+
+test('걸린 것 모두 보이기: 걸음마다 값만 조금씩 다른 미끄러짐은 다리마다 한 번 묻고, 곳마다의 값을 적는다', () => {
+  const slip = edit(motion({ cycles: 4 }), m => { for (const l of LEGS) m.legs[l]!.foot = m.legs[l]!.foot.map((p, f) => [p[0] * (1.09 + 0.02 * Math.floor(f / 24)), p[1]]); }), got10 = open(slip, '네10');
+  assert.equal(got10.length, 4, got10.map(l => l.text).join('\n')); for (const l of got10) assert.match(l.text, /걸린 곳 \d+: .*%.* \/ .*%/);
+  const ok = Object.fromEntries(got10.map(l => [lookId(l), 'ok'])), worse = edit(slip, m => { m.legs.near_hind!.foot = m.legs.near_hind!.foot.map((p, f) => (f < 24 ? [p[0] * 1.01, p[1]] : p)); });
+  assert.equal(open(worse, '네10', ok).length, 1, '글에 적힌 가장 나쁜 값이 그대로여도 다른 걸음이 달라지면 다시 묻는다');
+});
+test('걸린 것 모두 보이기: 적힌 가장 나쁜 값이 그대로여도 다른 걸린 프레임이 더 나빠지면 다시 묻는다', () => {
+  const bend = (deg6: number, deg12: number): QuadMotion => edit(motion(), m => { const g = m.legs.near_hind!; for (const [f, d] of [[6, deg6], [12, deg12]] as const) { const h = g.joints.knee![f], c = g.joints.hock![f], old = g.foot[f], len = Math.hypot(old[0] - c[0], old[1] - c[1]), dir = Math.atan2(c[0] - h[0], c[1] - h[1]); g.foot[f] = [c[0] + len * Math.sin(dir - d * rad), c[1] + len * Math.cos(dir - d * rad)]; } });
+  const a = bend(60, 30), b = bend(60, 55), first = open(a, '네3'); assert.ok(first.length, '비절이 뒤로 꺾여야 한다'); const ok = Object.fromEntries(first.map(l => [lookId(l), 'ok']));
+  assert.equal(open(a, '네3', ok).length, 0); assert.equal(open(b, '네3', ok).length, first.length);
+  const sink = (second: number): QuadMotion => edit(motion({ guess: true }), m => { m.legs.near_hind!.foot[3] = [m.legs.near_hind!.foot[3][0], 20]; m.legs.near_hind!.foot[6] = [m.legs.near_hind!.foot[6][0], second]; }), s = open(sink(2), '네15'); assert.ok(s.length);
+  assert.equal(open(sink(19), '네15', Object.fromEntries(s.map(l => [lookId(l), 'ok']))).length, s.length);
+});
+test('네3 안내 글: 뒤를 가리켜야 한다고 바른 조사를 쓴다', () => {
+  const t = all(flipJoint(motion(), 'near_fore', 'shoulder', 'elbow', 'carpus', f => f === 9), '네3'); assert.match(t, /뒤를 가리켜야/); assert.doesNotMatch(t, /뒤을/);
+});
+test('네13 말의 무릎과 비절: 여러 걸음 가운데 한 걸음에서만 한 관절이 멈춰도 경고한다', () => {
+  const g = (share: (f: number) => number): QuadMotion => edit(motion({ species: 'horse', cycles: 3 }), m => {
+    const leg = m.legs.near_hind!, hip = leg.joints.hip!, ks: Point[] = [], hs: Point[] = [], fs: Point[] = [];
+    for (let f = 0; f < m.frames; f++) { const t = 25 + 10 * (1 - Math.cos(2 * Math.PI * f / 24)), a = 45 + (t - 45) * share(f), k = add(hip[f], 22, 0), h = add(k, 22, -a); ks.push(k); hs.push(h); fs.push(add(h, 18, -a + t)); }
+    leg.joints.knee = ks; leg.joints.hock = hs; leg.foot = fs;
+  });
+  assert.equal(got(g(() => 1), '네13'), 'pass'); assert.equal(got(g(f => (f >= 24 && f < 48 ? 0.02 : 1)), '네13'), 'warn');
+});

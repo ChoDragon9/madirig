@@ -311,7 +311,7 @@ test('차4와 답: 그림을 보고 답하지 않으면 합격이 아니다. 오
 });
 
 test('기준표: 모든 검사와 기준에 설명이 있고, 출처 없는 기준은 불합격을 내지 않는다. 값은 여기 못 박는다', () => {
-  const keys = Object.entries(L) as Array<[string, MotionLimit]>; for (const [k, v] of keys) { assert.ok(v.about && v.unit && v.rule && RULE_IDS.includes(v.rule), k); if (MOTION_RULES[v.rule!].grade === 'error' && !['atlas', 'fold', 'eyeLeft', /* 표2에서 묻기만 한다 */ 'eyeLike', /* 천2와 천3에서 경고만 가른다 */ 'clothCalm', 'clothRate'].includes(k)) assert.ok(v.source && v.source.length > 10, `${k}는 불합격을 가르니 출처가 있어야 한다`); }
+  const keys = Object.entries(L) as Array<[string, MotionLimit]>; for (const [k, v] of keys) { assert.ok(v.about && v.unit && v.rule && RULE_IDS.includes(v.rule), k); if (MOTION_RULES[v.rule!].grade === 'error' && !['atlas', 'fold', 'eyeLeft', /* 표2에서 묻기만 한다 */ 'eyeLike', 'eyeRest', /* 천2와 천3에서 경고만 가른다 */ 'clothCalm', 'clothRate'].includes(k)) assert.ok(v.source && v.source.length > 10, `${k}는 불합격을 가르니 출처가 있어야 한다`); }
   for (const [k, v] of Object.entries(MOTION_MEASURES) as Array<[string, MotionLimit]>) assert.ok(v.about && v.unit, k); assert.deepEqual(RULE_IDS.filter(id => MOTION_RULES[id].grade === 'error'), ['마4', '바3', '사4', '다9', '라2', '자1', '표1', '표2', '천1', '천2', '천3', '천11']);
   // 차례 7의 기준은 영역마다의 테스트 파일(motion-later-act 등)에서 못 박는다.
   const later = { ...ACT2_LIMITS }; assert.deepEqual(Object.fromEntries(keys.filter(([k]) => !(k in later)).map(([k, v]) => [k, +v.value.toFixed(6)])), {
@@ -319,7 +319,7 @@ test('기준표: 모든 검사와 기준에 설명이 있고, 출처 없는 기�
     flight: 0.06, armPhase: 90, slowWarn: 0.016, fastWarn: 0.028, slowBad: 0.029, fastBad: 0.115, soleGap: 0.003, soleSink: 0.003, floor: 0.02, floorSoft: 0.12, thighWalk: 60, thighRun: 90, bob: 0.01, uneven: 0.13, slideSpeed: 0.118, slideTotal: 0.0124, fixSlide: 0.12, fixHeight: 0.04, fixSlow: 0.65, fixFast: 1.15, foldBody: 0, fold: 0.02, lean: 0, float: 0.01, floatTime: 0.2, lieGap: 0.003,
     lengthWarn: 0.027, stretchBad: 0.069, shrinkBad: 0.197, jump: 30, jumpFast: 45, snap: 60, snapArm: 120, snapMove: 0.2, seam: 1.5, groundShift: 1, comeBack: 0.05, windup: 0.03, face: 0.3, grip: 1,
     ankleStraightLoaded: 40, ankleStraightUp: 30, duty: 0.5, stanceKnee: 50, froude: 0.5, froudeBig: 1, trunkWalk: 15, trunkRun: 25, headSwing: 20, arcNoise: 0.01, arcWindow: 0.1, gravityLow: 9, gravityHigh: 12.7, landKnee: 27, landDrop: 0.129, landTime: 0.5, landTogether: 0.1,
-    eyeLeft: 1, eyeLike: 0.5, pupilOut: 1, blinkLong: 0.367, closeOpen: 1, blinkRate: 36, blinkSame: 1, mouthOut: 2, mouthSet: 6, mouthClosed: 1, lipHold: 2, lipTime: 0.083, soundFirst: 0.09, mouthFirst: 0.185, flap: 7, moodShift: 1, faceJump: 1,
+    eyeLeft: 1, eyeLike: 0.5, eyeRest: 0.1, mouthMissing: 0.5, pupilOut: 1, blinkLong: 0.367, closeOpen: 1, blinkRate: 36, blinkSame: 1, mouthOut: 2, mouthSet: 6, mouthClosed: 1, lipHold: 2, lipTime: 0.083, soundFirst: 0.09, mouthFirst: 0.185, flap: 7, moodShift: 1, faceJump: 1,
     clothFinite: 0, clothStable: 1, clothCalm: 0.98, clothSame: 0, clothRate: 1, clothSeam: 1, clothStart: 1, clothRoot: 1, clothStretch: 1.1, clothStretchNote: 1.01, clothInside: 1, clothLead: 1, clothSlow: 2, clothFast: 0.5, clothChain: 0, clothCross: 0,
   });
 });

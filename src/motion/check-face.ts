@@ -48,16 +48,19 @@ function checkClosed(m: FaceModel, shown: string[], out: Lines): void {
   if (r.skip) out.note('표2', `재지 않음: ${r.skip}`); else if (r.wrong) out.put('표2', false, 'error', 1, r.wrong, [], 'blink'); else if (r.near) out.put('표2', false, 'ask', 1, r.near, [], 'blink');
   // 남은 두께는 뜬 눈 파츠만 세므로, 갈아 끼운 그림이 색만 바꾼 뜬 눈인지는 따로 묻는다. 출처가 없는 기준이라 떨어뜨리지 않는다.
   else if (r.left! <= L.eyeLeft.value && r.like! > L.eyeLike.value) out.put('표2', false, 'ask', r.like!, `감은 눈 그림에서 뜬 눈이 있던 자리의 ${pct(r.like!, 0)}가 살색보다 뜬 눈의 색에 가까움. 눈이 정말 감겼는지 그림을 보고 답해 주세요`, ['eyeLike'], `blink ${r.likeAt}`);
+  // 자리를 옮기거나 줄여 그린 뜬 눈은 같은 자리를 견주는 값으로는 잡히지 않는다. 뜬 눈 안쪽의 색이 감은 눈 그림에 남았는지 본다.
+  else if (r.left! <= L.eyeLeft.value && r.rest! > L.eyeRest.value) out.put('표2', false, 'ask', r.rest!, `감은 눈 그림에 뜬 눈 안쪽의 색이 남아 있음 (뜬 눈 넓이의 ${pct(r.rest!, 0)}). 뜬 눈을 옮기거나 줄여 그린 것이 아닌지 그림을 보고 답해 주세요`, ['eyeRest'], `blink ${r.restAt}`);
   else out.put('표2', r.left! <= L.eyeLeft.value, 'warn', r.left!, `감은 눈 둘레에 뜬 눈이 ${r.left!.toFixed(1)}px 두께로 남음`, ['eyeLeft'], r.left! > L.eyeLeft.value ? `blink ${r.where}` : '');
 }
-function closedEyes(m: FaceModel): { skip?: string; wrong?: string; near?: string; left?: number; where?: string; /** 뜬 눈이 있던 칸 가운데 감은 뒤에도 살색보다 뜬 눈의 색에 가까운 몫 (눈마다 재어 큰 쪽). */ like?: number; likeAt?: string } {
+function closedEyes(m: FaceModel): { skip?: string; wrong?: string; near?: string; left?: number; where?: string; /** 뜬 눈이 있던 칸 가운데 감은 뒤에도 살색보다 뜬 눈의 색에 가까운 몫 (눈마다 재어 큰 쪽). */ like?: number; likeAt?: string; /** 뜬 눈 안쪽의 색이 감은 눈 그림 어디에든 남은 넓이 (뜬 눈에 견준 몫). */ rest?: number; restAt?: string } {
   const closed = shownLayers(m, 'blink'), open = base(m, 'eye', 'white', 'pupil');
   if (!open.length) {
     // 머리를 통째로 그린 표정: 눈이 어디인지 모르므로, 뜬 얼굴과 똑같은 그림인지만 본다.
     const a = base(m, 'head')[0], b = closed.find(l => l.role === 'head' && l.face); if (!a || !b) return { skip: '눈을 따로 나눈 파츠(eye_open)가 없음' };
-    const g = gridOver([a.box!, b.box!], m.px), p = paint(a, g), q = paint(b, g), alike = (gap: number): boolean => p.every((c, i) => (c < 0) === (q[i] < 0) && (c < 0 || colorGap(c, q[i]) < gap));
-    if (alike(1)) return { wrong: '감은 눈(blink) 그림이 기본 머리 그림과 똑같아 눈이 뜬 채임' };
-    return alike(SAME) ? { near: '감은 눈(blink) 그림이 기본 머리 그림과 색만 조금 다름. 눈이 정말 감겼는지 그림을 보고 답해 주세요' } : { skip: '눈이 머리 그림에 함께 그려져 있어 남은 눈알을 가를 수 없음' };
+    const g = gridOver([a.box!, b.box!], m.px), p = paint(a, g), q = paint(b, g);
+    if (p.every((c, i) => (c < 0) === (q[i] < 0) && (c < 0 || colorGap(c, q[i]) < 1))) return { wrong: '감은 눈(blink) 그림이 기본 머리 그림과 똑같아 눈이 뜬 채임' };
+    // 점 하나나 입만 달라도 같은 그림이 아니게 되므로, 눈을 가를 수 없는 그림은 모두 보고 답하게 한다.
+    return { near: '눈이 머리 그림에 함께 그려져 있어 남은 눈알을 잴 수 없음. 감은 눈(blink) 그림에서 눈이 정말 감겼는지 보고 답해 주세요' };
   }
   const lids = closed.filter(l => l.face === 'blink' && ['eye', 'white', 'pupil'].includes(l.role)), on = closed.filter(l => !l.face && open.includes(l)), g = gridOver(open.map(l => l.box!), m.px, 6), was = open.map(l => paint(l, g));
   const same = lids.find(l => { const o = open.find(q => q.slot === l.slot); if (!o) return false; const a = paint(l, g), b = was[open.indexOf(o)]; return a.every((c, i) => (c < 0) === (b[i] < 0) && (c < 0 || colorGap(c, b[i]) < 1)); });
@@ -67,7 +70,7 @@ function closedEyes(m: FaceModel): { skip?: string; wrong?: string; near?: strin
   if (lit.length) return { wrong: `눈을 감은 동안에도 뜬 눈 그림이 켜져 있음: ${lit.map(l => l.name).join(', ')}` };
   // 눈 둘레의 살색. 뜬 눈 그림에 든 눈꺼풀의 살색은 남은 눈알로 세지 않는다.
   const all = stack(shownLayers(m, ''), g), now = stack(closed, g), eye = new Uint8Array(g.w * g.h); was.forEach(c => c.forEach((v, i) => { if (v >= 0) eye[i] = 1; }));
-  let best = { left: 0, where: '', like: 0, likeAt: '' };
+  let best = { left: 0, where: '', like: 0, likeAt: '', rest: 0, restAt: '' };
   for (const side of [...new Set(open.map(l => l.side))]) {
     const mine = new Uint8Array(g.w * g.h); open.forEach((l, k) => { if (l.side === side) was[k].forEach((v, i) => { if (v >= 0) mine[i] = 1; }); });
     const skin = around(g, mine, eye, all.color), left = new Uint8Array(g.w * g.h), name = side ? `${side.slice(1)} 눈` : '눈'; let ball = 0, still = 0;
@@ -76,8 +79,19 @@ function closedEyes(m: FaceModel): { skip?: string; wrong?: string; near?: strin
       const gap = colorGap(now.color[i], all.color[i]); if (gap < colorGap(now.color[i], skin)) still++; if (gap < SAME && !lids.includes(closed[now.top[i]])) left[i] = 1;
     }
     const t = thickness(g, left), like = ball ? still / ball : 0; if (t > best.left) best = { ...best, left: t, where: name }; if (like > best.like) best = { ...best, like, likeAt: name };
+    const rest = leftover(open.filter(l => l.side === side), lids.filter(l => l.side === side || !l.side), m.px, skin); if (rest > best.rest) best = { ...best, rest, restAt: name };
   }
   return best;
+}
+/** 뜬 눈 안쪽(가장자리에서 3px 넘게 들어간 곳)의 색이 감은 눈 그림에 남은 넓이. 뜬 눈의 살색이 아닌 넓이에 견준다. 가장자리의 선 색은 속눈썹에도 쓰이므로 뺀다. 살색과의 차이 60은 위의 남은 눈 재기와 같은 임시 값. */
+function leftover(open: Layer[], lids: Layer[], px: number, skin: number): number {
+  const boxes = [...open, ...lids].flatMap(l => (l.box ? [l.box] : [])); if (!lids.length || !boxes.length) return 0;
+  const g = gridOver(boxes, px, 2), was = stack(open, g).color, now = stack(lids, g).color, deep = (i: number, r: number): boolean => { const x = i % g.w, y = (i - x) / g.w; if (x < r || y < r || x >= g.w - r || y >= g.h - r) return false; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (was[i + dy * g.w + dx] < 0) return false; return true; };
+  const line: number[] = [], inner: number[] = []; let ball = 0;
+  const keep = (into: number[], c: number): void => { if (!into.some(q => colorGap(q, c) < SAME / 2)) into.push(c); };
+  was.forEach((c, i) => { if (c < 0 || colorGap(c, skin) <= 60) return; ball++; if (!deep(i, CELLS)) keep(line, c); else if (deep(i, CELLS * 3)) keep(inner, c); });
+  const own = inner.filter(c => !line.some(q => colorGap(c, q) < SAME)); if (!ball || !own.length) return 0;
+  let n = 0; now.forEach(c => { if (c >= 0 && colorGap(c, skin) > SAME && own.some(q => colorGap(c, q) < SAME)) n++; }); return n / ball;
 }
 /** 눈 바로 바깥 둘레에서 가장 흔한 색 (채널마다 가운데 값). */
 function around(g: Grid, mine: Uint8Array, eye: Uint8Array, color: Int32Array): number {
@@ -161,9 +175,12 @@ function checkMouthSet(cx: CheckContext, m: FaceModel, clip: RigClip, shown: str
 }
 
 /** 두 줄을 차례를 지키며 가장 많이 짝짓는다. */
-export function pairUp(a: string[], b: string[]): Array<[number, number]> {
-  const n = b.length + 1, t = new Int32Array((a.length + 1) * n); for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) t[i * n + j] = a[i] === b[j] ? t[(i + 1) * n + j + 1] + 1 : Math.max(t[(i + 1) * n + j], t[i * n + j + 1]);
-  const out: Array<[number, number]> = []; for (let i = 0, j = 0; i < a.length && j < b.length;) if (a[i] === b[j]) out.push([i++, j++]); else if (t[(i + 1) * n + j] >= t[i * n + j + 1]) i++; else j++; return out;
+export function pairUp(a: string[], b: string[], apart: (i: number, j: number) => number = () => 0): Array<[number, number]> {
+  // 짝이 가장 많은 것을 고르고, 같으면 시각 차이의 합이 가장 작은 것을 고른다 (같은 소리가 되풀이될 때 먼 것과 짝짓지 않게).
+  // ONE은 짝 하나의 무게다. 시각 차이의 합보다 크기만 하면 되고 기준값이 아니다 (출처가 필요 없음).
+  const ONE = 1e9, n = b.length + 1, t = new Float64Array((a.length + 1) * n), take = (i: number, j: number): number => (a[i] === b[j] ? t[(i + 1) * n + j + 1] + ONE - apart(i, j) : -1);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) t[i * n + j] = Math.max(take(i, j), t[(i + 1) * n + j], t[i * n + j + 1]);
+  const out: Array<[number, number]> = []; for (let i = 0, j = 0; i < a.length && j < b.length;) if (a[i] === b[j] && take(i, j) === t[i * n + j]) out.push([i++, j++]); else if (t[(i + 1) * n + j] >= t[i * n + j + 1]) i++; else j++; return out;
 }
 /** 표10~표12: 닫는 소리, 소리와 입의 시각, 입 떨림. */
 function checkVoice(cx: CheckContext, m: FaceModel, clip: RigClip, spans: Span[], out: Lines): void {
@@ -181,11 +198,14 @@ function checkVoice(cx: CheckContext, m: FaceModel, clip: RigClip, spans: Span[]
       out.put('표10', !bad.length, 'warn', w.n, bad.length ? `입을 닫는 소리 ${hold.length}개 가운데 ${bad.length}개에서 ${w.n ? `닫힌 입이 ${w.n}프레임뿐임` : '입을 닫지 않음'}` : `입을 닫는 소리 ${hold.length}개에서 모두 입을 닫음. 가장 짧은 것 ${w.n}프레임`, ['lipHold'], bad.length ? `${w.s} ${w.f}프레임` : '');
       if (!bad.length && brief) out.note('표10', `가장 짧은 닫힌 입이 ${ms(w.n / clip.fps)}로 24fps의 두 프레임(83ms, 임시)보다 짧음`, w.n / clip.fps, false, `${w.s} ${w.f}프레임`);
     }
-    const lips = spans.map(s => ({ f: s.from, k: letter(s.face) })).filter(s => s.k).map(s => ({ ...s, k: two && !shut(s.k) ? 'D' : s.k })), slim = <T extends { k: string }>(v: T[]): T[] => v.filter((q, i) => !i || v[i - 1].k !== q.k), a = slim(voice), b = slim(lips), pairs = pairUp(a.map(q => q.k), b.map(q => q.k));
+    const lips = spans.map(s => ({ f: s.from, k: letter(s.face) })).filter(s => s.k).map(s => ({ ...s, k: two && !shut(s.k) ? 'D' : s.k })), slim = <T extends { k: string }>(v: T[]): T[] => v.filter((q, i) => !i || v[i - 1].k !== q.k), a = slim(voice), b = slim(lips), pairs = pairUp(a.map(q => q.k), b.map(q => q.k), (i, j) => Math.abs(b[j].f - a[i].f));
+    // 짝이 없는 소리는 시각을 잴 수 없어 가운데 값에 들지 않는다. 틀린 입 모양이 늦은 것보다 나쁜데 말없이 지나가지 않게, 절반이 넘으면 묻는다. 쉬는 X는 세지 않는다.
+    const said = a.map((q, i) => ({ q, i })).filter(x => x.q.k !== 'X'), lost = said.filter(x => !pairs.some(([i]) => i === x.i)), many = lost.length > 0 && lost.length >= said.length * L.mouthMissing.value;
     if (!pairs.length) out.note('표11', '재지 못함: 소리 시간표와 짝이 맞는 입 모양이 하나도 없음');
     else {
+      if (many) out.put('표11', false, 'ask', lost.length, `소리 ${said.length}곳 가운데 ${lost.length}곳은 맞는 입 모양이 없음. 첫 곳은 ${lost[0].q.s} ${lost[0].q.f}프레임. 그 대목에서 입이 소리와 맞는지 보고 답해 주세요`, ['mouthMissing'], `${lost[0].q.s} ${lost[0].q.f}프레임`);
       const d = pairs.map(([i, j]) => (b[j].f - a[i].f) / clip.fps).sort((x, y) => x - y), mid = (d[(d.length - 1) >> 1] + d[d.length >> 1]) / 2, late = mid > 0, off = Math.abs(mid) > L[late ? 'soundFirst' : 'mouthFirst'].value + 1e-6;
-      out.put('표11', !off, 'warn', Math.abs(mid), `${Math.abs(mid) < 5e-4 ? '소리와 입이 함께 나옴' : `${late ? '소리가 입보다' : '입이 소리보다'} ${ms(Math.abs(mid))} 먼저 나옴`} (짝지은 ${pairs.length}곳의 가운데 값, 소리는 모두 ${a.length}곳)`, off ? [late ? 'soundFirst' : 'mouthFirst'] : ['soundFirst', 'mouthFirst'], off ? '대사 전체' : '');
+      if (off || !many) out.put('표11', !off, 'warn', Math.abs(mid), `${Math.abs(mid) < 5e-4 ? '소리와 입이 함께 나옴' : `${late ? '소리가 입보다' : '입이 소리보다'} ${ms(Math.abs(mid))} 먼저 나옴`} (짝지은 ${pairs.length}곳의 가운데 값, 소리는 모두 ${a.length}곳)`, off ? [late ? 'soundFirst' : 'mouthFirst'] : ['soundFirst', 'mouthFirst'], off ? '대사 전체' : '');
       // 가운데 값은 절반까지 어긋나도 그대로다. 출처의 값은 방송 전체가 밀렸을 때의 것이라, 소리 하나하나가 넘은 것은 떨어뜨리지 않고 묻는다.
       const over = pairs.map(([i, j]) => ({ q: a[i], v: (b[j].f - a[i].f) / clip.fps })).filter(q => Math.abs(q.v) > L[q.v > 0 ? 'soundFirst' : 'mouthFirst'].value + 1e-6);
       if (!off && over.length) { const w = over.reduce((x, y) => (Math.abs(y.v) > Math.abs(x.v) ? y : x)); out.put('표11', false, 'ask', Math.abs(w.v), `가운데 값은 맞지만 짝지은 ${pairs.length}곳 가운데 ${over.length}곳이 따로 어긋남. 가장 큰 곳은 ${w.v > 0 ? '소리가 입보다' : '입이 소리보다'} ${ms(Math.abs(w.v))} 먼저 나옴. 그 대목에서 입이 소리와 맞는지 보고 답해 주세요`, ['soundFirst', 'mouthFirst'], `${w.q.s} ${w.q.f}프레임`); }
