@@ -50,6 +50,7 @@ export const QUAD_LIMITS = {
   froudeInfo: { value: 0.35, unit: '', about: '말이 평보에서 속보로 바꾸는 프루드 수', source: 'madbarn.com 말 전환 (재인용)' },
   froudeWarn: { value: 1, unit: '', about: '평보의 이론 상한', source: 'en.wikipedia.org/wiki/Transition_from_walking_to_running' },
   apart: { value: 10, unit: '도', about: '말의 무릎과 비절이 따로 움직인 양' },
+  still: { value: 0.2, unit: '배', about: '말의 무릎과 비절 가운데 하나가 다른 하나의 이만큼도 함께 움직이지 않으면 그대로라고 봄', basis: 'fvets.2021.761500: 헤엄치는 말의 무릎 50.9도, 비절 110.7도 (0.46배), 손으로 굽혔을 때 60.9도, 110.2도 (0.55배). 걸을 때의 값은 찾지 못했고, 0.46의 절반보다 작게 잡은 것' },
   swap: { value: 0.5, unit: '배', about: '뒤바꿔 읽은 거리 ÷ 그대로 읽은 거리' },
 } as const satisfies Record<string, Limit>;
 

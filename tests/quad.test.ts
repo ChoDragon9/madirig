@@ -198,6 +198,20 @@ test('네13 말의 무릎과 비절: 무릎은 굽는데 비절이 펴지거나 
   assert.equal(got(motion({ species: 'horse' }), '네13'), 'pass'); assert.equal(got(away('horse'), '네13'), 'warn'); assert.equal(got(away('dog'), '네13'), 'info');
   assert.equal(apart([160, 120, 160], [100, 140, 100]), 40); assert.equal(apart([160, 120], [150, 130]), 0); assert.equal(apart([160, 120], [150, 150]), 40);
 });
+/** 말의 앞쪽 뒷다리에서 한 관절이 다른 관절이 움직인 만큼의 share만 움직이게 한다. 각도만 바꾸고 뼈 길이는 그대로다. */
+const lazy = (still: 'knee' | 'hock', share: number): QuadMotion => edit(motion({ species: 'horse' }), m => {
+  const g = m.legs.near_hind!, hip = g.joints.hip!, ks: Point[] = [], hs: Point[] = [], fs: Point[] = [];
+  for (let f = 0; f < m.frames; f++) { const t = 25 + 15 * (1 - Math.cos(2 * Math.PI * f / m.frames)), a = still === 'knee' ? 40 + (t - 40) * share : t, b = still === 'hock' ? 40 + (t - 40) * share : t, k = add(hip[f], 22, 0), h = add(k, 22, -a); ks.push(k); hs.push(h); fs.push(add(h, 18, -a + b)); }
+  g.joints.knee = ks; g.joints.hock = hs; g.foot = fs;
+});
+test('네13 말의 무릎과 비절: 하나가 거의 움직이지 않는데 다른 하나만 굽으면 경고, 덜 움직여도 함께 굽으면 통과한다', () => {
+  for (const still of ['knee', 'hock'] as const) {
+    assert.equal(got(lazy(still, 0), '네13'), 'warn', `${still} 그대로`); assert.equal(got(lazy(still, 0.03), '네13'), 'warn', `${still} 1도쯤`);
+    assert.equal(got(lazy(still, 0.15), '네13'), 'warn', still); assert.equal(got(lazy(still, 0.46), '네13'), 'pass', still); assert.equal(got(lazy(still, 1), '네13'), 'pass', still);
+  }
+  const l = lines(lazy('knee', 0.03), '네13')[0]; assert.equal(l.provisional, true); assert.equal(l.grade, 'warn');
+  assert.equal(apart([0, 100], [0, 19]), 100); assert.equal(apart([0, 100], [0, 21]), 0);
+});
 test('네14 머리와 등: 크게 휘어도 숫자만 알리고, 자리가 없으면 재지 못했다고 적되 막지 않는다', () => {
   const m = edit(motion(), q => { q.back!.mid = q.back!.mid.map((p, i) => [p[0], p[1] - (i % 2) * 15]); }), l = lines(m, '네14')[0];
   assert.equal(l.grade, 'info'); assert.equal(l.pass, true); assert.match(l.text, /머리가 위아래로 .*%.*등이 \d+\.\d도/); assert.equal(verdict(m), 'pass');
@@ -241,8 +255,43 @@ test('모르는 걸음 이름은 넘겨짚지 않고 묻고, 박자를 정하지
   const t = strides(motion({ cycles: 2 }), contactsOf(motion({ cycles: 2 }))); assert.ok(typeof t !== 'string'); assert.equal(t.length, 2); assert.equal(t[1].period, 24); assert.equal(t[1].at.far_hind, 12);
 });
 test('출처 없는 기준에 걸린 줄은 오류가 되지 않는다', () => {
-  const lims = QUAD_LIMITS as Record<string, { source?: string }>; for (const k of ['touch', 'backSd', 'canterWidth', 'dutyWarn', 'apart', 'swap']) assert.equal(lims[k].source, undefined, k);
+  const lims = QUAD_LIMITS as Record<string, { source?: string }>; for (const k of ['touch', 'backSd', 'canterWidth', 'dutyWarn', 'apart', 'still', 'swap']) assert.equal(lims[k].source, undefined, k);
   for (const o of [{ at: TROT }, { duty: 0.2 }, { gait: 'gallop' }, { gait: 'trot', species: 'horse' as const, at: PACE }, { gait: 'canter' }, { guess: true, duty: 0.3 }]) for (const l of checkQuad(motion(o)).lines) assert.ok(!(l.provisional && l.grade === 'error' && !l.pass), `${l.id} ${l.text}`);
+});
+
+/** 그 검사에서 답을 기다리는 줄. */
+const open = (m: QuadMotion, id: string, answers: Record<string, string> = {}): CheckLine[] => judge(checkQuad(m).lines, answers, QUAD_IDS).open.filter(l => l.id === id);
+const all = (m: QuadMotion, id: string): string => open(m, id).map(l => `${l.where ?? ''} ${l.text}`).join(' | ');
+test('걸린 것 모두 보이기: 한 검사에 걸린 것이 여럿이면 저마다 답해야 풀리고, 하나에만 답하면 남는다', () => {
+  const slip = edit(motion(), m => { for (const [l, k] of [['far_hind', 1.15], ['near_fore', 1.3]] as const) m.legs[l]!.foot = m.legs[l]!.foot.map(p => [p[0] * k, p[1]]); });
+  const two = open(slip, '네10'); assert.equal(two.length, 2); assert.equal(new Set(two.map(lookId)).size, 2);
+  assert.match(all(slip, '네10'), /먼 쪽 뒷다리/); assert.match(all(slip, '네10'), /앞쪽 앞다리/);
+  const one = open(slip, '네10', { [lookId(two[0])]: 'ok' }); assert.deepEqual(one.map(lookId), [lookId(two[1])]);
+  const both = Object.fromEntries(two.map(l => [lookId(l), 'ok'])); assert.equal(open(slip, '네10', both).length, 0);
+  assert.equal(judge(checkQuad(slip).lines, { ...both, [lookId(two[1])]: 'problem' }, QUAD_IDS).verdict, 'fail');
+});
+test('걸린 것 모두 보이기: 네1, 네2, 네3, 네12, 네13은 다리와 관절마다 따로 보인다', () => {
+  const n1 = edit(motion(), m => { m.legs.far_fore!.layer = 'front'; delete m.legs.near_hind!.joints.hock; }); assert.equal(open(n1, '네1').length, 2);
+  const n2 = edit(motion(), m => { for (const l of ['near_hind', 'far_hind'] as const) m.legs[l]!.joints.hock = m.legs[l]!.foot.map(p => [p[0] - 18, p[1]]); }); assert.match(all(n2, '네2'), /앞쪽 뒷다리/); assert.match(all(n2, '네2'), /먼 쪽 뒷다리/); assert.equal(open(n2, '네2').length, 2);
+  const n3 = flipJoint(flipJoint(motion(), 'near_hind', 'knee', 'hock', 'foot', f => f === 6), 'near_fore', 'shoulder', 'elbow', 'carpus', f => f === 9); assert.match(all(n3, '네3'), /비절/); assert.match(all(n3, '네3'), /팔꿈치/); assert.equal(open(n3, '네3').length, 2);
+  const n12 = edit(motion(), m => { for (const l of ['near_fore', 'far_fore'] as const) m.legs[l]!.joints.scapula = m.legs[l]!.joints.shoulder!.map(p => [p[0] + 1, p[1] + 20]); }); assert.match(all(n12, '네12'), /앞쪽 앞다리/); assert.match(all(n12, '네12'), /먼 쪽 앞다리/);
+  const n13 = edit(lazy('knee', 0), m => { m.legs.far_hind = { ...m.legs.near_hind!, layer: 'behind', parts: ['x'] }; }); assert.equal(open(n13, '네13').length, 2);
+});
+test('걸린 것 모두 보이기: 같은 다리의 다른 프레임이 더 걸리면 글에 나오고, 앞서 한 답은 쓰이지 않는다', () => {
+  const one = flipJoint(motion(), 'near_hind', 'knee', 'hock', 'foot', f => f === 6), two = flipJoint(motion(), 'near_hind', 'knee', 'hock', 'foot', f => f === 6 || f === 12);
+  const ok = Object.fromEntries(open(one, '네3').map(l => [lookId(l), 'ok'])); assert.equal(open(one, '네3', ok).length, 0); assert.match(all(two, '네3'), /6, 12프레임/); assert.equal(open(two, '네3', ok).length, 1);
+  const stand = (n: number): QuadMotion => edit(motion(), m => { for (const f of [3, 15].slice(0, n)) for (const l of LEGS) m.legs[l]!.contact![f] = l === 'near_hind'; }); assert.match(all(stand(1), '네9'), /3프레임/); assert.match(all(stand(2), '네9'), /3, 15프레임/);
+  const air = edit(stand(2), m => { m.legs.near_hind!.contact![3] = false; }); assert.deepEqual(lines(air, '네9').map(l => l.grade), ['error', 'warn']);
+  const swaps = edit(motion({ P: 40 }), m => { const a = m.legs.near_fore!.foot, b = m.legs.far_fore!.foot; for (let f = 4; f < 40; f += 4) [a[f], b[f]] = [b[f], a[f]]; }), hits = swapsIn(swaps.legs.near_fore!.foot, swaps.legs.far_fore!.foot, 0.76).hits.map(h => h.frame);
+  assert.ok(hits.length > 5); assert.ok(all(swaps, '네16').includes(String(hits.at(-1))));
+});
+test('걸린 것 모두 보이기: 걸음마다 다르게 틀리면 저마다 묻고, 똑같이 되풀이되면 걸린 곳을 모두 적어 한 번만 묻는다', () => {
+  const lame = motion({ P: 40, cycles: 3, at: ph(0, 0.2, 0.35, 0.7) }), same = open(lame, '네7'); assert.equal(same.length, 1); for (const f of [0, 40, 80]) assert.match(same[0].text, new RegExp(`\\b${f}프레임부터`));
+  const mixed = edit(motion({ P: 40, cycles: 2, at: ph(0, 0.2, 0.35, 0.7) }), m => { const c = m.legs.far_hind!.contact!; c[54] = c[55] = false; }); assert.equal(open(mixed, '네7').length, 2);
+});
+test('걸린 것 모두 보이기: 닿은 때를 어림한 발은 저마다 묻는다', () => {
+  const m = edit(motion({ guess: true }), q => { q.legs.near_hind!.foot = q.legs.near_hind!.foot.map(p => [p[0], p[1] - 3]); q.legs.near_fore!.foot = q.legs.near_fore!.foot.map(p => [p[0], p[1] + 2]); q.legs.far_fore!.foot = q.legs.far_fore!.foot.map(p => [p[0], p[1] + 4]); });
+  assert.equal(open(m, '네15').length, 3); assert.equal(new Set(open(m, '네15').map(lookId)).size, 3);
 });
 
 test('형식 살피기: 맞는 파일은 받고, 잘못된 곳은 모두 어디인지 말한다', () => {
@@ -271,6 +320,8 @@ test('quad 명령: 합격 0, 불합격 2, 확인 필요 5, 판정 못 함 6, 잘
   const bad = await cli('quad', await put('bad.json', motion({ at: ph(0, 0.75, 0.5, 0.25) }))); assert.equal(bad.code, 2); assert.equal(bad.json.verdict, 'fail');
   const m = motion({ P: 100, duty: 0.54 }), look = await put('look.json', m), r = await cli('quad', look); assert.equal(r.code, 5); assert.ok(r.json.look.length); assert.equal(r.json.look[0].id, lookId(checkQuad(m).lines.find(l => l.id === '네8')!));
   const answer = async (a: string): Promise<number> => (await cli('quad', look, '--answers', await put('a.json', { checks: Object.fromEntries(r.json.look.map((l: { id: string }) => [l.id, a])) }))).code; assert.equal(await answer('ok'), 0); assert.equal(await answer('problem'), 2); assert.equal(await answer('unsure'), 5);
+  const slid = await put('slid.json', edit(motion(), q => { for (const [l, k] of [['far_hind', 1.15], ['near_fore', 1.3]] as const) q.legs[l]!.foot = q.legs[l]!.foot.map(p => [p[0] * k, p[1]]); })), ids = ((await cli('quad', slid)).json.look as Array<{ id: string }>).map(l => l.id); assert.ok(ids.length >= 2);
+  const some = async (list: string[]): Promise<number> => (await cli('quad', slid, '--answers', await put('s.json', { checks: Object.fromEntries(list.map(i => [i, 'ok'])) }))).code; assert.equal(await some(ids.slice(0, 1)), 5, '하나에만 답하면 합격이 아니다'); assert.equal(await some(ids), 0);
   const un = await cli('quad', await put('un.json', motion({ species: 'cat' }))); assert.equal(un.code, 6); assert.ok(un.json.checks.some((c: CheckLine) => /^판정 못 함/.test(c.text)));
   const broken = await cli('quad', await put('broken.json', { format: 'x' })); assert.equal(broken.code, 1); assert.ok(broken.json.problems.length > 3);
   for (const a of [['quad'], ['quad', join(dir, 'none.json')], ['quad', await put('text.json', '{')], ['quad', look, look], ['quad', look, '--answer', 'x'], ['quad', look, '--answers']]) assert.equal((await cli(...a)).code, 1, a.join(' '));
