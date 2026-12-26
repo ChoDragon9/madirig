@@ -26,7 +26,7 @@ export const SCHEMAS: Record<string, unknown> = {
     note: PARTS_NOTE,
     fields: {
       sheet: '{w, h} 시트 크기', mode: '"key"(단색 배경을 지움) | "alpha"(투명 배경)', key: '[r, g, b] 지운 배경색 | null',
-      parts: '[{id, name, image(같은 폴더의 PNG), box: {x, y, w, h}(시트 px), area(마스크의 px 수), length, width, skin, confidence, why, resize?}]. resize는 수정 요청서가 이 파츠를 지금의 몇 배로 다시 받으라고 했는지 (단색 배경으로 받은 그림을 그 크기에 맞춘다. length면 길이만). 시트의 (X, Y)는 image의 (X - box.x, Y - box.y)',
+      parts: '[{id, name, image(같은 폴더의 PNG), box: {x, y, w, h}(시트 px), area(마스크의 px 수), length, width, skin, confidence, why, resize?}]. resize는 수정 요청서가 이 파츠를 지금의 몇 배로 다시 받으라고 했는지 (단색 배경으로 받은 그림을 그 크기에 맞춘다. length면 길이만, foot면 발만). 시트의 (X, Y)는 image의 (X - box.x, Y - box.y)',
       dropped: '[{area, x, y}] 너무 작아 버린 조각', warnings: '[{code, message}]',
     },
   },

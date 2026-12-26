@@ -4,7 +4,7 @@ import { SYMMETRY_LIMIT, shortLimbs } from '../solve/bodycheck.js';
 import { join, basename, extname } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { Raster, newRaster, blit, blendPixel, strokeCircle, strokeLine } from '../core/raster.js';
-import { PartPiece, isNeutralKey } from '../core/split.js';
+import { PartPiece, Resize, isNeutralKey } from '../core/split.js';
 import { Analysis, JointPick, Side } from '../core/assemble.js';
 import type { HandLandmarks } from '../core/landmarks.js';
 import { luma } from '../core/color.js';
@@ -14,8 +14,7 @@ import { RigidInput, JointReport } from '../solve/checks.js';
 import { RigPlayer } from '../player/rig.js';
 import { seamTile } from '../render/preview.js';
 import { buildZip, ZipEntry } from '../io/zip.js';
-import { encodePng } from '../io/image.js';
-import type { Resize } from '../io/input.js';
+import { encodePng, rasterHash } from '../io/image.js';
 import type { Answers, GuideResult } from '../cli/report.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 
@@ -128,7 +127,16 @@ const END_KO: Record<string, [string, string]> = {
 async function noteResize(path: string, resize: Record<string, Resize>): Promise<void> {
   if (!Object.keys(resize).length) return;
   const meta = JSON.parse(await readFile(path, 'utf8')) as { parts: Array<{ name: string; resize?: Resize }> };
-  for (const p of meta.parts) if (resize[p.name]) p.resize = { what: resize[p.name].what, times: +resize[p.name].times.toFixed(3) };
+  for (const p of meta.parts) if (resize[p.name]) p.resize = { ...resize[p.name], times: +resize[p.name].times.toFixed(3) };
+  await writeFile(path, JSON.stringify(meta, null, 1));
+}
+
+/** 앞선 실행에서 가져온 크기 요청(resize) 가운데, 이제 크기가 맞거나 괜찮다고 답한 파츠의 것을 지운다. */
+export async function keepResize(path: string, rig: SolvedRig): Promise<void> {
+  const meta = JSON.parse(await readFile(path, 'utf8')) as { parts: Array<{ name: string; resize?: Resize }> }, left = [...rig.judged.errors, ...rig.judged.rejected, ...rig.judged.open];
+  const still = new Set(rig.global.filter(g => !g.pass && left.some(l => l.id === g.id && l.where === g.where)).flatMap(g => (g.redraw ?? []).map(r => r.part))), old = meta.parts.filter(p => p.resize && !still.has(p.name));
+  if (!old.length) return;
+  for (const p of old) delete p.resize;
   await writeFile(path, JSON.stringify(meta, null, 1));
 }
 
@@ -300,7 +308,8 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   for (const o of odd) {
     const now = await putPart('지금', o.part); if (!now) continue;
     const t = o.times ?? 1, k = t.toFixed(2), to = t < 1 ? '작게' : '크게', hand = o.part.startsWith('hand_'), limb = o.part.startsWith('arm_') ? '팔' : '다리';
-    if (o.what === 'size' || o.what === 'length') resize[o.part] = { what: o.what, times: t };
+    const drawn = a.analysis.parts.get(o.part);
+    if (drawn && (o.what === 'size' || o.what === 'length' || o.what === 'foot')) resize[o.part] = { what: o.what, times: t, hash: rasterHash(drawn.piece.image) };
     const [title, change, keep]: [string, string[], string] = o.what === 'wrist'
       ? [`손목이 팔 끝보다 가늘어요 (손목 폭을 지금의 약 ${k}배로)`, ['고칠 곳은 손목의 폭 하나입니다.', `- 팔에 붙는 쪽 끝(손목)의 폭을 지금의 약 ${k}배로 넓혀 주세요. 손바닥과 손가락의 크기는 그대로 둡니다.`], '모양, 방향, 색, 무늬']
       : o.what === 'look' ? ['크기가 이상하다고 답한 손이에요 (도구가 정확히 재지 못했어요)', ['고칠 곳은 손의 크기 하나입니다.', `- 손을 편 길이(손목에서 가운뎃손가락 끝까지)가 약 ${o.px}px이면 어른의 비율입니다. 주먹이면 그 0.6배쯤입니다. 첨부한 그림의 1px을 그대로 1px로 세어 그 크기로 그려 주세요.`], '모양, 방향, 색, 무늬']
@@ -309,13 +318,13 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
             : [`몸에 견줘 너무 ${t < 1 ? '커요' : '작아요'} (지금의 약 ${k}배가 맞아요)`, ['고칠 곳은 크기 하나입니다.', `- ${hand ? '손 전체' : '전체'} 크기를 지금의 약 ${k}배로 ${to} 그려 주세요.${hand ? ' 팔에 붙는 쪽 끝(손목)의 폭은 지금 그대로 두세요.' : ''}`], '모양, 방향, 색, 무늬'];
     items.push({
       n: items.length + 1, part: o.part, other: 'torso', joint: '', code: o.code, title, where: `${partKo(o.part)} 파츠(\`${o.part}\`).`,
-      why: `${o.why}${o.ref ? ` **기준 그림의 손도 약 ${o.ref.toFixed(2)}배로 고쳐서 같이 넣으세요.** 그대로 두면 도구가 손을 기준 그림의 크기로 도로 키워요.` : ''}${o.what === 'look' ? ' **받은 그림은 배경을 지운 투명 PNG로 저장하세요.** 단색 배경이면 도구가 옛 크기로 맞춰요.' : o.what === 'foot' || o.what === 'wrist' ? '' : ' 단색 배경으로 받으면 크기가 조금 달라도 도구가 이 배율에 맞춰요.'}`,
+      why: `${o.why}${o.ref ? ` **기준 그림의 손도 약 ${o.ref.toFixed(2)}배로 고쳐서 같이 넣으세요.** 그대로 두면 도구가 손을 기준 그림의 크기로 도로 키워요.` : ''}${o.what === 'look' ? ' **받은 그림은 투명 PNG로 저장하세요.** 단색 배경으로 받았으면 크기는 그대로 두고 배경만 지우세요. 단색 배경이 남아 있으면 도구가 옛 크기로 맞춰요.' : o.what === 'foot' || o.what === 'wrist' ? '' : ' 단색 배경으로 받으면 크기가 조금 달라도 도구가 이 배율에 맞춰요.'}`,
       files: [now, refRel].filter((x): x is string => !!x), save: `${o.part}.png`,
       prompt: [
         `첨부한 ${o.part}.png는 지금 쓰는 ${partKo(o.part)} 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
         `${o.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 각도로 이 파츠 하나만 다시 그려 주세요.`,
         '', ...change, `- ${keep}는 ${o.part}.png 그대로 두세요.`,
-        '', outSpec,
+        '', o.what === 'look' ? '출력: 이 파츠 한 개만 그린 그림 한 장. 배경은 투명하게 비웁니다 (그라데이션, 그림자, 바닥 없음). 글자나 표시선은 그리지 마세요.' : outSpec,
       ].join('\n'),
     });
   }
@@ -465,7 +474,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   L.push('## 쓰는 법', '');
   L.push(`1. 이 폴더의 묶음 \`${a.name}_다시_그림_요청.zip\`을 풀어요. 요청서와 \`지금/\`, \`참조/\` 그림이 들어 있어요.`);
   L.push('2. 항목마다 "첨부 그림"에 적힌 파일을 그림 만드는 AI(예: Gemini)에 올리고, 프롬프트를 그대로 붙여 넣어요.');
-  L.push('3. 받은 그림을 "저장 이름"으로, 결과 폴더의 `parts/` 폴더에 덮어써요. 배경이 단색이어도 돼요 (도구가 지우고, 원래 파츠 크기에 맞춰요. 크기를 고치는 항목은 고친 크기에 맞춰요).');
+  L.push('3. 받은 그림을 "저장 이름"으로, 결과 폴더의 `parts/` 폴더에 덮어써요. 배경이 단색이어도 돼요 (도구가 지우고, 원래 파츠 크기에 맞춰요. 크기를 고치는 항목은 고친 크기에 맞춰요. 투명 PNG로 저장하라고 적힌 항목은 꼭 투명 배경이어야 해요).');
   L.push('4. `madirig run <결과 폴더>/parts' + (a.refPath ? ' --ref <기준 그림>' : '') + '` 로 다시 검수해요.', '');
   L.push(`고칠 곳은 ${items.length}건이에요.`, '');
   for (const it of items) {

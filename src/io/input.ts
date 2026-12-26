@@ -2,7 +2,7 @@
 import { readdir, stat, access } from 'node:fs/promises';
 import { join, basename, extname, dirname, resolve } from 'node:path';
 import { Raster, newRaster, blit } from '../core/raster.js';
-import { SplitResult, PartPiece, ReceivedAs, splitSheet, SplitOptions } from '../core/split.js';
+import { SplitResult, PartPiece, ReceivedAs, Resize, splitSheet, SplitOptions } from '../core/split.js';
 import { readRaster, resizeRaster, rasterHash } from './image.js';
 import { fingerprint } from '../core/verdict.js';
 import { measurePart } from '../core/measure.js';
@@ -47,8 +47,6 @@ export const receivedRecord = (p: PartPiece): { received?: ReceivedAs & { hash: 
 
 /** 다시 그린 팔다리의 길이 ÷ 폭이 이 배를 넘으면 일부러 길게 그린 것으로 본다. 출처 없는 임시 값이고, 맞추는 배율만 정한다 (합격을 정하지 않는다). */
 const LONGER = 1.08;
-/** 수정 요청서가 이 파츠를 지금의 몇 배로 다시 받으라고 했는지 (parts.json의 resize, 나13과 나16). */
-export interface Resize { what: 'size' | 'length'; times: number }
 
 async function exists(p: string): Promise<boolean> { try { await access(p); return true; } catch { return false; } }
 
@@ -103,7 +101,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
     let r = await readRaster(join(dir, f));
     const asRead = rasterHash(r);
     // 투명한 곳이 없는 그림은 단색 배경으로 보고 배경을 지운 뒤 가장 큰 조각을 쓴다.
-    let opaque = true, received: ReceivedAs | undefined;
+    let opaque = true, received: ReceivedAs | undefined, resize: Resize | undefined;
     for (let p = 3; p < r.data.length; p += 4 * 97) if (r.data[p] < 250) { opaque = false; break; }
     if (opaque) {
       const sp = splitSheet(r, { minAreaRatio: 0.002 });
@@ -120,7 +118,8 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
         if (/^(arm|leg)_[RL]$/.test(basename(f, extname(f))) && want.length && want.width) {
           const now = measurePart(big, null);
           // 길이만 고쳐 달라고 한 요청서대로 받은 그림도 폭을 맞춘다. 대각선을 맞추면 고친 길이가 옛 길이로 돌아간다.
-          if (want.resize?.what === 'length' || now.length / Math.max(1, now.maxWidth) > (want.length / want.width) * LONGER) k = want.width / Math.max(1, now.maxWidth);
+          if (want.resize?.what === 'foot') k = want.h / Math.max(1, big.box.h - pad * 2); // 발만 고친 다리는 높이를 맞춘다: 발이 다리의 가장 넓은 곳이라 폭을 맞추면 다리가 커진다.
+          else if (want.resize?.what === 'length' || now.length / Math.max(1, now.maxWidth) > (want.length / want.width) * LONGER) k = want.width / Math.max(1, now.maxWidth);
         }
         // 크기를 고쳐 달라고 한 파츠는 고친 크기에 맞춘다.
         if (want.resize?.what === 'size') k *= want.resize.times;
@@ -129,6 +128,8 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       replaced.push(basename(f, extname(f)));
       if (sp.key) replacedKeys[basename(f, extname(f))] = sp.key;
     } else {
+      // 아직 다시 받지 않은 파츠의 크기 요청은 그대로 가져간다 (한 손만 먼저 받아 돌려도 다른 손의 요청이 남게).
+      const asked = known.get(basename(f, extname(f)))?.resize; if (asked?.hash === asRead) resize = asked;
       // 그림의 지문으로 찾는다: 파일 이름을 바꿔도 같은 그림이면 잰 값이 따라온다. 같은 그림이 여럿이면 이름이 같은 것, 없으면 가장 나쁜 값.
       const hash = rasterHash(r), same = measured.filter(m => m.hash === hash), named = same.find(m => m.name === basename(f, extname(f)));
       const worst = (v: Array<number | null>): number | null => { const n = v.filter((x): x is number => x !== null); return n.length ? Math.min(...n) : null; };
@@ -154,7 +155,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       if (r.data[s + 3] >= 128) mask[yy * w + xx] = 1;
     }
     const id = parts.length + 1;
-    parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0, ...(received ? { received } : {}) });
+    parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0, ...(received ? { received } : {}), ...(resize ? { resize } : {}) });
     nameHints[String(id)] = basename(f, extname(f));
     read[String(id)] = { path: join(dir, f), hash: asRead };
     placed.push({ img, x, y });

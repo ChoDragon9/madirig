@@ -813,7 +813,7 @@ export class Solver {
       if (!hd || !hm) { if (arm) (out.bare ??= []).push(side); continue; }
       const px = this.opt.handLengths?.[`hand_${side}`], ref = this.refHand(side, hm.s), skin = !this.sleeve(side), torso = built.xf.get('torso')?.s ?? 1;
       const by = this.opt.fixedScales?.includes(`hand_${side}`) || this.handRef(choice.scale) !== null ? 'ref' as const : skin ? 'wrist' as const : undefined;
-      out.hands.push({ side, ...(px ? { length: px * hm.s } : {}), outline: hd.length * hm.s, width: hd.width * hm.s, scale: hm.s / torso, ...(by ? { by } : {}), ...(arm ? { arm } : {}), ...(lo ? { forearm: lo } : {}), ...(ref === null ? {} : { ref }) });
+      out.hands.push({ side, ...(px ? { length: px * hm.s } : {}), outline: hd.length * hm.s, width: hd.width * hm.s, scale: hm.s / torso, ...(skin && a.arm[side] && hd.wristWidth > 0 ? { wrist: a.arm[side]!.distalWidth * (built.xf.get(`arm_${side}`)?.s ?? torso) / (hd.wristWidth * torso) } : {}), ...(by ? { by } : {}), ...(arm ? { arm } : {}), ...(lo ? { forearm: lo } : {}), ...(ref === null ? {} : { ref }) });
     }
     return out;
   }

@@ -27,7 +27,7 @@ import { GRADE_KO, LOOK_OPTIONS, lookId } from '../core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
 import { sheetLines, nameLines, layerLines } from '../core/received.js';
 import { buildReport, reportMarkdown, blockedMarkdown, bestStatus, Question, Answers, RunReport, itemPartKo } from './report.js';
-import { writeFixGuide, HandWrong } from '../guide/guide.js';
+import { keepResize, writeFixGuide, HandWrong } from '../guide/guide.js';
 import { out, log, EXIT, version } from './main.js';
 
 export interface RunOptions {
@@ -380,7 +380,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const sideOf = (id: number): 'right' | 'left' | undefined => (human[id] === 'right' || human[id] === 'left' ? human[id] as 'right' | 'left' : human[id] ? undefined : confirmedBefore(id));
   if (!kept) await writeFile(join(dir, 'parts', 'parts.json'), JSON.stringify({
     note: PARTS_NOTE, sheet: split.sheet, mode: split.mode, key: split.key, ...(applied ? { applied } : {}),
-    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, image: `${n.name}.png`, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p), ...(sideOf(p.id) ? { confirmed: { side: sideOf(p.id), hash: rasterHash(p.image) } } : {}) }; }),
+    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, image: `${n.name}.png`, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p), ...(p.resize ? { resize: p.resize } : {}), ...(sideOf(p.id) ? { confirmed: { side: sideOf(p.id), hash: rasterHash(p.image) } } : {}) }; }),
     dropped: split.dropped, warnings: split.warnings,
   }, null, 1));
   // 파츠 폴더의 답 틀: 다음 실행에서 번호가 가리키는 그림이 바뀌면 parts와 parts_about을 적지 않는다 (옛 번호의 답이 다른 그림에 옮겨지지 않게).
@@ -756,6 +756,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 수정 가이드.
   t = Date.now();
   await rm(join(dir, 'fix-guide'), { recursive: true, force: true });
+  await keepResize(join(dir, 'parts', 'parts.json'), solved.rigs[0]);
   const guide = await writeFixGuide({ dir, name, solved, solver, analysis, refPath, eyeFailed, answers, key: split.key, layerConflicts: place.layerConflicts, handWrong: [] });
   lap('guide', t);
   timings.total = Date.now() - t0;

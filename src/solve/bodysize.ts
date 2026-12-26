@@ -59,6 +59,8 @@ export interface HandSize {
   ref?: number;
   /** 파츠 그림의 손을 몇 배로 키워 썼는지 (몸통이 1). */
   scale?: number;
+  /** 팔 끝의 폭이 그려진 손목 폭의 몇 배인지. */
+  wrist?: number;
   /** 손의 배율을 무엇이 정했는지: 기준 그림의 손(ref), 팔 끝과 맞춘 손목 폭(wrist). 없으면 그려진 그대로. */
   by?: 'ref' | 'wrist';
 }
@@ -109,11 +111,13 @@ function readHand(h: HandSize, b: BodySize, chibi: boolean): HandRead | null {
   return { h, times, sure: byModel !== null && !split, big, small, over, vague: !big && !small && (split || byModel === null && (times / FIST > max || times < min)) };
 }
 
+/** 편 손이 어른의 비율이 되는 길이 (지금 파츠 그림의 px). */
+const adultPx = (h: HandSize, height?: number): number => Math.round(1 / handTimes(1, h, height)! / (h.scale ?? 1));
 /** 파츠 그림의 손을 어떻게 고쳐야 하는지. 도구가 배율을 정한 손은 그림의 크기만 줄여서는 도로 커지므로 그 까닭을 고치게 한다. */
-function handFix(r: HandRead, max: number): { redraw?: Redraw; say: string } {
-  const s = r.h.scale ?? 1, drawn = r.times / s, part = `hand_${r.h.side}`, ko = SIDE[r.h.side], px = Math.round((r.h.length ?? r.h.outline) / r.times / s);
+function handFix(r: HandRead, max: number, height?: number): { redraw?: Redraw; say: string } {
+  const s = r.h.scale ?? 1, drawn = r.times / s, part = `hand_${r.h.side}`, ko = SIDE[r.h.side], px = adultPx(r.h, height);
   // 그려진 손은 맞는데, 손목이 팔 끝보다 가늘어서 손 전체를 키운 것이다.
-  if (r.h.by === 'wrist' && r.big && s > 1 && drawn <= max && drawn >= HAND_LOOK.min.value) return { redraw: { part, what: 'wrist', times: s }, say: `${ko} 손은 그려진 크기(어른의 ${x2(drawn)})가 맞는데, 손목이 팔 끝보다 가늘어서 도구가 ${x2(s)}로 키웠어요. 손은 그대로 두고 손목의 폭만 약 ${x2(s)}로 다시 받으세요` };
+  if (r.h.by === 'wrist' && r.big && s > 1 && drawn <= max && drawn >= HAND_LOOK.min.value) return { redraw: { part, what: 'wrist', times: r.h.wrist ?? s }, say: `${ko} 손은 그려진 크기(어른의 ${x2(drawn)})가 맞는데, 손목이 팔 끝보다 가늘어서 도구가 ${x2(s)}로 키웠어요. 손은 그대로 두고 손목의 폭만 약 ${x2(r.h.wrist ?? s)}로 다시 받으세요` };
   const ref = r.h.by === 'ref' ? { ref: 1 / r.times } : {}, times = 1 / drawn;
   if (r.h.by === 'ref' && Math.abs(times - 1) <= SAME_AS_REF) return { say: `${ko} 손은 파츠 그림의 크기가 맞는데, 도구가 기준 그림의 손 크기에 맞췄어요. 파츠는 그대로 두고 기준 그림의 손을 약 ${x2(1 / r.times)}로 고쳐서 다시 넣으세요` };
   return { redraw: { part, what: 'size', times, px, ...ref }, say: `${ko} 손은 지금 그림의 약 ${x2(times)}로 다시 받으세요${r.h.by === 'ref' ? `. 도구가 손을 기준 그림의 손 크기에 맞추므로, 기준 그림의 손도 약 ${x2(1 / r.times)}로 고쳐야 해요` : ''}` };
@@ -135,7 +139,7 @@ export function handSizeCheck(b: BodySize): GlobalItem | null {
   const std = `어른은 손목에서 가운뎃손가락 끝까지가 키의 ${pct(HUMAN.hand)}, 팔의 ${pct(HUMAN.hand / HUMAN.arm)}, 아래팔의 ${pct(HUMAN.hand / HUMAN.forearm)}예요.`;
   const unsure = vague.length ? `손 인식 모델이 ${vague.length === rs.length ? '손을' : `${vague.map(r => SIDE[r.h.side]).join(', ')} 손을`} 알아보지 못했거나 윤곽과 다르게 재서, 주먹인지 편 손인지에 따라 크기가 달라져요. 손이 얼굴이나 팔에 견줘 너무 크거나 작지 않은지 보고 답해 주세요.` : '';
   if (bad.length) {
-    const like = bad.every(r => r.h.ref !== undefined && Math.abs(r.h.ref - 1) <= SAME_AS_REF), fix = bad.map(r => handFix(r, max.value));
+    const like = bad.every(r => r.h.ref !== undefined && Math.abs(r.h.ref - 1) <= SAME_AS_REF), fix = bad.map(r => handFix(r, max.value, b.height));
     const odd = (['big', 'small'] as const).flatMap(k => { const v = bad.filter(r => r[k]); return v.length ? [`${v.map(r => SIDE[r.h.side]).join(', ')} 손이 몸에 견줘 너무 ${k === 'big' ? '커요' : '작아요'}`] : []; }).join('. ');
     return {
       ...base, pass: false, grade: over ? 'error' : 'warn', code: 'PROPORTION_ODD', limits: over ? [chibi ? HAND_CAP.chibi : HAND_CAP.other] : bad.some(r => r.big) ? [max] : [min],
@@ -143,7 +147,7 @@ export function handSizeCheck(b: BodySize): GlobalItem | null {
       detail: [std, over ? `손 길이가 키의 ${pct((chibi ? HAND_CAP.chibi : HAND_CAP.other).value)}를 넘으면 불합격이에요.` : `임시 기준은 어른의 ${min.value}~${max.value}배예요.`, `${odd}.`, `고치려면: ${fix.map(f => f.say).join('. ')}.`, like ? '기준 그림의 손도 같은 크기예요. 일부러 이렇게 그린 캐릭터인지 봐 주세요.' : '', unsure, noPart].filter(Boolean).join(' '),
     };
   }
-  if (vague.length || bare.length) return { ...base, pass: false, grade: 'ask', provisional: true, code: 'PROPORTION_UNMEASURED', redraw: vague.map(r => ({ part: `hand_${r.h.side}`, what: 'look' as const, px: Math.round((r.h.length ?? r.h.outline) / r.times / (r.h.scale ?? 1)) })), detail: [std, unsure, noPart].filter(Boolean).join(' ') };
+  if (vague.length || bare.length) return { ...base, pass: false, grade: 'ask', provisional: true, code: 'PROPORTION_UNMEASURED', redraw: vague.map(r => ({ part: `hand_${r.h.side}`, what: 'look' as const, px: adultPx(r.h, b.height) })), detail: [std, unsure, noPart].filter(Boolean).join(' ') };
   return { ...base, pass: true, grade: 'warn', limits: [min, max], detail: `${std} 임시 기준은 어른의 ${min.value}~${max.value}배예요.` };
 }
 

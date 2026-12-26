@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { EXIT } from '../src/cli/main.js';
 import type { Question } from '../src/cli/report.js';
 import { loadInput } from '../src/io/input.js';
+import { measurePart } from '../src/core/measure.js';
 import { readRaster, writePng } from '../src/io/image.js';
 import { newRaster } from '../src/core/raster.js';
 import { sheetLines } from '../src/core/received.js';
@@ -50,4 +51,14 @@ test('다시 그린 팔: 같은 폭에 길게 그려 온 그림은 옛 길이로
   assert.ok(await arm(40, 84) > 110);
   await writeFile(join(dir, 'parts.json'), JSON.stringify({ parts: [{ name: 'arm_R', box: { w: 52, h: 132 }, length: 120, width: 40, resize: { what: 'length', times: 0.7 } }] }));
   assert.ok(Math.abs(await arm(80, 168) - 96) <= 4, '길이만 줄여 받은 팔이 옛 길이로 돌아갔어요');
+  // 발만 작게 다시 받은 다리 (나16): 발이 가장 넓은 곳이라, 폭을 맞추면 다리가 통째로 커진다.
+  const leg = async (foot: number, note: object): Promise<number> => {
+    const at = await mkdtemp(join(tmpdir(), 'madirig-leg-')), r = newRaster(foot + 40, 440, [255, 0, 255, 255]);
+    for (let y = 20; y < 420; y++) for (let x = 20; x < 20 + (y < 370 ? 60 : foot); x++) r.data.set([200, 150, 120, 255], (y * r.w + x) * 4);
+    await writePng(join(at, 'leg_R.png'), r); await writeFile(join(at, 'parts.json'), JSON.stringify({ parts: [{ name: 'leg_R', box: { w: 192, h: 412 }, ...note }] }));
+    return (await loadInput(at)).split.parts[0].box.h;
+  };
+  const was = await loadInput(await (async () => { const at = await mkdtemp(join(tmpdir(), 'madirig-leg-')), r = newRaster(220, 440, [0, 0, 0, 0]); for (let y = 20; y < 420; y++) for (let x = 20; x < 20 + (y < 370 ? 60 : 180); x++) r.data.set([200, 150, 120, 255], (y * r.w + x) * 4); await writePng(join(at, 'leg_R.png'), r); return at; })());
+  const m = measurePart(was.split.parts[0], null), h = await leg(126, { length: m.length, width: m.maxWidth, resize: { what: 'foot', times: 0.7 } });
+  assert.ok(Math.abs(h - 412) <= 12, `발만 줄인 다리의 높이 412 → ${h}`);
 });

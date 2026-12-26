@@ -48,6 +48,10 @@ test('나16 고칠 것: 도구가 키운 손은 작게 다시 받으라고 하�
   for (const p of [{}, { scale: 1, by: 'wrist' as const }]) { const g = two(p); assert.deepEqual(g.redraw!.map(r => [r.what, r.times!.toFixed(2)]), [['size', '0.71'], ['size', '0.71']]); }
   // 맞게 그린 손을 가는 손목에 맞춰 1.35배로 키웠다.
   const wrist = two({ scale: 1.35, by: 'wrist' }); assert.deepEqual(wrist.redraw!.map(r => [r.what, r.times]), [['wrist', 1.35], ['wrist', 1.35]]); assert.match(wrist.detail, /손목의 폭만 약 1\.35배로/);
+  // 도구가 키우는 배율에는 한도가 있어서, 손목이 훨씬 가늘면 넓힐 배는 키운 배율이 아니라 팔 끝과 손목의 폭으로 적는다.
+  assert.equal(two({ scale: 1.35, by: 'wrist', wrist: 2 }).redraw![0].times, 2);
+  // 모델이 못 알아본 뭉툭한 손도, 받을 길이는 윤곽이 아니라 어른의 비율로 적는다 (키 1000이면 108px).
+  const mitt = handSizeCheck(body({ hands: [{ length: undefined, outline: 85, width: 85 }, { length: undefined, outline: 85, width: 85 }], heads: 7.69 }))!; assert.equal(mitt.code, 'PROPORTION_UNMEASURED'); assert.ok(Math.abs(mitt.redraw![0].px! - 108) <= 1, `${mitt.redraw![0].px}`);
   // 기준 그림의 손을 따른 것이면 기준 그림도 고치라고 한다. 파츠 그림의 손이 맞으면 파츠는 다시 받지 않는다.
   const both = two({ scale: 1, by: 'ref' }); assert.equal(both.redraw![0].ref!.toFixed(2), '0.71'); assert.match(both.detail, /기준 그림의 손도 약 0\.71배로/);
   const only = two({ scale: 1.4, by: 'ref' }); assert.deepEqual(only.redraw, []); assert.equal(only.pass, false); assert.match(only.detail, /파츠는 그대로 두고 기준 그림의 손을 약 0\.71배로/);

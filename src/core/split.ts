@@ -26,7 +26,15 @@ export interface PartPiece {
   cy: number;
   /** 받은 그림에서 잰 것 (가1, 가2). 재지 못했으면 없다. */
   received?: ReceivedAs;
+  /** 아직 다시 받지 않은 크기 요청 (parts.json에서 가져옴). */
+  resize?: Resize;
 }
+
+/**
+ * 수정 요청서가 이 파츠를 지금의 몇 배로 다시 받으라고 했는지 (parts.json의 resize, 나13과 나16): 전체, 길이만, 발만.
+ * hash는 그 요청을 한 그림의 지문이다: 투명 배경으로 바꿔 넣은 그림에는 따라가지 않는다.
+ */
+export interface Resize { what: 'size' | 'length' | 'foot'; times: number; hash?: string }
 
 /** 배경을 지우기 전의 그림에서만 잴 수 있는 것. 배경을 지워 parts 폴더에 적은 뒤에도 parts.json으로 따라간다. */
 export interface ReceivedAs {
