@@ -41,7 +41,7 @@ export async function answerAll(input: string, ref: string, a: Answers, out?: st
   return { last, answers: cur, asked };
 }
 
-const INK: RGBA = [60, 40, 30, 255], GREEN: RGBA = [0, 255, 0, 255];
+export const INK: RGBA = [60, 40, 30, 255], GREEN: RGBA = [0, 255, 0, 255];
 
 /** 단색(또는 체크무늬) 배경에 네모 하나. gap은 왼쪽 끝까지의 빈칸. 배경에 t를 주면 투명한 그림. */
 export function pic(gap: number, bg: 'green' | 'checker' | 'clear' = 'green'): Raster {
