@@ -10,7 +10,7 @@ import { newRaster } from '../src/core/raster.js';
 import { quiet } from './helpers/rigged.js';
 import { splitSheet, estimateKey } from '../src/core/split.js';
 import { findSkinReference, measurePart, SKIN_MIN_REDNESS } from '../src/core/measure.js';
-import { nameParts, readParts, applyNameAnswers, BODY_NAMES, HAND_SLENDER } from '../src/core/naming.js';
+import { nameParts, readParts, applyNameAnswers, BODY_NAMES, HAND_SLENDER, HEAD_SLENDER, HEAD_SLENDER_NEAR } from '../src/core/naming.js';
 import { rgbToLab, deltaE } from '../src/core/color.js';
 
 test('배경색을 테두리에서 찾는다', () => {
@@ -69,6 +69,20 @@ test('손 이름: 손목 그루터기가 긴 가는 손(폭의 3배쯤)도 손�
   const hands = names.parts.filter(p => p.role === 'hand');
   assert.equal(hands.length, 2, JSON.stringify(names.parts.map(p => [p.name, +feats.find(f => f.id === p.id)!.slender.toFixed(2)])));
   for (const h of hands) { const sl = feats.find(f => f.id === h.id)!.slender; assert.ok(sl >= 2.8 && sl < HAND_SLENDER, `${sl}`); }
+});
+
+test('머리 이름: 길쭉함이 기준선을 살짝 넘어도(크기를 바꾸면 흔들린다) 머리를 잃지 않고, 확신을 낮춰 묻는다', () => {
+  assert.equal(HEAD_SLENDER, 1.7);
+  assert.equal(HEAD_SLENDER_NEAR, 1.8);
+  const split = splitSheet(drawPuppetSheet());
+  const skin = findSkinReference(split.parts);
+  const feats = split.parts.map(p => measurePart(p, skin));
+  const headId = nameParts(feats).parts.find(p => p.name === 'head')!.id;
+  const at = (slender: number) => nameParts(feats.map(f => f.id === headId ? { ...f, slender } : f)).parts.find(p => p.id === headId)!;
+  assert.ok(at(1.69).confidence >= 0.6);
+  assert.equal(at(1.75).name, 'head');
+  assert.equal(at(1.75).confidence, 0.5, '0.6 아래라 run이 이름을 묻는다');
+  assert.notEqual(at(1.8).name, 'head');
 });
 
 test('소품은 prop_번호로 남고, 답 파일로 이름을 바꿀 수 있다', () => {
