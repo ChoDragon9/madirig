@@ -99,26 +99,30 @@ export interface HiddenHand { id: number; name: string; why: 'read' | 'model' | 
  * - checked: 좌우를 모델이나 사용자가 확인해야만 지나가는 손 조각. 두 손 자리가 모두 이런 조각이면 숨길 까닭이 없어 묻지 않는다 (남는 조각은 진짜 소품이거나 쓰지 않는 손이다).
  * - seen: 손 인식 모델이 손으로 알아본 조각.
  * 손 자리가 비었거나(없다고 적음, 반대쪽 것을 같이 씀) 도구도 모델도 손으로 읽지 않은 조각이 채우고 있으면, 장갑 낀 손처럼 살색이 아닌 손일 수 있어 손만 한 소품도 묻는다.
+ * 머리카락은 답 파일이 그렇게 부른 조각만 크기로 묻는다. 파일 이름(fromFile)이나 도구가 머리카락이라고 한 조각은, 손 조각이 하나도 없을 때만 크기로 묻는다
+ * (뒤쪽 손이 가려진 캐릭터의 진짜 머리카락을 묻지 않게). 모델은 머리카락도 늘 본다.
  */
-export function hiddenHands(feats: PartFeatures[], parts: NamedPart[], raw: NamedPart[], checked: Set<number>, seen: Set<number>): HiddenHand[] {
+export function hiddenHands(feats: PartFeatures[], parts: NamedPart[], raw: NamedPart[], checked: Set<number>, seen: Set<number>, fromFile: Set<number> = new Set()): HiddenHand[] {
   const slots = ['hand_R', 'hand_L'].map(n => parts.find(p => p.name === n)?.id);
   const filled = (ok: (id: number) => boolean): boolean => slots.every(id => id !== undefined && ok(id));
   if (filled(id => checked.has(id))) return [];
   const read = new Set(raw.filter(p => p.role === 'hand').map(p => p.id));
   const bySize = !filled(id => checked.has(id) || read.has(id) || seen.has(id));
   const limit = Math.max(handAreaLimit(feats, raw), handAreaLimit(feats, parts));
+  const anyHand = parts.some(p => p.role === 'hand');
+  const sized = (p: NamedPart): boolean => p.role === 'prop' || !anyHand || (p.why === ANSWERED && !fromFile.has(p.id));
   const out: HiddenHand[] = [];
   for (const p of parts) {
     if (p.role === 'hand') continue;
     const f = feats.find(q => q.id === p.id), loose = mayHideHand(p);
     if (read.has(p.id)) out.push({ id: p.id, name: p.name, why: 'read' });
     else if (loose && seen.has(p.id)) out.push({ id: p.id, name: p.name, why: 'model' });
-    else if (loose && bySize && f && f.area <= limit && f.slender < HAND_SLENDER) out.push({ id: p.id, name: p.name, why: 'size' });
+    else if (loose && bySize && sized(p) && f && f.area <= limit && f.slender < HAND_SLENDER) out.push({ id: p.id, name: p.name, why: 'size' });
   }
   return out;
 }
-/** 손을 숨길 수 있는 이름: 소품과 머리카락은 없어도 되는 것이라 아무 조각에나 붙일 수 있다. 다른 몸 부위는 저마다 제 검사가 있다. */
-export const mayHideHand = (p: NamedPart): boolean => p.role === 'prop' || ((p.role === 'hair_front' || p.role === 'hair_back') && p.why === ANSWERED);
+/** 손을 숨길 수 있는 이름: 소품과 머리카락은 없어도 되는 것이라 아무 조각에나 붙을 수 있다 (도구가 장갑을 머리카락으로 읽기도 한다). 다른 몸 부위는 저마다 제 검사가 있다. */
+export const mayHideHand = (p: NamedPart): boolean => p.role === 'prop' || p.role === 'hair_front' || p.role === 'hair_back';
 /** 손으로 치는 넓이의 윗값: 작은 쪽 팔의 0.75배, 팔이 없으면 몸통의 0.2배에서 (nameParts가 손을 고르는 값과 같다. 출처 없는 임시 값). */
 function handAreaLimit(feats: PartFeatures[], parts: NamedPart[]): number {
   const areas = (role: Role): number[] => parts.filter(p => p.role === role).map(p => feats.find(f => f.id === p.id)?.area ?? 0);

@@ -169,6 +169,19 @@ test('나1 이름을 바꾼 손: 도구나 모델이 손으로 본 조각, 손 �
   const gloved = raw.map(p => (p.role === 'hand' ? part(p.id, `prop_${p.id}`) : p));
   const g = applyNameAnswers({ parts: gloved, missing: [], minConfidence: 1 }, { '5': 'mitten_a', '6': 'mitten_b', '11': 'staff', '12': 'hat' }).parts.filter(p => p.id !== 13);
   assert.deepEqual(hiddenHands(feats, g, gloved, none, none).map(h => `${h.id}:${h.why}`), ['5:size', '6:size']);
+  // 틀린 예: 손이 하나도 없다고 읽힌 시트에서, 도구가 머리카락이라고 부른 조각이 장갑일 수 있다.
+  const mitt = [...body, part(5, 'hair_back'), part(6, 'hair_front')];
+  assert.deepEqual(hiddenHands(feats, mitt, mitt, none, none).map(h => `${h.id}:${h.why}`), ['5:size', '6:size']);
+  // 모델이 손으로 알아본 머리카락도 잡는다.
+  const oneHand = [...body, part(5, 'hand_R'), part(13, 'hair_back')];
+  assert.deepEqual(hiddenHands(feats, oneHand, oneHand, none, new Set([13])).map(h => `${h.id}:${h.why}`), ['13:model']);
+  // 맞는 예: 손 조각이 있으면 도구가 머리카락이라고 읽은 작은 조각은 크기만으로 묻지 않는다 (뒤쪽 손이 가려진 캐릭터).
+  assert.deepEqual(hiddenHands(feats, oneHand, oneHand, none, none), []);
+  // 맞는 예: 파일 이름이 머리카락인 조각(다시 받은 parts 폴더)은 시트와 같이 다룬다. 답 파일이 머리카락이라고 부른 조각은 묻는다.
+  const named = applyNameAnswers({ parts: [...body, part(5, 'hand_R'), part(13, 'prop_13')], missing: [], minConfidence: 1 }, { '13': 'hair_back' }).parts;
+  const rawNamed = [...body, part(5, 'hand_R'), part(13, 'prop_13')];
+  assert.deepEqual(hiddenHands(feats, named, rawNamed, none, none).map(h => `${h.id}:${h.why}`), ['13:size']);
+  assert.deepEqual(hiddenHands(feats, named, rawNamed, none, none, new Set([13])), []);
   // 넓이의 경계는 작은 쪽 팔의 0.75배 (nameParts가 손을 고르는 값과 같다). 길쭉함은 3.5 미만.
   const only = (f: PartFeatures): number => hiddenHands([...feats.filter(x => x.id < 5), f], [...body, part(13, 'x')], [...body, part(13, 'prop_13')], none, none).length;
   assert.deepEqual([only(feat(13, 7500, 3.4)), only(feat(13, 7501, 3.4)), only(feat(13, 7500, 3.5))], [1, 0, 0]);

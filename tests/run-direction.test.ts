@@ -202,3 +202,18 @@ test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고
   const head = await readRaster(f);
   assert.ok(head.data[3] < 10, '다시 쓴 파츠의 모서리는 투명해야 한다');
 });
+
+test('나9 발끝 예외: 맞춤만 뒤집혔다고 나온 다리를 그림을 보고 답해도, 팔다리의 앞뒤(나9)는 그대로 묻는다', async () => {
+  // 틀린 예: 두 팔의 자리를 바꾼 시트. 기준 그림은 뒤쪽 다리만 뒤집어, 발끝과 맞춤이 어긋나게 해요.
+  const opts: PuppetOptions = { redFarArm: true, swapArms: true };
+  const first = await run(opts, {}, 'puppet', { mirror: ['leg_L'] }, undefined, false);
+  const items = (r: typeof first) => stopped(r).anatomy.items;
+  assert.equal(items(first).find(i => i.check === 'direction' && i.part === 'leg_L')!.code, 'DIRECTION_UNSURE');
+  assert.ok(items(first).some(i => i.check === 'limb_order'), '첫 멈춤에서 나9도 잰다');
+  const q = JSON.parse(await readFile(join(first.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string }> };
+  const answers = join(first.dir, 'leg.json');
+  await writeFile(answers, JSON.stringify({ checks: { [q.questions.find(x => x.id.startsWith('look_나5_leg_L_'))!.id]: 'ok' } }));
+  const again = await run(opts, { answers }, 'puppet', { mirror: ['leg_L'] }, undefined, false);
+  const report = JSON.parse(await readFile(join(again.dir, 'anatomy.json'), 'utf8')) as { items: Array<{ check: string; code?: string; verdict: string }> };
+  assert.ok(report.items.some(i => i.check === 'limb_order' && i.verdict !== 'pass'), '다리에 답해도 나9는 남는다');
+});

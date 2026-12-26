@@ -295,7 +295,8 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       if (seen >= HAND_SEEN) { seenHands.add(p.id); log(`[vision] ${p.id}번 ${p.name}: 손 인식 모델이 손으로 알아봤어요 (${seen.toFixed(2)})`); }
     } catch (e) { log(`[vision] ${p.id}번 ${p.name}: 모델을 돌리지 못했어요 (${(e as Error).message}).`); }
   }
-  const hidden: HiddenHand[] = hiddenHands(feats, names.parts, reading.raw.parts, checkedHands, seenHands);
+  const fromFile = new Set(Object.keys(input.nameHints).filter(id => !(id in (answers.parts ?? {}))).map(Number));
+  const hidden: HiddenHand[] = hiddenHands(feats, names.parts, reading.raw.parts, checkedHands, seenHands, fromFile);
   for (const p of names.parts) if (p.role !== 'hand' && (human[p.id] === 'right' || human[p.id] === 'left') && !hidden.some(h => h.id === p.id)) hidden.push({ id: p.id, name: p.name, why: 'human' });
   lap('naming', t);
 
@@ -358,11 +359,13 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   if (blocking.length && !o.noAsk) {
     // 이름을 묻느라 멈춰도 파츠 그림만으로 볼 수 있는 사전 검수는 해서 같이 알린다.
     // 그림을 다시 받아야 하는 것을 이름에 답한 다음 실행에서야 알리면 한 번을 헛돈다. 기준 그림과 견주는 검사는 오래 걸리고 이름에 기대서, 이름을 정한 뒤에 한다.
-    const a = analyzeParts(), early = anatomyGate(handInputs(), limbsOf(a, 'arm'), limbsOf(a, 'leg'), answers.checks, { human, about });
+    const a = analyzeParts(), early = anatomyGate(handInputs(), limbsOf(a, 'arm'), limbsOf(a, 'leg'), answers.checks, { human, about, hiddenHands: hidden });
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, stage: 'before_names', verdict: early.verdict, hands_swapped: handsSwapped, items: early.items }, null, 1));
     const bad = early.items.filter(i => i.blocking && i.verdict === 'fail'), hand = early.items.filter(i => i.check === 'hand_side' && i.blocking && i.verdict === 'unknown');
     const said = ['파츠 이름에 답이 필요해서 리깅을 시작하지 않았어요.'];
     if (bad.length) said.push(`파츠 그림만으로 먼저 본 사전 검수에서 불합격이 ${bad.length}건 있어요. ${bad.map(i => `${itemPartKo(i.part)}: ${i.why}`).join(' ')} 이름에 답해도 여기서 리깅이 막히고, 그림이 틀린 것이면 그 파츠를 다시 받아야 해요. 이름이 바뀌면 이 결과도 바뀔 수 있으니, 그 파츠의 이름이 맞는지 먼저 보세요. 다시 받는 요청서는 이름에 답한 다음 실행에서 나와요.`);
+    const renamed = early.items.filter(i => i.check === 'hand_named' && i.blocking && i.verdict === 'unknown');
+    if (renamed.length) said.push(`${renamed.map(i => `${i.id}번 ${i.part}`).join(', ')}: 손일 수 있는 조각에 손이 아닌 이름이 붙어 있어요. 이름에 답할 때 손이면 hand_R이나 hand_L로 적고, 아니면 사용자에게 확인해 주세요.`);
     if (hand.length) said.push(`${hand.map(i => `${i.id}번 ${i.part}`).join(', ')}: 오른손인지 왼손인지 사용자가 확인해야 해요. 사용자에게 debug/hands.webp를 보여 주고, 정해 준 쪽을 --human-hand ${hand.map(i => `${i.id}=<right|left>`).join(',')}로 주세요.`);
     said.push('그림을 보고 답할 나머지 질문은 이름을 정한 뒤에 물어요.');
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. --no-ask를 주면 지금 추정대로 끝까지 가요.' }, null, 1));
@@ -456,7 +459,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     else if (misnamed.length) next.push('answers.json의 parts에서 진짜 몸통 조각의 번호에 torso라고 적고, 몸통이라고 잘못 붙었던 조각에는 맞는 이름(예: hair_back, 소품이면 이름)을 적어 다시 실행하세요. debug/numbered.webp에 조각 번호가 있어요. 그림을 다시 받을 일은 아니에요.');
     else if (refBad.length) next.push('기준 그림부터 바꿔 주세요: 이 파츠들과 같은 캐릭터, 같은 옷이고 두 손과 팔다리가 바르게 그려진 전신 그림을 --ref로 주고 다시 실행하세요. 파츠를 다시 그리라는 요청서는 내지 않았어요. 기준 그림을 바꾸면 질문 이름이 달라져 다시 물어요.', ...(bad.length > refBad.length ? ['다른 불합격 항목은 기준 그림을 바꾼 뒤에 다시 검수해요.'] : []));
     else if (!facing.length && bad.length > handNamed.length + (guide ? 0 : handShared.length)) next.push(guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.');
-    if (!facing.length && bad.some(i => i.check === 'hand_side')) next.push('눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.');
+    if (!facing.length && bad.some(i => i.check === 'hand_side' && i.code !== 'HAND_SHARED_TWO_SIDES')) next.push('눈 확인 답이 틀렸다면 answers.json을 고쳐 다시 실행하세요.');
     const report = { tool: 'madirig', version: await version(), status: 'blocked', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: guide, show: guide ? [...show, guide.file] : show, next };
     await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
     await writeFile(join(dir, 'REPORT.md'), blockedMarkdown(report));
@@ -509,7 +512,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       }
     }
     // 팔다리의 앞뒤(나9). 방향이 틀린 파츠가 있으면 자리도 믿을 수 없으니, 고친 뒤에 견준다.
-    const order = direction.some(d => d.verdict === 'fail') ? undefined : limbOrder(analysis, place.ctx, m => log(`[order] ${m}`));
+    // 맞춤은 뒤집혔다고 해도 사전 검수가 발끝을 보고 묻기로 바꾼 다리는 리깅까지 갈 수 있으니, 그때도 앞뒤를 견준다.
+    const mirrored = anatomyGate(handInputs(), limbIn('arm'), limbIn('leg'), answers.checks, { human, direction, directionMargin: DIR_MARGIN }).items.some(i => i.check === 'direction' && i.verdict === 'fail');
+    const order = mirrored ? undefined : limbOrder(analysis, place.ctx, m => log(`[order] ${m}`));
     lap('direction', tDir);
     // 몸통 이름(가5): 몸통이 기준 그림에서 맞지 않고 이름 없는 더 넓은 조각이 있으면 묻는다.
     const torsoNamed = names.parts.find(p => p.name === 'torso');
