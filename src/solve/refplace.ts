@@ -127,7 +127,7 @@ export const SPOT_LIMITS: { leg: Limit; arm: Limit } = {
 export interface SpotGaps {
   /** 고관절에서 발바닥까지. 음수면 다리가 짧게(위로) 붙은 것. lift는 다리 그림의 위쪽을 이만큼(px) 더 그리면 맞는 길이이고, times는 그때 다리 그림의 길이가 지금의 몇 배인지다. */
   leg?: { v: number; side: Side; lift: number; times: number };
-  /** 옷 밑단이 다리의 어디까지 내려오는지. 양수면 옷이 낮다. by는 거기를 덮은 파츠, px는 그 파츠의 그림에서의 길이. blur: 덮은 것과 다리의 색이 같아 밑단을 가릴 수 없다. */
+  /** 옷 밑단이 다리의 어디까지 내려오는지. 양수면 옷이 낮다. by는 거기를 덮은 파츠, px는 그 파츠의 그림에서의 길이. blur: 덮은 것과 다리의 색이 같거나 다리가 다 덮여 밑단을 잴 수 없다. */
   hem?: { v: number; side: Side; by: string; px: number };
   blur?: true;
   /** 어깨에서 손목까지. 음수면 팔이 짧다. sure: 기준 그림에서 팔을 그린 자세 그대로 찾았고, 길어서 넘친 끝에 팔이 보이지 않는다. times는 팔 길이를 지금의 몇 배로 하면 기준 그림과 같은지. */
@@ -311,7 +311,7 @@ export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p 
     } else if (offHem) say.push(`그래서 옷이 다리를 키의 ${pct(hem.v)}만큼 ${hem.v > 0 ? '더' : '덜'} 가려요`);
     out.push({
       ...base, label: '다리와 옷 (기준 그림 대비)', where: '다리와 옷', same: offLeg ? way('leg', leg.v) : offHem ? way('hem', hem!.v) : 'ok', value: `다리 ${sign(leg.v)}, 옷 밑단 ${hem ? `${pct(hem.v)} ${hem.v >= 0 ? '낮음' : '높음'}` : '재지 못함'}`, pass: !offLeg && !offHem, limits: [L], share: Math.min(share(leg.v, L.value), hem ? share(hem.v, L.value) : 100), redraw,
-      detail: `키에 견준 차이이고, 임시 기준은 ${pct(L.value)} 이하예요.${say.length ? ` ${say.join('. ')}. 그림이 아니라 관절 자리가 틀린 것인지도 기준 그림과 나란히 놓고 봐 주세요.` : ''}${g.blur ? ' 옷과 다리의 색이 같아서 밑단의 자리는 재지 못했어요.' : ''}`,
+      detail: `키에 견준 차이이고, 임시 기준은 ${pct(L.value)} 이하예요.${say.length ? ` ${say.join('. ')}. 그림이 아니라 관절 자리가 틀린 것인지도 기준 그림과 나란히 놓고 봐 주세요.` : ''}${g.blur ? ' 옷과 다리의 색이 같거나 옷이 다리를 다 덮어서 밑단의 자리는 재지 못했어요.' : ''}`,
     });
   }
   const armOff = g.arms.filter(x => x.v < -A.value || x.v > (x.sure ? A.value : LONG_UNSURE)), shOff = g.shoulders.filter(x => Math.abs(x.v) > A.value), missing = SIDES.filter(s => !g.arms.some(x => x.side === s));

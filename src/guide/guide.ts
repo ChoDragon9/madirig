@@ -142,6 +142,9 @@ export async function keepResize(path: string, rig: SolvedRig): Promise<void> {
 
 interface Item { markedNote?: string; n: number; part: string; other: string; joint: string; code: string; title: string; where: string; why: string; files: string[]; marked?: string; save: string; prompt: string }
 
+/** 기준 그림이나 몸에 견줘 길이를 고쳐 달라고 이미 적은 팔다리는, 좌우를 맞추라는 요청에서 뺀다: 한 파츠에 다른 길이 둘을 요청하지 않는다. */
+export const notAsked = <T extends { kind: 'arm' | 'leg'; short: 'R' | 'L' }>(uneven: readonly T[], asked: ReadonlyArray<{ part: string; what: string }>): T[] => uneven.filter(u => !asked.some(o => o.part === `${u.kind}_${u.short}` && o.what === 'length'));
+
 export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   const { solved, solver } = a;
   const groups = new Map<string, { joint: string; kind: Kind; codes: Set<string>; lims: SolveResult['partsLimits'] }>();
@@ -280,7 +283,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   const uneven = best?.global.find(g => g.key === 'symmetry' && !g.pass);
   if (best && uneven) {
     const drawn = (kind: 'arm' | 'leg'): { R: number; L: number } => { const at = (s: 'R' | 'L'): number => (a.analysis[kind][s]?.profile.L ?? 0) * (best.choice.scale[`${kind}_${s}`] ?? 1); return { R: at('R'), L: at('L') }; };
-    for (const { kind, short, diff } of shortLimbs(uneven.over ?? [], { arm: drawn('arm'), leg: drawn('leg') })) {
+    for (const { kind, short, diff } of notAsked(shortLimbs(uneven.over ?? [], { arm: drawn('arm'), leg: drawn('leg') }), odd)) {
       const lr = a.analysis[kind].R!.profile.L, ll = a.analysis[kind].L!.profile.L, { R: sr, L: sl } = drawn(kind), long = short === 'R' ? 'L' : 'R';
       const part = `${kind}_${short}`, other = `${kind}_${long}`;
       const nowLen = Math.round(short === 'R' ? lr : ll), wantLen = Math.round((short === 'R' ? sl : sr) / (best.choice.scale[part] ?? 1));

@@ -1,8 +1,9 @@
 // 나18: 다리와 옷, 어깨와 팔이 기준 그림과 같은 자리에 같은 길이로 있는지. 틀린 예와 맞는 예, 그리고 그 자리를 따라 조립하는지.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type Built, SIDES, assemble, defaultChoice } from '../src/core/assemble.js';
+import { type Built, SIDES, assemble, defaultChoice, xfApply } from '../src/core/assemble.js';
 import { checkLine, judge } from '../src/core/verdict.js';
+import { notAsked } from '../src/guide/guide.js';
 import { PROBLEMS } from '../src/core/problems.js';
 import { SPOT_LIMITS, type RefView, type SpotGaps, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, sureTorso, withSpot, wristSpots } from '../src/solve/refplace.js';
 import { type GlobalItem, Solver } from '../src/solve/solve.js';
@@ -16,7 +17,7 @@ const of = (gs: GlobalItem[], where: string): GlobalItem => gs.find(g => g.where
 test('나18 맞는 예: 기준 안의 차이는 묻지 않고, 가려져서 재지 못한 팔은 못 쟀다고 적기만 한다', () => {
   assert.equal(verdict(spotChecks(gaps())), 'pass');
   const hidden = spotChecks(gaps({ arms: [], shoulders: [] })), arm = of(hidden, '어깨와 팔'); assert.equal(verdict(hidden), 'pass'); assert.equal(arm.value, '재지 못함'); assert.match(arm.detail, /앞쪽과 뒤쪽 팔 길이는 .* 재지 못했어요/); assert.equal(arm.share, undefined, '재지 못한 것은 점수에 넣지 않는다');
-  const blur = spotChecks(gaps({ hem: undefined, blur: true })); assert.equal(verdict(blur), 'pass'); assert.match(of(blur, '다리와 옷').detail, /색이 같아서 밑단의 자리는 재지 못했어요/);
+  const blur = spotChecks(gaps({ hem: undefined, blur: true })); assert.equal(verdict(blur), 'pass'); assert.match(of(blur, '다리와 옷').detail, /밑단의 자리는 재지 못했어요/);
   assert.equal(verdict(spotChecks(gaps({ arms: [{ side: 'R', v: 0.045, sure: false, times: 0.9 }] }))), 'pass', '끝을 확인하지 못한 조금 긴 팔');
 });
 
@@ -123,4 +124,23 @@ test('조립: 다리를 몸통의 윤곽이 아니라 기준 그림에서 보인
     return { v: spotGaps(a, top.built, view, LEGS)!.leg!.v, at: top.choice.hip.R!.parent[1] - top.choice.hip.R!.child[1] };
   };
   const mid = y(-115), up = y(-145); assert.ok(Math.abs(mid.v) < 0.015, `${mid.v}`); assert.ok(Math.abs(up.v) < 0.015, `${up.v}`); assert.ok(Math.abs(mid.at - up.at - 30) < 12, `${mid.at} ${up.at}`);
+});
+
+const solved = (o: PuppetOptions, view?: RefView): Built => { const { a, skin } = puppetParts(o); return new Solver({ analysis: a, skin, placements: [], scaleSets: { sheet: {} }, scaleNotes: { sheet: '그려진 배율' }, name: 't', maxRefine: 40, eye: { pending: 0, failed: [] }, ...(view ? { refView: view, refCentres: { leg_R: [0, 0], leg_L: [0, 0] } } : {}) }).solve().rigs[0].built; };
+const joint = (b: Built, n: string): number => b.joints.find(j => j.name === n)!.y;
+
+test('조립: 어깨도 기준 그림에서 보인 높이에 붙인다', () => {
+  const b = (dy: number): number => { const o = {}, q = solved(o, puppetView(o, {}, { arm_R: [-325, dy], arm_L: [-315, dy] })), neck = joint(q, 'neck'); return joint(q, 'shoulder_R') - neck; }, high = b(5), low = b(35);
+  // 윤곽만 보면 두 기준 그림에서 똑같이 붙는다. 이음매가 깨끗한 데까지만 따라가므로 30px을 다 옮기지는 않는다.
+  assert.ok(low - high > 5, `${high} ${low}`);
+});
+
+test('조립: 기준 그림에서 소매 끝이 보이면 손을 거기까지 내려, 손이 소매 끝을 덮지 않는다', () => {
+  const o = { sleeves: true, stub: true }, at = { hand_R: [-637, 235] as [number, number], hand_L: [-607, 235] as [number, number] }, reach = (q: Built): number => { const m = q.xf.get('hand_R')!, h = q.pieces.get('hand_R')!.box; return xfApply(m, h.x + h.w / 2, h.y + h.h)[1] - joint(q, 'shoulder_R'); };
+  const free = reach(solved(o)), seen = reach(solved(o, puppetView(o, {}, at))); assert.ok(seen - free > 15, `${free} ${seen}`);
+});
+
+test('수정 요청서: 기준 그림에 맞춰 길이를 고쳐 달라고 한 다리에, 좌우를 맞추라며 다른 길이를 또 적지 않는다', () => {
+  const uneven = [{ kind: 'leg' as const, short: 'L' as const }, { kind: 'arm' as const, short: 'R' as const }];
+  assert.deepEqual(notAsked(uneven, [{ part: 'leg_L', what: 'length' }, { part: 'arm_R', what: 'size' }]), [uneven[1]]); assert.deepEqual(notAsked(uneven, []), uneven);
 });
