@@ -112,7 +112,7 @@ export function readLimits(text: string): Limit[] {
     let top: ts.Node = n; while (ts.isPrefixUnaryExpression(top.parent)) top = top.parent;
     const p = top.parent;
     // 반올림을 봐주는 아주 작은 값과, 끝이 없다는 뜻의 큰 값은 기준값이 아니다.
-    const size = Math.abs(Number(n.text)); if (size < 1e-3 || size >= 1e6 || TURN.has(size)) return;
+    const size = Math.abs(Number(n.text)); if (size < 1e-3 || size >= 1e4 || TURN.has(size)) return;
     const compared = ts.isBinaryExpression(p) && COMPARE.has(p.operatorToken.kind) && !(ts.isForStatement(p.parent) && p.parent.condition === p);
     let owner: ts.Node = p; while (ts.isPropertyAssignment(owner) || ts.isObjectLiteralExpression(owner) || ts.isAsExpression(owner) || ts.isSatisfiesExpression(owner)) owner = owner.parent;
     const constant = ts.isVariableDeclaration(owner) && ts.isIdentifier(owner.name) && /^[A-Z][A-Z0-9_]+$/.test(owner.name.text) ? owner.name.text : null;
@@ -137,10 +137,13 @@ export function runnable(text: string): Set<number> {
 }
 
 /** 줄이 든 함수(이름이 있는 것) 가운데 가장 바깥쪽의 이름과 자리. 함수 밖의 줄은 그 선언의 이름. */
-export interface Block { name: string; start: number; end: number; text: string }
+export interface Block { name: string; start: number; end: number; /** 돌아가는 문장이 시작하는 줄. 함수의 머리(이름과 받는 값)만 바뀐 것은 새로 도는 코드가 아니다. */ body: number; text: string }
 export function blocks(text: string): Block[] {
   const f = parse(text), got: Block[] = [];
-  const add = (name: string, n: ts.Node): void => { got.push({ name, start: lineOf(f, n.getStart(f)), end: lineOf(f, n.getEnd()), text: n.getText(f) }); };
+  const add = (name: string, n: ts.Node): void => {
+    const fn = ts.isVariableDeclaration(n) ? n.initializer : n, first = fn && ts.isFunctionLike(fn) && 'body' in fn && fn.body && ts.isBlock(fn.body as ts.Node) ? (fn.body as ts.Block).statements[0] : undefined;
+    got.push({ name, body: lineOf(f, (first ?? n).getStart(f)), start: lineOf(f, n.getStart(f)), end: lineOf(f, n.getEnd()), text: n.getText(f) });
+  };
   for (const s of f.statements) {
     if (ts.isImportDeclaration(s) || ts.isExportDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) continue;
     if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) add(d.name.getText(f), d);

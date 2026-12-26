@@ -121,7 +121,7 @@ async function reach(cx: Cx, changed: string[], picked: Array<{ file: string; te
     const note: Finding[] = [], block = ran.flatMap(r => [...r.out.matchAll(/^not ok \d+ - (.+)$/gm)].map(m => ({ r, m }))).map(({ r, m }) => ({ check: '고친 뒤에도 떨어지는 테스트', where: r.file, text: `"${m[1]}"이 고친 코드에서 떨어져요.` }));
     for (const f of cx.diff.files.filter(x => !x.gone && mine.includes(x.path))) {
       const text = await cx.head(f.path), code = runnable(text), hit = hits.get(f.path);
-      const lost = blocks(text).filter(b => { const lines = [...f.added.keys()].filter(l => l >= b.start && l <= b.end && code.has(l)); return lines.length && !lines.some(l => hit?.get(l)); });
+      const lost = blocks(text).filter(b => { const lines = [...f.added.keys()].filter(l => l >= b.body && l <= b.end && code.has(l)); return lines.length && !lines.some(l => hit?.get(l)); });
       if (lost.length) note.push({ check, where: `${f.path}:${lost[0].start}`, text: `${lost.map(b => b.name).join(', ')}: 고치기 전에 떨어지던 테스트가 이곳을 지나가지 않아요. 이 고침을 확인하는 테스트를 넣거나, 동작을 안 바꾸는 정리면 넘기세요.` });
     }
     return { block, note };
@@ -186,7 +186,7 @@ export async function skipped(cx: Cx): Promise<Part> {
   return { block, note: [...before].filter(([name]) => !after.has(name)).map(([name, file]) => ({ check: '없어진 테스트', where: file, text: `"${name}" (이름만 바꿨는지, 확인하던 것이 없어졌는지 보세요)` })) };
 }
 
-const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?|ico|heic|psd|pdf|zip|mp4|mov|webm|svg)$/i, MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi;
+const PICTURE = /\.(png|jpe?g|webp|gif|bmp|tiff?|ico|heic|psd|pdf|zip|mp4|mov|webm|svg|hidden)$/i, MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi;
 const MAIL_OK = /(@users\.noreply\.github\.com|^noreply@(?:anthropic|github)\.com|^git@(?:github|gitlab)\.com|^git@bitbucket\.org)$/i;
 // 이름 자리에는 한글도 온다. <이름>, …, $USER 같은 자리 표시는 빼고 본다.
 const NAME = '(?![<…$*{.])[^\\s/\\\\"\'`<>()\\[\\],:;|]+';
@@ -205,7 +205,10 @@ export async function personal(cx: Cx): Promise<Part> {
     for (const [at, say] of SECRETS) for (const m of text.match(at) ?? []) add(m, say.replace('$', () => m));
   };
   const bytes = '그림이나 바이너리 파일이에요. 저장소는 공개라 넣지 않아요. 저장소 밖에 두세요.';
+  // 깨뜨려 둔 테스트 그림(npm run hide-image)은 넣어도 된다. 이름만 바꾼 진짜 그림이 지나가지 않게 첫 글자들까지 본다 (tests/helpers/hidden.ts의 HEAD).
+  const hidden = async (rev: string, path: string): Promise<boolean> => /^tests\/images\/[^/]+\.hidden$/.test(path) && !!(await fileAt(cx.root, rev, path))?.startsWith('madirig-hidden-1\n');
   for (const f of cx.diff.files) {
+    if (!f.gone && await hidden(cx.diff.head, f.path)) continue;
     if (!f.gone && (f.binary || (PICTURE.test(f.path) && f.isNew))) { seen.add(`${f.path}\0binary`); block.push({ check, where: f.path, text: bytes }); }
     if (!f.gone) read(f.path, f.path, f.path);
     for (const [line, text] of f.added) read(`${f.path}:${line}`, f.path, text);
@@ -213,6 +216,7 @@ export async function personal(cx: Cx): Promise<Part> {
   const past = ' 뒤 커밋에서 지웠어도 올리면 이력에 남아요. 그 커밋을 고쳐 쓰세요.';
   for (const a of await history(cx.root, cx.diff.base, cx.diff.head)) {
     const where = `커밋 ${a.commit} ${a.path}${a.line ? `:${a.line}` : ''}`;
+    if (await hidden(a.commit, a.path)) continue;
     if (a.text === null || (!a.line && PICTURE.test(a.path))) { if (!seen.has(`${a.path}\0binary`)) { seen.add(`${a.path}\0binary`); block.push({ check, where, text: `${bytes}${past}` }); } }
     else read(where, a.path, a.line ? a.text : a.path, past);
   }
@@ -311,7 +315,7 @@ function named(path: string, text: string): string[] {
   const got = new Set<string>();
   if (/^(src\/cli|examples)\//.test(path)) {
     for (const m of text.matchAll(/\boptions(?:\.(?!length\b)([a-z]\w*)|\['([a-z][\w-]*)'\]|, '([a-z][\w-]*)')(?!\w|\()/g)) got.add(`--${m[1] ?? m[2] ?? m[3]}`);
-    for (const m of text.matchAll(/\b(?:checkArgs|onlyOptions)\([^;]*?\);|\b(?:RUN|OPTIONS)\b[^=;]*=[^;]*;/g)) for (const a of m[0].matchAll(/\[[^\]]*\]/g)) for (const n of a[0].matchAll(/'([a-z][a-z-]+)'/g)) got.add(`--${n[1]}`);
+    for (const m of text.matchAll(/\b(?:checkArgs|onlyOptions)\([^;]*?\);|\b(?:RUN|OPTIONS)\b[^=;]*=[^;]*;/g)) for (const a of m[0].matchAll(/\[[^\]]*\]/g)) for (const n of a[0].matchAll(/'(?!options')([a-z][a-z-]+)'/g)) got.add(`--${n[1]}`);
     for (const m of text.matchAll(/\/\^--([a-z][a-z-]+)/g)) got.add(`--${m[1]}`);
   }
   return [...got];
@@ -420,7 +424,7 @@ export function forAi(r: Review): string[] {
     ...r.expects.map(e => `\`${e.file}\` ${e.name} (**있던 테스트의 기대값을 고침**: 느슨해지지 않았는지)`), ...idle.map(p => `\`${p.file}\` ${p.name} (고치기 전에도 통과: 맞는 입력을 지키는 테스트인지)`)]);
   add('**바뀐 안내 글이 뜻이 통하는가.**', r.said.map(s => `\`${s.where}\` ${s.was === undefined ? '' : `앞: "${brief(s.was, 200)}" → `}"${brief(s.now, 200)}"`));
   if (typeof r.drawn === 'object') add('**달라진 결과가 맞는 변화인가** (기계가 그린 그림, 앞 → 뒤).', changes(r.drawn));
-  add('**바뀐 합격 검사가 알맞은가.** 이 함수와 값만 봐요.', [...r.judges.map(j => `\`${j.where}\` ${j.name}${j.codes.length ? `: ${j.codes.join(', ')}` : ''}`),
+  add('**바뀐 합격 검사가 알맞은가.** 기준값이 맞는지, 이 고침 때문에 틀린 그림이 피해 합격하는 길이 새로 생겼는지. 여기 적은 함수와 값만 봐요.', [...r.judges.map(j => `\`${j.where}\` ${j.name}${j.codes.length ? `: ${j.codes.join(', ')}` : ''}`),
     ...r.limits.map(l => `기준값 \`${l.where}\` ${l.text}${l.was === undefined ? ' (새 값)' : ` (전에는 ${l.was})`}: ${SOURCE[l.source]}`)]);
   return got;
 }
@@ -433,7 +437,7 @@ export function toMarkdown(r: Review, base: string, coverageOnly = false): strin
   return `${head}
 ## AI가 볼 것
 
-${ai.length ? `아래에 적은 것만 봐요. 막음과 알림은 도구가 이미 봤고, 검사를 피해 가는 새 길을 찾는 일은 여기에 들지 않아요.${ai.some(a => a.includes('새 테스트가 요구와')) && r.proof.length && !r.proof.some(p => p.before === 'fails') ? ' **고치기 전에 떨어진 테스트가 하나도 없어요.** 새로 생긴 것을 부르거나 돌지 못한 것뿐이라, 테스트가 정말 고침을 보는지 읽어 보세요.' : ''}\n\n${ai.join('\n')}` : '없어요. 테스트, 안내 글, 결과, 합격 검사 가운데 바뀐 것이 없어요.'}
+${ai.length ? `아래에 적은 것만 봐요. 막음과 알림은 도구가 이미 봤어요. ${r.judges.length || r.limits.length ? '검사를 피해 합격하는 길은 바뀐 합격 검사에서만 찾아요.' : '합격 검사가 바뀌지 않아서, 피해 합격하는 길은 찾지 않아요.'}${ai.some(a => a.includes('새 테스트가 요구와')) && r.proof.length && !r.proof.some(p => p.before === 'fails') ? ' **고치기 전에 떨어진 테스트가 하나도 없어요.** 새로 생긴 것을 부르거나 돌지 못한 것뿐이라, 테스트가 정말 고침을 보는지 읽어 보세요.' : ''}\n\n${ai.join('\n')}` : '없어요. 테스트, 안내 글, 결과, 합격 검사 가운데 바뀐 것이 없어요.'}
 
 ## 기계가 그린 그림의 앞뒤
 
