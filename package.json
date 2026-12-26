@@ -14,6 +14,7 @@
   "scripts": {
     "build": "tsc -p .",
     "prepare": "tsc -p .",
+    "build:native": "node native/build.mjs",
     "test": "tsc -p . && node examples/test.mjs",
     "typecheck": "tsc -p . --noEmit",
     "review": "node examples/review.mjs",

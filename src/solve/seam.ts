@@ -4,6 +4,7 @@ import { PartPiece } from '../core/split.js';
 import { xfAbout, xfInvert, Xf } from '../core/assemble.js';
 import { Limit } from '../core/verdict.js';
 import { VISIBLE_PX, unitsPerScreenPx } from '../core/screen.js';
+import { scratch } from '../native/kernel.js';
 import type { RigidInput } from './checks.js';
 
 export const SEAM_LIMITS = {
@@ -29,15 +30,6 @@ function alphaAt(piece: PartPiece, x: number, y: number): number {
   return (g(x0, y0) * (1 - fx) + g(x0 + 1, y0) * fx) * (1 - fy) + (g(x0, y0 + 1) * (1 - fx) + g(x0 + 1, y0 + 1) * fx) * fy;
 }
 
-/** 0이 아닌 칸에서 0인 칸까지의 거리 (체스판 근사). 창 밖은 0으로 본다. */
-function depthOf(mask: Uint8Array, n: number): Float32Array {
-  const d = new Float32Array(n * n), B = Math.SQRT2;
-  const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= n || y >= n ? 0 : d[y * n + x]);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const p = y * n + x; d[p] = mask[p] ? Math.min(at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + B, at(x + 1, y - 1) + B) : 0; }
-  for (let y = n - 1; y >= 0; y--) for (let x = n - 1; x >= 0; x--) { const p = y * n + x; if (mask[p]) d[p] = Math.min(d[p], at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + B, at(x - 1, y + 1) + B); }
-  return d;
-}
-
 export interface HoleResult {
   /** 가장 큰 구멍의 지름 (화면 px). */
   px: number;
@@ -61,49 +53,24 @@ export function holeMeter(inp: RigidInput, rigHeight: number): (angles: number[]
   const half = w * 1.1, n = Math.min(900, Math.max(24, Math.ceil(half * 2 / step))), st = half * 2 / n;
   const J: [number, number] = [inp.pick.parent[0] * inp.parentScale, inp.pick.parent[1] * inp.parentScale];
   const cx: Xf = xfAbout(inp.pick.child, J, inp.childScale, inp.childRot);
-  const at = (i: number): number => (i + 0.5) * st - half;
-  const P = new Float32Array(n * n);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) P[y * n + x] = alphaAt(inp.parent, (J[0] + at(x)) / inp.parentScale, (J[1] + at(y)) / inp.parentScale) / 255;
-  const C = new Float32Array(n * n), bg = new Uint8Array(n * n), seen = new Uint8Array(n * n), hole = new Uint8Array(n * n);
-  const rDisc = 0.45 * w, stack = new Int32Array(n * n);
+  const pa = inp.parent, ch = inp.child, me = {}, k = scratch();
+  // 칸마다의 계산은 C++가 한다 (native/seam.cpp).
+  const setup = (): void => {
+    k.call.hole_setup(n, st, half, w, st / unitsPerScreenPx(rigHeight), J[0], J[1], inp.parentScale,
+      k.put(pa.image.data), pa.box.x, pa.box.y, pa.image.w, pa.image.h, k.put(ch.image.data), ch.box.x, ch.box.y, ch.image.w, ch.image.h);
+    best = k.room(5);
+  };
+  let best = 0;
   return (angles: number[]): HoleResult => {
-    const best: HoleResult = { px: 0, angle: 0, x: 0, y: 0, drawnPx: 0 };
-    const pxPer = st / unitsPerScreenPx(rigHeight);
+    k.own(me, setup); k.write(best, [0, 0, 0, 0, 0]);
     for (const deg of angles) {
       const r = -deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
       // 시트 좌표로 바로 가는 아핀 (칸마다 삼각함수를 부르지 않게).
       const O = xfInvert(cx, J[0], J[1]), ax = xfInvert(cx, J[0] + c, J[1] + s), ay = xfInvert(cx, J[0] - s, J[1] + c);
-      const ux = ax[0] - O[0], uy = ax[1] - O[1], vx = ay[0] - O[0], vy = ay[1] - O[1];
-      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        const X = at(x), Y = at(y), p = y * n + x;
-        C[p] = alphaAt(inp.child, O[0] + ux * X + vx * Y, O[1] + uy * X + vy * Y) / 255;
-        bg[p] = 1 - (1 - P[p]) * (1 - C[p]) < 0.5 ? 1 : 0;
-      }
-      seen.fill(0); hole.fill(0);
-      let any = false, drawn = false;
-      const drawnMask = new Uint8Array(n * n);
-      for (let q = 0; q < n * n; q++) {
-        if (!bg[q] || seen[q]) continue;
-        // 뒤가 비치는 덩어리 하나. 창 끝에 닿으면 바깥이다.
-        let top = 0, open = false, near = false, rp = 0, rc = 0, ring = 0; const cells: number[] = [];
-        stack[top++] = q; seen[q] = 1;
-        while (top) {
-          const p = stack[--top], x = p % n, y = (p / n) | 0; cells.push(p);
-          if (x === 0 || y === 0 || x === n - 1 || y === n - 1) { open = true; continue; }
-          const X = at(x), Y = at(y); if (X * X + Y * Y <= w * w * 0.25) near = true;
-          // 이웃 네 칸. 배열을 만들지 않는다 (비치는 칸마다 도는 곳이라 느려진다).
-          for (let m = 0; m < 4; m++) { const k = m === 0 ? p - 1 : m === 1 ? p + 1 : m === 2 ? p - n : p + n; if (bg[k]) { if (!seen[k]) { seen[k] = 1; stack[top++] = k; } } else { ring++; if (P[k] >= 0.5) rp++; if (C[k] >= 0.5) rc++; } }
-        }
-        if (open || !near) continue;
-        // 둘레가 한 파츠로만 이루어진 구멍은 그 파츠 안에 그려진 것이다 (뚫린 갑옷). 관절 원 안이면 그래도 센다.
-        const single = rp >= ring * 0.98 && rc <= ring * 0.02 || rc >= ring * 0.98 && rp <= ring * 0.02;
-        for (const p of cells) if (single) { drawnMask[p] = 1; drawn = true; } else { hole[p] = 1; any = true; }
-      }
-      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const X = at(x), Y = at(y), p = y * n + x; if (bg[p] && X * X + Y * Y <= rDisc * rDisc) { hole[p] = 1; any = true; } }
-      if (any) { const d = depthOf(hole, n); for (let p = 0; p < n * n; p++) { const v = d[p] ? (2 * d[p] - 0.5) * pxPer : 0; if (v > best.px) { best.px = v; best.angle = deg; best.x = at(p % n); best.y = at((p / n) | 0); } } }
-      if (drawn) { const d = depthOf(drawnMask, n); for (let p = 0; p < n * n; p++) best.drawnPx = Math.max(best.drawnPx, d[p] ? (2 * d[p] - 0.5) * pxPer : 0); }
+      k.call.hole_angle(deg, O[0], O[1], ax[0] - O[0], ax[1] - O[1], ay[0] - O[0], ay[1] - O[1], best);
     }
-    return best;
+    const [px, angle, x, y, drawnPx] = k.doubles(best, 5);
+    return { px, angle, x, y, drawnPx };
   };
 }
 

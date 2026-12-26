@@ -1,0 +1,99 @@
+// C++로 옮긴 계산(native/, src/native/)이 옮기기 전의 JavaScript와 같은 값을 내는지, 저장소에 든 빌드가 C++와 같은지.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { matchPart, prepareRef } from '../src/core/refmatch.js';
+import { Kernel } from '../src/native/kernel.js';
+import { SOURCE } from '../src/native/wasm.js';
+import { checkRigidJoint } from '../src/solve/checks.js';
+import { overlapMeter } from '../src/solve/meshcheck.js';
+import { holeMeter, measureHoles } from '../src/solve/seam.js';
+import { TfliteModel } from '../src/vision/tflite.js';
+import { modelPath } from '../src/vision/handside.js';
+import { BEFORE } from './helpers/native-before.js';
+import { Api, handInputs, hands, holes, joints, matches, overlaps } from './helpers/native-cases.js';
+import { joint } from './helpers/joint.js';
+
+const model = new TfliteModel(readFileSync(modelPath()));
+const api: Api = { matchPart, prepareRef, measureHoles, checkRigidJoint, overlap: overlapMeter, hand: x => model.run(x) };
+
+/**
+ * 옮기기 전의 값과 다른 줄의 번호. 옮긴 날에는 비트까지 같았다. 1e-9의 여유는 계산이 아니라 Node의 Math.sin 같은 함수가 판에 따라 끝자리가 달라질 때를 위한 것이다
+ * (값은 px, 점수, 몫이라 가장 촘촘한 합격선보다 백만 배 넘게 작다).
+ */
+const differ = (now: number[][], before: number[][]): number[] => {
+  assert.equal(now.length, before.length);
+  return now.flatMap((r, i) => (r.length === before[i].length && r.every((v, k) => Math.abs(v - before[i][k]) <= 1e-9 * Math.max(1, Math.abs(before[i][k]))) ? [] : [i]));
+};
+
+test('C++ 계산: 파츠 찾기는 옮기기 전과 같은 자리, 배율, 각도, 점수를 내고, 기준 그림이 한 칸 밀리면 다른 값을 낸다', () => {
+  assert.deepEqual(differ(matches(api), BEFORE.matches), []);
+  assert.ok(differ(matches(api, 1), BEFORE.matches).length >= BEFORE.matches.length * 0.9, '밀린 그림의 값이 옮기기 전 값과 같다고 나왔다');
+});
+
+test('C++ 계산: 관절의 구멍과 성근 재기는 옮기기 전과 같고, 자식을 3도 더 돌리면 다른 값을 낸다', () => {
+  assert.deepEqual(differ(holes(api), BEFORE.holes), []);
+  assert.deepEqual(differ(joints(api), BEFORE.joints), []);
+  // 구멍이 정말 나는 입력이 들어 있어야 견준 뜻이 있다.
+  assert.ok(BEFORE.holes.some(h => h[0] > 1) && BEFORE.holes.some(h => h[4] > 1));
+  assert.ok(differ(joints(api, 3), BEFORE.joints).length > 0, '더 돌린 자식의 값이 옮기기 전 값과 같다고 나왔다');
+});
+
+test('C++ 계산: 굽힌 메시가 겹친 넓이는 옮기기 전과 같다', () => {
+  assert.deepEqual(differ(overlaps(api), BEFORE.overlaps), []);
+  assert.ok(BEFORE.overlaps.some(o => o[0] > 0) && BEFORE.overlaps.some(o => o[0] === 0));
+});
+
+test('C++ 계산: 손 인식 모델의 출력은 바로 넣은 손과 뒤집은 손 모두 옮기기 전과 같다', () => {
+  assert.deepEqual(differ(hands(api), BEFORE.hands), []);
+  // 뒤집은 그림의 값을 바로 넣은 그림의 자리에 두면 다르다고 해야 한다.
+  assert.equal(differ([BEFORE.hands[1], BEFORE.hands[0], BEFORE.hands[3], BEFORE.hands[2]], BEFORE.hands).length, 4);
+});
+
+test('손 인식 기억: 같은 입력이면 계산한 것과 같은 값을 돌려주고, 돌려받은 값이나 넣은 배열을 고쳐도 섞이지 않는다', () => {
+  const [x] = handInputs(), m = new TfliteModel(readFileSync(modelPath())), want = m.infer(x), first = m.run(x);
+  assert.deepEqual(first, want);
+  first[0].fill(-1);
+  assert.deepEqual(m.run(x), want);
+  // 같은 배열이라도 내용이 바뀌면 다시 계산한다.
+  for (let i = 0; i < x.length; i += 3) x[i] = 1 - x[i];
+  const changed = m.run(x);
+  assert.notDeepEqual(changed, want);
+  assert.deepEqual(changed, m.infer(x));
+});
+
+test('C++ 계산기: 두 관절을 번갈아 재고 그사이 다른 계산이 끼어들어도 따로 잰 것과 같다', () => {
+  const a = joint({ hole: { x: 0, y: 0, d: 6 } }), b = joint({ w: 60, hole: { x: 10, y: 4, d: 9 } }), A = holeMeter(a.inp, a.height), B = holeMeter(b.inp, b.height), at = [-20, 0, 45];
+  const mixed = at.map(d => { const x = A([d]); checkRigidJoint(b.inp); return [x, B([d])]; });
+  assert.deepEqual(mixed, at.map(d => [measureHoles(a.inp, [d], a.height), measureHoles(b.inp, [d], b.height)]));
+  assert.ok(mixed.some(([x]) => x.px > 1) && mixed.some(([, y]) => y.px > 1));
+});
+
+test('C++ 계산기: 그림 밖의 칸을 읽게 될 자리에서는 틀린 값을 내지 않고 멈춘다', () => {
+  const k = new Kernel(), f = (v: number): number => k.put(Float32Array.of(v)), u = (v: number): number => k.put(Uint8Array.of(v));
+  k.call.match_level(0, 1, 1, 1, u(0), u(1), 0, 2);
+  for (const slot of [0, 7]) k.call.match_samples(slot, 1, 1, f(0), f(0), f(0), f(0), f(1), u(0), u(0), u(0), u(0));
+  // 둘레의 빈 칸은 2인데 100번째 칸부터 훑으라고 한다.
+  const search = k.put(Float64Array.of(1, 1, -8, 8, 21, 1, 0, 0, 0, 100, 0, 101, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0)), one = k.put(Float64Array.of(1)), zero = k.put(Float64Array.of(0));
+  assert.throws(() => k.call.match_search(search, 0, 1, zero, 1, one, 1, k.room(5)), WebAssembly.RuntimeError);
+});
+
+test('C++ 빌드: 저장소에 든 WebAssembly는 지금의 C++로 빌드한 것이고, C++를 한 글자라도 고치면 지문이 달라진다', async () => {
+  const native = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'native');
+  const { sourceHash } = await import(pathToFileURL(join(native, 'sources.mjs')).href) as { sourceHash: (dir: string) => string };
+  assert.equal(SOURCE, sourceHash(native), 'native/의 C++를 고쳤으면 node native/build.mjs를 돌려 주세요');
+  const dir = mkdtempSync(join(tmpdir(), 'madirig-native-'));
+  try {
+    cpSync(native, dir, { recursive: true });
+    assert.equal(sourceHash(dir), SOURCE);
+    const file = join(dir, 'match.cpp'), code = readFileSync(file, 'utf8');
+    writeFileSync(file, code.replace('TAU = 72', 'TAU = 73'));
+    assert.notEqual(sourceHash(dir), SOURCE);
+    // 줄 끝만 다른 것(Windows에서 받은 저장소)은 같은 것으로 본다.
+    writeFileSync(file, code.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'));
+    assert.equal(sourceHash(dir), SOURCE);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

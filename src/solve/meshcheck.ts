@@ -3,6 +3,7 @@ import { Rig, RigPart, RigPlayer, RigJoint, Mat } from '../player/rig.js';
 import { Raster } from '../core/raster.js';
 import { CheckLine, Limit, checkLine } from '../core/verdict.js';
 import { SEAM_LIMITS } from './seam.js';
+import { scratch } from '../native/kernel.js';
 
 export const MESH_LIMITS = {
   flip: { value: 0, unit: '개', about: '쓰는 각도 어디에서도 뒤집히는 삼각형이 없어야 한다', source: '정의: 삼각형 넓이의 부호가 바뀌면 접힌 것이다 (Smith 학위논문, 기준표 [22])' },
@@ -123,10 +124,11 @@ export function measureBend(rig: Rig, player: RigPlayer, j: Pick<RigJoint, 'bone
     }
   }
   // 겹침: 덜 굽힌 쪽부터 본다.
+  const overlap = overlapMeter(part, share, screenPx, img);
   const big = Math.abs(range[0]) > Math.abs(range[1]) ? range[0] : range[1];
   for (let a = 10; a <= Math.abs(big) + 1e-6; a += 10) {
     const posed = player.skin(part, player.world({ rot: { [j.bone]: Math.sign(big) * a } }));
-    if (overlapArea(part, posed, share, screenPx, img) >= 1) { res.overlapAt = a; break; }
+    if (overlap(posed) >= 1) { res.overlapAt = a; break; }
   }
   res.cells = countRows(part, j, mixed);
   return res;
@@ -167,27 +169,15 @@ function singular(rest: ArrayLike<number>, posed: ArrayLike<number>, a: number, 
   return [q + r, q - r];
 }
 
-/** 자세에서 그림이 스스로 겹친 넓이 (화면 px²). 그려진 점만 센다. */
-export function overlapArea(part: RigPart, posed: ArrayLike<number>, share: ArrayLike<number>, screenPx: number, img?: Raster): number {
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (let i = 0; i < posed.length; i += 2) { x0 = Math.min(x0, posed[i]); x1 = Math.max(x1, posed[i]); y0 = Math.min(y0, posed[i + 1]); y1 = Math.max(y1, posed[i + 1]); }
-  const st = screenPx / 2, W = Math.ceil((x1 - x0) / st) + 1, H = Math.ceil((y1 - y0) / st) + 1, cnt = new Uint8Array(W * H);
-  let over = 0;
-  for (let t = 0; t < part.triangles.length / 3; t++) {
-    if (share[t] <= 0) continue;
-    const a = part.triangles[t * 3] * 2, b = part.triangles[t * 3 + 1] * 2, c = part.triangles[t * 3 + 2] * 2;
-    const ax = posed[a], ay = posed[a + 1], bx = posed[b], by = posed[b + 1], cx = posed[c], cy = posed[c + 1], q = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
-    if (Math.abs(q) < 1e-9) continue;
-    for (let y = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / st - 0.5)); y < H && y0 + (y + 0.5) * st <= Math.max(ay, by, cy); y++) for (let x = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / st - 0.5)); x < W && x0 + (x + 0.5) * st <= Math.max(ax, bx, cx); x++) {
-      const px = x0 + (x + 0.5) * st, py = y0 + (y + 0.5) * st;
-      const w1 = ((px - ax) * (cy - ay) - (cx - ax) * (py - ay)) / q, w2 = ((bx - ax) * (py - ay) - (px - ax) * (by - ay)) / q, w0 = 1 - w1 - w2;
-      // 변 위의 점은 한쪽 삼각형에서만 센다.
-      if (w0 <= 1e-9 || w1 < 0 || w2 < 0) continue;
-      if (img) { const u = Math.floor(part.uvs[a] * w0 + part.uvs[b] * w1 + part.uvs[c] * w2), v = Math.floor(part.uvs[a + 1] * w0 + part.uvs[b + 1] * w1 + part.uvs[c + 1] * w2); if (u < 0 || v < 0 || u >= img.w || v >= img.h || img.data[(v * img.w + u) * 4 + 3] < 128) continue; }
-      if (++cnt[y * W + x] === 2) over++;
-    }
-  }
-  return over / 4;
+/** 자세마다 그림이 스스로 겹친 넓이 (화면 px²)를 재는 것. 그려진 점만 센다. 메시와 그림은 한 번만 넣고 자세만 바꿔 여러 번 잰다 (native/mesh.cpp). */
+export function overlapMeter(part: RigPart, share: ArrayLike<number>, screenPx: number, img?: Raster): (posed: ArrayLike<number>) => number {
+  const me = {}, k = scratch();
+  return posed => {
+    k.own(me, () => k.call.overlap_setup(part.triangles.length / 3, k.put(Int32Array.from(part.triangles)), k.put(Float32Array.from(share)), k.put(Float64Array.from(part.uvs)), img ? k.put(img.data) : 0, img?.w ?? 0, img?.h ?? 0));
+    const here = k.call.mark(), over = k.call.overlap_count(k.put(Float64Array.from(posed)), posed.length / 2, screenPx);
+    k.call.release(here);
+    return over / 4;
+  };
 }
 
 /** 관절점이 그림의 폭 가운데에서 벗어난 몫 (폭 대비, 0이면 한가운데). 관절을 지나는 가장 짧은 가로선으로 잰다. 그림 밖이면 0.5보다 크다. 놓은 자리를 모르면 null. */
