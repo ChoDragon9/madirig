@@ -112,8 +112,8 @@ export async function untested(cx: Cx): Promise<Part> {
   const changed = await codeChanged(cx);
   if (await testsChanged(cx)) return {};
   const data = cx.diff.files.map(f => f.path).filter(p => /^(motions|models)\//.test(p));
-  const deps = async (text: string | null): Promise<string> => JSON.stringify(text ? (JSON.parse(text) as { dependencies?: object }).dependencies ?? {} : {});
-  if (cx.diff.files.some(f => f.path === 'package.json') && await deps(await cx.base('package.json')) !== await deps(await cx.head('package.json') || null)) data.push('package.json의 dependencies');
+  const deps = (text: string | null): string => JSON.stringify(text ? (JSON.parse(text) as { dependencies?: object }).dependencies ?? {} : {});
+  if (cx.diff.files.some(f => f.path === 'package.json') && deps(await cx.base('package.json')) !== deps(await cx.head('package.json') || null)) data.push('package.json의 dependencies');
   return {
     block: changed.length ? [{ check: '테스트 없는 변경', where: changed.join(', '), text: '동작이 바뀌었는데 tests/는 그대로예요. 이 변경을 확인하는 테스트를 넣으세요 (주석과 타입만 바꾼 것은 세지 않아요).' }] : [],
     note: data.length ? [{ check: '테스트 없는 데이터 변경', where: data.join(', '), text: '동작 데이터나 의존성이 바뀌었는데 tests/는 그대로예요. 결과가 달라지는지 확인하는 테스트가 필요한지 보세요.' }] : [],
