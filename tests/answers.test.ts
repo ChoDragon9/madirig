@@ -1,17 +1,18 @@
 // 답과 검사가 지금 그림에 묶이는지: 옮긴 자리(nudge), 앞뒤 머리와 시점과 자리의 답, 다시 받은 파츠의 배경과 잘린 끝.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdRun } from '../src/cli/run.js';
 import { EXIT } from '../src/cli/main.js';
 import type { Answers, Question, RunReport } from '../src/cli/report.js';
 import { loadInput } from '../src/io/input.js';
-import { readRaster, writePng } from '../src/io/image.js';
+import { rasterHash, readRaster, writePng } from '../src/io/image.js';
 import { newRaster, Raster, RGBA } from '../src/core/raster.js';
 import { quiet } from './helpers/rigged.js';
 import { sheetLines } from '../src/core/received.js';
+import { explain } from '../src/core/problems.js';
 import { runSeen } from './helpers/run.js';
 
 const json = async <T>(f: string): Promise<T> => JSON.parse(await readFile(f, 'utf8')) as T;
@@ -144,4 +145,61 @@ test('시트에서 잘린 파츠: 시트를 나눈 parts 폴더로 다시 돌려
   // 옛 판이 남긴 폴더(잰 값이 없음)도 읽는다.
   const meta = await json<{ parts: Array<{ received?: unknown }> }>(file); for (const p of meta.parts) delete p.received;
   await writeFile(file, JSON.stringify(meta)); assert.equal((await loadInput(dir)).split.parts.length, back.length);
+});
+
+/** 도구가 적은 parts 폴더를 새 결과 폴더에 옮긴다. 그 폴더를 입력으로도 쓰고 그 자리에 다시 적는다. */
+async function reused(): Promise<{ parts: string; out: string }> {
+  const out = await mkdtemp(join(tmpdir(), 'madirig-reuse-')), parts = join(out, 'parts'); await cp(join((await seen()).dir, 'parts'), parts, { recursive: true });
+  return { parts, out };
+}
+
+const hashIn = async (parts: string, n: string): Promise<string> => rasterHash(await readRaster(join(parts, `${n}.png`)));
+
+test('파츠 폴더와 답: 도구가 적은 폴더를 그대로 다시 돌리면 묻지 않고, 두 파일의 그림이 서로 바뀌면 옛 답을 쓰지 않는다', async () => {
+  const ok = await seen(), { parts, out } = await reused(), done = await answerAll(parts, ok.refPath!, {}, out); assert.deepEqual(done.last.open, []);
+  // 맞는 예: 그대로인 폴더. 답이 모두 쓰인다.
+  const same = await again(parts, ok.refPath!, done.answers, out); assert.deepEqual(same.open, []); assert.equal(same.code, done.last.code);
+  // 틀린 예: 두 파일의 내용만 맞바꾼 폴더. 그림의 목록은 같아도 어느 파츠의 그림인지가 달라졌다.
+  const mixed = await reused(); assert.notEqual(await hashIn(parts, 'hair_front'), await hashIn(parts, 'hair_back'));
+  await cp(join(parts, 'hair_front.png'), join(mixed.parts, 'hair_back.png')); await cp(join(parts, 'hair_back.png'), join(mixed.parts, 'hair_front.png'));
+  const m = await again(mixed.parts, ok.refPath!, done.answers, mixed.out); assert.equal(m.code, EXIT.NEEDS_INPUT);
+  assert.ok(m.open.some(q => q.startsWith('hair_')) && m.open.some(q => q.startsWith('look_')), m.open.join());
+});
+
+test('파츠 폴더와 답: 앞뒤 머리가 바뀌었다는 답은 한 번만 쓰이고, 같은 답으로 또 돌려도 도로 뒤집히지 않고 다시 묻는다', async () => {
+  const ok = await seen(), { parts, out } = await reused(), front = await hashIn(parts, 'hair_front'), back = await hashIn(parts, 'hair_back');
+  const hair = (await again(parts, ok.refPath!, {}, out)).qs.find(q => q.id.startsWith('hair_'))!.id, answers: Answers = { checks: { [hair]: 'swapped' } };
+  for (let i = 0; i < 3; i++) {
+    const n = await again(parts, ok.refPath!, answers, out);
+    assert.deepEqual([await hashIn(parts, 'hair_front'), await hashIn(parts, 'hair_back')], [back, front], `${i + 1}번째 실행`);
+    if (i) assert.ok(n.open.some(q => q.startsWith('hair_') && q !== hair), n.open.join());
+  }
+});
+
+test('파츠 파일 이름 바꾸기: 시트에서 끝이 잘리고 배경이 섞였던 파츠는 파일 이름을 바꿔도 두 검사에 걸리고, 그림을 바꾸면 옛 값은 쓰지 않는다', async () => {
+  const { parts } = await reused(), file = join(parts, 'parts.json'), meta = await json<{ parts: Array<{ name: string; received: { uniform: number; gap: number } }> }>(file);
+  const read = async (n: string): Promise<unknown> => { const i = await loadInput(parts); return i.split.parts.find(p => i.nameHints[p.id] === n)!.received; };
+  Object.assign(meta.parts.find(p => p.name === 'head')!.received, { gap: 0, uniform: 0.5 }); await writeFile(file, JSON.stringify(meta));
+  assert.deepEqual(await read('head'), { uniform: 0.5, gap: 0 });
+  await rename(join(parts, 'head.png'), join(parts, 'face.png')); assert.deepEqual(await read('face'), { uniform: 0.5, gap: 0 });
+  await cp(join(parts, 'torso.png'), join(parts, 'face.png')); assert.equal((await read('face') as { uniform: number }).uniform, 1, '다른 그림에는 그 그림의 값을 쓴다');
+});
+
+test('남의 parts.json: madirig가 적은 꼴(파츠마다 box)이 아니면 없는 것으로 치고, 바싹 자른 투명 PNG를 잘린 그림이라 하지 않는다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'madirig-json-')); await writePng(join(dir, 'hand_L.png'), pic(0, 'clear'));
+  for (const other of [{}, { parts: [] }, { key: [1, 2, 3], parts: [{ name: 'hand_L' }] }, { parts: { hand_L: 1 } }, null]) {
+    await writeFile(join(dir, 'parts.json'), JSON.stringify(other)); const i = await loadInput(dir);
+    assert.equal(i.split.parts[0].received, undefined, JSON.stringify(other)); assert.equal(i.split.key, null);
+  }
+  await writeFile(join(dir, 'parts.json'), JSON.stringify({ parts: [{ name: 'hand_L', box: { x: 0, y: 0, w: 52, h: 52 } }] }));
+  assert.equal((await loadInput(dir)).split.parts[0].received!.gap, 0);
+});
+
+test('nudge의 값: 숫자가 아닌 값은 무엇이 틀렸는지 알리며 멈추고, 쓰이지 않은 이름은 보고서에 적는다', async () => {
+  const ok = await seen(), base = await json<Answers>(ok.answers!);
+  const go = (nudge: unknown): Promise<Again> => again(ok.sheet, ok.refPath!, { ...base, nudge: nudge as Answers['nudge'] });
+  for (const bad of [{ hair_front: null }, { hair_front: 3 }, { hair_front: { dx: '120' } }, { hair_front: { dy: null } }, { hair_front: { scale: 0 } }, [1]]) await assert.rejects(go(bad), /nudge/, JSON.stringify(bad));
+  const n = await go({ hair_frnt: { dx: 5 }, hand_R: { dx: 5 } }), said = n.report.problems.filter(p => p.code === 'NUDGE_UNUSED');
+  assert.equal(said.length, 1); assert.match(said[0].detail, /hair_frnt/); assert.match(said[0].detail, /hand_R/); assert.ok(explain('NUDGE_UNUSED')?.fix);
+  assert.ok(!(await go({ hair_front: { dx: 0 }, hair_back: {} })).report.problems.some(p => p.code === 'NUDGE_UNUSED'));
 });

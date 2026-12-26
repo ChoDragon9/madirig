@@ -103,6 +103,31 @@ test('나9 같은 그림: 시트를 어떤 크기로 줄여도 같은 두 팔다
   }
 });
 
+test('나9 같은 그림: 1~2px 줄무늬가 한쪽에만 있거나 가로와 세로로 다르면 같은 그림이 아니고, 줄무늬까지 같으면 같은 그림이다', () => {
+  for (const size of [600, 1024]) {
+    const { parts } = splitSheet(puppetAt({}, size).sheet), names = readParts(parts).names.parts, at = (n: string) => parts.find(p => p.id === names.find(q => q.name === n)!.id)!;
+    for (const kind of ['arm', 'leg']) {
+      const R = at(`${kind}_R`), L = at(`${kind}_L`);
+      /** 굵기 w의 줄을 every 칸마다 긋는다. */
+      const striped = (p: typeof R, dir: 'h' | 'v', w: number, every: number): typeof R => {
+        const data = p.image.data.slice();
+        for (let y = 0; y < p.box.h; y++) for (let x = 0; x < p.box.w; x++) if (p.mask[y * p.box.w + x] && (dir === 'h' ? y : x) % every < w) data.set([250, 250, 250], (y * p.box.w + x) * 4);
+        return { ...p, image: { ...p.image, data } };
+      };
+      for (const [w, every] of [[1, 2], [1, 4], [1, 6], [2, 4], [2, 6]]) {
+        const say = `${size} ${kind} ${w}px/${every}px`;
+        for (const dir of ['h', 'v'] as const) {
+          const onR = sameImage(striped(R, dir, w, every), L), onL = sameImage(R, striped(L, dir, w, every));
+          assert.ok(onR < ORDER_SAME, `${say} ${dir} R에만: ${onR.toFixed(3)}`); assert.ok(onL < ORDER_SAME, `${say} ${dir} L에만: ${onL.toFixed(3)}`);
+          assert.ok(sameImage(striped(R, dir, w, every), striped(R, dir, w, every)) >= ORDER_SAME, `${say} ${dir} 둘 다`);
+        }
+        const cross = [sameImage(striped(R, 'h', w, every), striped(L, 'v', w, every)), sameImage(striped(R, 'v', w, every), striped(L, 'h', w, every))];
+        assert.ok(Math.max(...cross) < ORDER_SAME, `${say} 가로와 세로: ${cross.map(v => v.toFixed(3)).join()}`);
+      }
+    }
+  }
+});
+
 /** 가짜 시트와 기준 그림으로 두 쌍의 앞뒤를 잰다. */
 const measure = (opts: PuppetOptions, ref: PuppetRefOptions = {}): Record<string, OrderVerdict> => {
   const split = splitSheet(drawPuppetSheet(opts)), { names, feats } = readParts(split.parts, {});

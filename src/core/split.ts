@@ -37,7 +37,7 @@ export interface ReceivedAs {
 }
 
 /** parts.json에 같이 적는 말. madirig를 돌리지 않고 결과 파일만 가져다 쓰는 사람도 상자만으로 다시 오려 내지 않게. */
-export const PARTS_NOTE = 'box는 시트에서 파츠를 감싸는 네모(둘레 여백 포함)라 이웃 파츠의 조각이 같이 들어올 수 있어요. 시트를 box로 다시 오리지 말고 image의 PNG를 쓰세요. 크기가 box와 같고, 알파가 0보다 큰 곳이 그 파츠만 가려낸 마스크예요.';
+export const PARTS_NOTE = 'box는 시트에서 파츠를 감싸는 네모(둘레 여백 포함)라 이웃 파츠의 조각이 같이 들어올 수 있어요. 시트를 box로 다시 오리지 말고 image의 PNG를 쓰세요. 크기가 box와 같고, 이웃은 지워져 그 파츠만 들어 있어요. 알파는 부드러운 가장자리까지 담고 있으니 그대로 쓰세요. 예/아니요 마스크가 필요하면 알파 128 이상을 파츠로 보세요 (madirig가 parts 폴더를 다시 읽을 때의 기준).';
 
 export interface SplitResult {
   mode: 'key' | 'alpha';

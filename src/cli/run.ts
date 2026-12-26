@@ -48,7 +48,8 @@ export interface RunOptions {
 
 /**
  * 눈으로 보고 한 답을 그 그림에 묶는 지문. 입력 그림의 해시들과 기준 그림의 sha256으로 만든다.
- * 입력이 시트 한 장이면 그 파일의 sha256, 파츠 폴더면 파츠 그림마다의 해시다 (폴더는 다시 받은 파츠를 다듬어 고쳐 쓰므로 파일이 아니라 읽어 들인 그림으로 잰다).
+ * 입력이 시트 한 장이면 그 파일의 sha256, 파츠 폴더면 파츠마다 '파일 이름:그림의 해시'다 (폴더는 다시 받은 파츠를 다듬어 고쳐 쓰므로 파일이 아니라 읽어 들인 그림으로 잰다).
+ * 폴더에서는 파일 이름이 파츠 이름이라, 이름을 빼면 두 파일의 그림이 서로 바뀌어도 지문이 같아 옛 답이 쓰인다.
  * 파츠 그림이나 기준 그림을 하나라도 바꾸면 달라져서 질문 이름이 바뀌고, 옛 그림을 보고 한 답은 쓰이지 않는다.
  */
 export function lookAbout(inputShas: string[], refSha: string): string {
@@ -64,6 +65,16 @@ export const viewId = (about: string): string => eyeId('view', about);
 export const hairId = (about: string, front: number, back: number): string => eyeId('hair', `${about}#${front}-${back}`);
 export const placeId = (about: string, part: string, piece: number, anchor: number, moved?: Nudge): string => eyeId(`place_${part}`, `${about}#${piece}-${anchor}${moved ? `@${moved.dx},${moved.dy},${moved.scale}` : ''}`);
 interface Nudge { dx: number; dy: number; scale: number }
+/** 답 파일의 nudge를 살핀다. 글자로 적은 숫자("120")는 더할 때 이어 붙어 엉뚱한 자리가 되므로, 숫자가 아니면 멈추고 알린다. 빈 칸은 옮기지 않는 값이다. */
+function checkNudge(nudge: unknown): void {
+  if (nudge === undefined) return;
+  const how = '{ "hair_back": { "dx": 0, "dy": -10, "scale": 1 } }처럼 적어 주세요.', object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  if (!object(nudge)) throw new Error(`answers.json의 nudge를 읽을 수 없어요 (${JSON.stringify(nudge)}). ${how}`);
+  for (const [part, n] of Object.entries(nudge)) {
+    if (!object(n)) throw new Error(`answers.json의 nudge에서 ${part}의 값을 읽을 수 없어요 (${JSON.stringify(n)}). ${how} 옮기지 않으려면 ${part}를 지우세요.`);
+    for (const k of ['dx', 'dy', 'scale']) if (n[k] !== undefined && !(Number.isFinite(n[k]) && (k !== 'scale' || (n[k] as number) > 0))) throw new Error(`answers.json의 nudge에서 ${part}의 ${k}는 ${k === 'scale' ? '0보다 큰 ' : ''}숫자여야 해요 (지금 ${JSON.stringify(n[k])}). 따옴표 없이 적어 주세요.`);
+  }
+}
 /** 지금 그림과 이름에 맞는 눈 확인 질문의 이름과, 답 파일의 값으로 옮긴 파츠. */
 interface EyeKeys { about: string; hair: string; view: string; moved: Map<string, Nudge> }
 
@@ -240,6 +251,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   t = Date.now();
   let answers: Answers = {};
   if (o.answers) answers = JSON.parse(await readFile(o.answers, 'utf8')) as Answers;
+  checkNudge(answers.nudge);
   const hinted: Record<string, string> = { ...input.nameHints, ...(answers.parts ?? {}) };
   const reading = readParts(split.parts, hinted), { skin, feats } = reading;
   let names = reading.names;
@@ -250,7 +262,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   };
   // 눈으로 본 답은 지금 넣은 그림들에 묶는다 (그림이 바뀌면 질문 이름이 달라져 옛 답은 쓰이지 않는다).
   const refEarlyPath = o.ref ?? input.autoRef;
-  const about = lookAbout(input.kind === 'folder' ? split.parts.map(p => rasterHash(p.image)) : [await sha256File(input.hashPath)], refEarlyPath ? await sha256File(refEarlyPath).catch(() => '') : '');
+  const about = lookAbout(input.kind === 'folder' ? split.parts.map(p => `${input.nameHints[p.id]}:${rasterHash(p.image)}`) : [await sha256File(input.hashPath)], refEarlyPath ? await sha256File(refEarlyPath).catch(() => '') : '');
   // 손목(나15): 그림을 보고 "도구가 손목을 반대쪽 끝에서 찾았다"고 답한 손은 반대쪽 끝을 손목으로 쓴다.
   // 답이 없는 손은, 손 인식 모델이 손끝을 또렷이 반대쪽으로 보면 모델을 따라 반대쪽 끝을 손목으로 쓴다 (도구가 잘못 읽은 것이라 그림을 다시 그려도 풀리지 않는다).
   const wristAnswer = (id: number): 'ok' | 'problem' | null => lookAnswer(answers.checks, gateLookId('나15', `hand_${id}`, about));
@@ -574,12 +586,16 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   // 답 파일의 미세 이동. 옮긴 자리는 아직 아무도 보지 않았으니, 옮긴 값에 묶어 다시 묻는다. 제자리(0, 0, 1배)인 값은 옮긴 것이 아니다.
   // 조립한 그림이 있어야 볼 수 있어서, 리깅하지 않고 멈추는 길에서는 묻지 않는다.
+  const unused: string[] = [];
   for (const [part, n] of Object.entries(answers.nudge ?? {})) {
     const pl = place.placements.find(p => p.part === part), m: Nudge = { dx: n.dx ?? 0, dy: n.dy ?? 0, scale: n.scale ?? 1 };
-    if (!pl || pl.mode !== 'relative' || (m.dx === 0 && m.dy === 0 && m.scale === 1)) continue;
+    if (m.dx === 0 && m.dy === 0 && m.scale === 1) continue;
+    if (!pl || pl.mode !== 'relative') { unused.push(`${part}(${analysis.parts.has(part) ? '관절이나 쥔 손에 붙어 있거나 리그에서 빠진 파츠' : '그런 이름의 파츠가 없음'})`); continue; }
     pl.tx += m.dx; pl.ty += m.dy; pl.scale *= m.scale; pl.source = 'answer'; pl.confidence = 1;
     eye.moved.set(part, m);
   }
+  const movable = place.placements.filter(p => p.mode === 'relative').map(p => p.part);
+  if (unused.length) place.notes.push({ code: 'NUDGE_UNUSED', message: `answers.json의 nudge에 적었지만 쓰이지 않았어요: ${unused.join(', ')}. ${movable.length ? `옮길 수 있는 파츠는 ${movable.join(', ')}예요.` : '이 캐릭터에는 옮길 수 있는 파츠가 없어요.'}` });
   if (eye.moved.size) qs = buildQuestions(names, answers, eye, place, askHands, gate.items.filter(i => i.look));
   const choice = qs.filter(q => q.type === 'choice');
   const eyeFailed: string[] = [];
@@ -631,7 +647,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const solver = new Solver({
     received,
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
-    answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
+    answers: answers.checks, seal: input.kind === 'folder' ? about : await sha256File(input.hashPath).catch(() => ''), // 폴더의 hashPath는 첫 파일 하나뿐이다
     namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen,
     // 팔은 방향을 견주며 찾은 자리를 쓴다. 이것이 없으면 어깨에 걸친 소매 끝의 외곽선이 원래 있던 선인지 견줄 수 없다.
     refView: { ref: refRaster, found: { ...Object.fromEntries([...(place.ctx?.arms ?? [])].map(([n, m]) => [n, m.xf])), ...place.found }, score: Object.fromEntries([...(place.ctx?.arms ?? []), ...Object.entries(place.matches)].map(([n, m]) => [n, m.score])) },

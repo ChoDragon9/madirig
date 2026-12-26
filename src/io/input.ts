@@ -61,14 +61,16 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   const maxRow = 2400;
   // 앞선 실행이 남긴 parts.json이 있으면, 다시 받은 그림(단색 배경)을 원래 파츠 크기에 맞춘다.
   const known = new Map<string, { w: number; h: number }>();
-  const measured = new Map<string, ReceivedAs & { hash: string }>();
+  const measured: Array<ReceivedAs & { name: string; hash: string }> = [];
   let ours = false, sheetKey: [number, number, number] | null = null;
   try {
-    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; parts?: Array<{ name: string; box: { w: number; h: number }; received?: ReceivedAs & { hash: string } }> };
-    ours = true;
-    for (const p of meta.parts ?? []) if (p.received) measured.set(p.name, p.received);
-    for (const p of meta.parts ?? []) known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2 });
-    sheetKey = meta.key ?? null;
+    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; parts?: Array<{ name: string; box: { w: number; h: number }; received?: ReceivedAs & { hash: string } }> } | null;
+    // 다른 도구의 parts.json일 수 있다: 파츠마다 이름과 box가 적힌 것만 madirig가 적은 것으로 본다.
+    ours = Array.isArray(meta?.parts) && meta.parts.length > 0 && meta.parts.every(p => typeof p?.name === 'string' && Number.isFinite(p.box?.w) && Number.isFinite(p.box?.h));
+    if (ours) {
+      for (const p of meta!.parts!) { if (p.received) measured.push({ ...p.received, name: p.name }); known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2 }); }
+      sheetKey = meta!.key ?? null;
+    }
   } catch { /* 없으면 그대로 */ }
   const replaced: string[] = [], replacedKeys: Record<string, [number, number, number]> = {}, warnings: SplitResult['warnings'] = [];
   for (const f of files) {
@@ -92,8 +94,11 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       replaced.push(basename(f, extname(f)));
       if (sp.key) replacedKeys[basename(f, extname(f))] = sp.key;
     } else {
-      const was = measured.get(basename(f, extname(f)));
-      if (was && was.hash === rasterHash(r)) received = { uniform: was.uniform, gap: was.gap };
+      // 그림의 지문으로 찾는다: 파일 이름을 바꿔도 같은 그림이면 잰 값이 따라온다. 같은 그림이 여럿이면 이름이 같은 것, 없으면 가장 나쁜 값.
+      const hash = rasterHash(r), same = measured.filter(m => m.hash === hash), named = same.find(m => m.name === basename(f, extname(f)));
+      const worst = (v: Array<number | null>): number | null => { const n = v.filter((x): x is number => x !== null); return n.length ? Math.min(...n) : null; };
+      if (named) received = { uniform: named.uniform, gap: named.gap };
+      else if (same.length) received = { uniform: worst(same.map(m => m.uniform)), gap: worst(same.map(m => m.gap)) };
     }
     let x0 = r.w, y0 = r.h, x1 = -1, y1 = -1, area = 0, sx = 0, sy = 0;
     for (let yy = 0; yy < r.h; yy++) for (let xx = 0; xx < r.w; xx++) if (r.data[(yy * r.w + xx) * 4 + 3] >= 128) {

@@ -65,34 +65,65 @@ export function pairOrder(kind: 'arm' | 'leg', e: PairEvidence): OrderVerdict {
 
 export interface OrderPair { kind: 'arm' | 'leg'; verdict: OrderVerdict; idR: number; idL: number; evidence: PairEvidence }
 
-/**
- * 두 그림을 가운데를 맞춰 포갰을 때 같은 픽셀의 몫 (0..1). 한 칸 어긋남은 봐준다.
- * 같은 그림도 시트를 줄이거나 키우면 두 조각이 칸에 반 칸쯤 다르게 걸려, 외곽선처럼 색이 바뀌는 곳의 픽셀 색이 달라진다.
- * 그 몫은 그림이 작을수록 커서(700px 시트에서 9%), 색 하나와 견주지 않고 상대 그림의 둘레 3x3 칸에 있는 색의 사이에 드는지 본다. 색이 고른 곳에서는 전과 같다.
- */
-export function sameImage(a: PartPiece, b: PartPiece): number {
-  const A = a.image.data, B = b.image.data, W = b.box.w, H = b.box.h, lo = new Uint8Array(W * H * 3).fill(255), hi = new Uint8Array(W * H * 3);
+/** 윤곽에서 이만큼(px) 안쪽만 "속"으로 본다. 외곽선과 배경을 지운 가장자리는 같은 그림도 시트 크기에 따라 색이 달라서 빼고 본다. 출처 없는 임시 값. */
+const INNER = 3;
+/** 속의 색을 견줄 때 봐주는 어긋남 (px). 반올림한 칸 맞춤에서 남는 어긋남은 반 칸이고, 여유를 더했다. 1px 줄무늬를 이웃 색으로 덮지 않게 1보다 작다. 출처 없는 임시 값. */
+const DRIFT = 0.75;
+
+/** 칸마다, 그 둘레 reach칸 안에서 나올 수 있는 색의 범위. 1이면 3x3 칸의 색 그대로이고, 1보다 작으면 이웃 색을 그만큼만 섞은 색. on인 칸만 잰다. */
+function colourRange(p: PartPiece, on: Uint8Array, reach: number): { lo: Float32Array; hi: Float32Array } {
+  const D = p.image.data, W = p.box.w, H = p.box.h, lo = new Float32Array(W * H * 3).fill(255), hi = new Float32Array(W * H * 3), near = 1 - reach;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const q = y * W + x; if (!b.mask[q]) continue;
-    for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(W - 1, x + 1); u++) for (let c = 0; c < 3; c++) {
-      const n = (v * W + u) * 3 + c, k = B[q * 4 + c];
-      if (k < lo[n]) lo[n] = k; if (k > hi[n]) hi[n] = k;
+    const q = y * W + x; if (!on[q]) continue;
+    for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(W - 1, x + 1); u++) {
+      if (!p.mask[v * W + u]) continue;
+      for (let c = 0; c < 3; c++) {
+        const k = (D[(y * W + x) * 4 + c] * near + D[(y * W + u) * 4 + c] * reach) * near + (D[(v * W + x) * 4 + c] * near + D[(v * W + u) * 4 + c] * reach) * reach, n = q * 3 + c;
+        if (k < lo[n]) lo[n] = k; if (k > hi[n]) hi[n] = k;
+      }
     }
   }
+  return { lo, hi };
+}
+
+/** 윤곽에서 n칸 넘게 안쪽인 칸. */
+function inner(p: PartPiece, n: number): Uint8Array {
+  const W = p.box.w, H = p.box.h; let m = p.mask;
+  for (let i = 0; i < n; i++) {
+    const o = new Uint8Array(W * H);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const q = y * W + x;
+      if (m[q] && m[q - 1] && m[q + 1] && m[q - W] && m[q + W] && m[q - W - 1] && m[q - W + 1] && m[q + W - 1] && m[q + W + 1]) o[q] = 1;
+    }
+    m = o;
+  }
+  return m;
+}
+
+/**
+ * 두 그림을 가운데를 맞춰 포갰을 때 같은 픽셀의 몫 (0..1). 한 칸 어긋남은 봐준다. 두 가지로 재서 낮은 쪽을 쓴다.
+ * 1) 온몸: 색 하나와 견주지 않고 상대 그림의 둘레 3x3 칸에 있는 색의 사이에 드는지 본다. 같은 그림도 시트를 줄이거나 키우면 두 조각이 칸에 반 칸쯤 다르게 걸려,
+ *    외곽선처럼 색이 바뀌는 곳의 픽셀 색이 달라진다 (그림이 작을수록 몫이 커서 700px 시트에서 9%).
+ * 2) 속: 3x3 칸의 범위는 1~2px 줄무늬의 두 색을 다 품어, 줄무늬가 한쪽에만 있거나 가로와 세로로 달라도 같다고 한다. 그래서 윤곽 안쪽은 한 칸보다 작은 어긋남만 봐주고,
+ *    a의 색이 b의 범위에, b의 색이 a의 범위에 모두 들어야 같다고 친다. 견줄 속이 없는 가는 그림은 0 (같다고 하지 않는다).
+ */
+export function sameImage(a: PartPiece, b: PartPiece): number {
+  const A = a.image.data, B = b.image.data, W = b.box.w, H = b.box.h, w = a.box.w, h = a.box.h;
+  const all = colourRange(b, b.mask, 1), inA = inner(a, INNER), inB = inner(b, INNER), ra = colourRange(a, inA, DRIFT), rb = colourRange(b, inB, DRIFT);
+  const off = (D: PartPiece['image']['data'], p: number, r: { lo: Float32Array; hi: Float32Array }, q: number): number => { let s = 0; for (let c = 0; c < 3; c++) { const v = D[p * 4 + c]; s += Math.max(0, r.lo[q * 3 + c] - v, v - r.hi[q * 3 + c]); } return s; };
   let best = 0;
   for (const sy of [-1, 0, 1]) for (const sx of [-1, 0, 1]) {
-    const ox = Math.round((W - a.box.w) / 2) + sx, oy = Math.round((H - a.box.h) / 2) + sy;
-    let same = 0;
-    for (let y = 0; y < a.box.h; y++) for (let x = 0; x < a.box.w; x++) {
-      const p = y * a.box.w + x, bx = x + ox, by = y + oy;
+    const ox = Math.round((W - w) / 2) + sx, oy = Math.round((H - h) / 2) + sy;
+    let same = 0, deep = 0, deepSame = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x, bx = x + ox, by = y + oy;
       if (!a.mask[p] || bx < 0 || by < 0 || bx >= W || by >= H) continue;
       const q = by * W + bx;
       if (!b.mask[q]) continue;
-      let off = 0;
-      for (let c = 0; c < 3; c++) { const v = A[p * 4 + c]; off += Math.max(0, lo[q * 3 + c] - v, v - hi[q * 3 + c]); }
-      if (off <= 48) same++;
+      if (off(A, p, all, q) <= 48) same++;
+      if (inA[p] && inB[q]) { deep++; if (off(A, p, rb, q) <= 48 && off(B, q, ra, p) <= 48) deepSame++; }
     }
-    best = Math.max(best, same / Math.max(1, a.area, b.area));
+    best = Math.max(best, Math.min(same / Math.max(1, a.area, b.area), deep ? deepSame / deep : 0));
   }
   return best;
 }

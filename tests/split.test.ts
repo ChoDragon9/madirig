@@ -118,7 +118,7 @@ test('parts.json: 비스듬히 나란한 파츠는 상자로 다시 오리면 �
   const dir = await mkdtemp(join(tmpdir(), 'madirig-split-')); await writePng(join(dir, 'bars_parts.png'), sheet);
   assert.equal(await quiet(() => cmdSplit(join(dir, 'bars_parts.png'), join(dir, 'out'))), 0);
   const pj = JSON.parse(await readFile(join(dir, 'out', 'parts', 'parts.json'), 'utf8')) as { note: string; parts: Array<{ image: string; area: number; box: { x: number; y: number; w: number; h: number } }> };
-  assert.match(pj.note, /box로 다시 오리지 말고/); assert.equal(pj.parts.length, 4);
+  assert.match(pj.note, /box로 다시 오리지 말고/); assert.match(pj.note, /알파 128 이상/); assert.equal(pj.parts.length, 4);
   const nearest = (d: ArrayLike<number>, i: number): number => { let k = -1, best = 1e9; COLORS.forEach((c, n) => { const e = Math.abs(d[i] - c[0]) + Math.abs(d[i + 1] - c[1]) + Math.abs(d[i + 2] - c[2]); if (e < best) { best = e; k = n; } }); return k; };
   for (const p of pj.parts) {
     const img = await readRaster(join(dir, 'out', 'parts', p.image)), own = new Set<number>(), cropped = new Set<number>(); let area = 0;
