@@ -20,6 +20,7 @@
     "review:coverage": "node examples/review.mjs --coverage out/lcov.info",
     "compare": "tsc -p . && node examples/compare.mjs",
     "smoke": "tsc -p . && node examples/smoke.mjs",
+    "hide-image": "tsc -p . && node examples/hide-image.mjs",
     "sample": "tsc -p . && node examples/make-sample.mjs"
   },
   "dependencies": {
