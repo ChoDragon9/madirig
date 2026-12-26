@@ -13,6 +13,20 @@ interface Finding { grade?: Grade; text: string; value: number; limits?: Limit[]
 const RANK: Record<Grade, number> = { info: 0, ask: 1, warn: 2, error: 3 };
 const rank = (f: Finding): number => (f.grade ? RANK[f.grade] : -1);
 const worst = (list: Finding[]): Finding => list.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+const failing = (f: Finding): boolean => !!f.grade && f.grade !== 'info';
+/** 걸린 프레임을 빠짐없이 적는다: 3, 5~7프레임. 답이 이 글에 묶이므로 줄이지 않는다. */
+export function framesText(list: number[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < list.length; i++) { const from = i; while (list[i + 1] === list[i] + 1) i++; out.push(from === i ? `${list[i]}` : `${list[from]}~${list[i]}`); }
+  return `${out.join(', ')}프레임`;
+}
+const framesOf = <T>(v: T[], bad: (x: T) => boolean): string => framesText(v.flatMap((x, f) => (bad(x) ? [f] : [])));
+/** 등급과 글이 같은 것(걸음마다 똑같이 되풀이되는 것)은 걸린 곳을 모두 적은 하나로 묶는다. */
+function gather(list: Finding[]): Finding[] {
+  const by = new Map<string, Finding[]>();
+  for (const f of list) { const k = `${f.grade}|${f.text}`; by.set(k, [...(by.get(k) ?? []), f]); }
+  return [...by.values()].map(g => (g.length === 1 ? g[0] : { ...g[0], text: `${g[0].text} (걸린 곳 ${g.length}: ${g.map(f => f.where ?? '-').join(' / ')})` }));
+}
 
 /** 걸음마다 한 바퀴를 도는 발의 순서를 쓰는 걸음. */
 const SYMMETRIC: readonly string[] = ['walk', 'trot', 'pace'];
@@ -20,8 +34,13 @@ const SYMMETRIC: readonly string[] = ['walk', 'trot', 'pace'];
 class Sheet {
   readonly lines: CheckLine[] = [];
   constructor(private readonly guessed: boolean) {}
+  /** 걸린 것은 가장 무거운 것부터 모두 한 줄씩 남긴다. 하나에 한 답이 다른 것을 통과시키지 않게 하려는 것이다. 걸린 것이 없으면 한 줄만 남긴다. */
+  putAll(id: QuadRuleId, list: Finding[]): void {
+    const bad = gather(list.filter(failing)).sort((a, b) => rank(b) - rank(a));
+    for (const f of bad.length ? bad : [worst(list)]) this.put(id, f);
+  }
   put(id: QuadRuleId, f: Finding): void {
-    const r: QuadRule = QUAD_RULES[id], loose = r.contact && this.guessed, fails = !!f.grade && f.grade !== 'info';
+    const r: QuadRule = QUAD_RULES[id], loose = r.contact && this.guessed, fails = failing(f);
     // 닿은 때를 어림했으면 그 위에 선 검사는 묻기까지만 낸다.
     const capped = loose && (f.grade === 'error' || f.grade === 'warn');
     this.lines.push(checkLine({
@@ -71,7 +90,7 @@ function legsLine(m: QuadMotion, s: Sheet): void {
     if (lack.length) list.push({ grade: 'ask', text: `${LEG_KO[l]}에 ${iGa(lack.map(j => ANGLES[j].ko).join(', '))} 없어요. 조각이 붙어 있나요, 통짜 다리인가요?`, value: have.length });
   }
   for (const l of have) { const y = m.legs[l]!.layer; if (y && y !== (l.startsWith('near') ? 'front' : 'behind')) list.push({ grade: 'ask', text: `${LEG_KO[l]}가 몸통의 ${y === 'front' ? '앞' : '뒤'}에 그려져요. 앞쪽과 먼 쪽이 바뀌지 않았나요?`, value: have.length }); }
-  s.put(id, worst(list));
+  s.putAll(id, list);
   const bare = have.filter(l => !m.legs[l]!.layer); if (bare.length) s.cannot(id, `그리는 순서(layer)가 적혀 있지 않아요: ${bare.map(l => LEG_KO[l]).join(', ')}`, '그리는 순서');
 }
 
@@ -81,17 +100,19 @@ function stanceLine(m: QuadMotion, c: Contacts, s: Sheet): void {
   if (want === 'sole') return s.put(id, { text: '발바닥으로 딛는다고 적혀 있어 발목이 떠 있는지는 보지 않음', value: 0 });
   if (usual && want !== usual) return s.put(id, { grade: 'warn', text: `${eunNeun(SPECIES_KO[m.species])} ${josa(KO[usual], '으로', '로')} 딛는데 ${josa(KO[want], '이라고', '라고')} 적혀 있어요`, value: 0 });
   if (m.jointless) return s.cannot(id, '관절 없는 다리라 발목이 떠 있는지 잴 수 없어요');
-  let low = Infinity, where = '', n = 0; const lack: string[] = [];
+  let n = 0; const lack: string[] = [], list: Finding[] = [];
   for (const l of LEGS) {
     const leg = m.legs[l]; if (!leg) continue;
     const ankle: JointName = isFore(l) ? 'carpus' : 'hock', watch = [ankle, ...(want === 'hoof' && leg.joints.fetlock ? ['fetlock' as const] : [])];
     if (!leg.joints[ankle]) { lack.push(LEG_KO[l]); continue; }
-    c.on[l]!.forEach((on, f) => { if (!on) return; n++; for (const j of watch) { const h = (m.ground - leg.joints[j]![f][1]) / m.body_height; if (h < low) { low = h; where = at(l, f); } } });
+    // 발목 관절 가운데 가장 낮은 것의 높이. 떠 있는 프레임은 보지 않는다.
+    const high = c.on[l]!.map((on, f) => (on ? Math.min(...watch.map(j => (m.ground - leg.joints[j]![f][1]) / m.body_height)) : Infinity)), low = Math.min(...high); if (low === Infinity) continue;
+    n++; const flat = (h: number): boolean => h <= Q.touch.value + EPS, bad = flat(low);
+    list.push({ ...(bad ? { grade: 'warn' as const } : {}), text: bad ? `${LEG_KO[l]}의 발목까지 땅에 닿아요 (${framesOf(high, flat)}). ${KO[want]}만 닿아야 해요` : `${josa(KO[want], '으로', '로')} 딛고 발목은 가장 낮을 때 키의 ${pct(low, 1)} 높이`, value: low, limits: [Q.touch], where: at(l, high.indexOf(low)) });
   }
   if (lack.length) return s.cannot(id, `발목 관절이 없어요: ${lack.join(', ')}`);
   if (!n) return s.cannot(id, '땅에 닿은 프레임이 없어요');
-  const bad = low <= Q.touch.value + EPS;
-  s.put(id, { ...(bad ? { grade: 'warn' as const } : {}), text: bad ? `발목까지 땅에 닿아요. ${KO[want]}만 닿아야 해요` : `${josa(KO[want], '으로', '로')} 딛고 발목은 가장 낮을 때 키의 ${pct(low, 1)} 높이`, value: low, limits: [Q.touch], where });
+  s.putAll(id, list.sort((a, b) => a.value - b.value));
 }
 
 function bendLines(m: QuadMotion, c: Contacts, s: Sheet): void {
@@ -100,25 +121,25 @@ function bendLines(m: QuadMotion, c: Contacts, s: Sheet): void {
   for (const l of LEGS) for (const name of namesFor(l).filter(n => DIRECTED.includes(n))) {
     const leg = m.legs[l]; if (!leg) continue;
     const v = angles(m, leg, name), ko = `${LEG_KO[l]} ${ANGLES[name].ko}`; if (!v) { lack.push(ko); continue; }
-    const top = Math.max(...v), f = v.indexOf(top), by = top - 180, tip = ANGLES[name].tip === 1 ? '앞' : '뒤';
+    const top = Math.max(...v), f = v.indexOf(top), by = top - 180, over = `(걸린 때: ${framesOf(v, a => a > maxExt(name))})`, tip = ANGLES[name].tip === 1 ? '앞' : '뒤';
     // 한 번 딛는 동안 내내 뚜렷이 반대인지. 한 프레임만 디딘 것은 내내라고 할 수 없다.
     const whole = runsOf(c.on[l]!, m.loop).find(([i, k]) => k >= 2 && Array.from({ length: k }, (_, q) => v[(i + q) % m.frames]).every(a => a - 180 > Q.backClear.value));
-    if (whole) list.push({ grade: c.estimated.includes(l) ? 'ask' : 'error', text: `${iGa(ko)} 디딤 내내 반대로 꺾여 있어요 (가장 클 때 ${by.toFixed(0)}도). 꺾인 끝은 ${tip}을 가리켜야 해요${c.estimated.includes(l) ? '. 닿은 때를 어림했으니 그림을 보고 답해 주세요' : ''}`, value: by, limits: [Q.backClear], where: at(l, whole[0]) });
-    else if (top > maxExt(name)) list.push({ grade: 'warn', text: `${iGa(ko)} 반대로 ${by.toFixed(0)}도 꺾여요. 꺾인 끝은 ${tip}을 가리켜야 해요`, value: by, limits: [Q.backSd], where: at(l, f) });
+    if (whole) list.push({ grade: c.estimated.includes(l) ? 'ask' : 'error', text: `${iGa(ko)} 디딤 내내 반대로 꺾여 있어요 (가장 클 때 ${by.toFixed(0)}도). 꺾인 끝은 ${tip}을 가리켜야 해요 ${over}${c.estimated.includes(l) ? '. 닿은 때를 어림했으니 그림을 보고 답해 주세요' : ''}`, value: by, limits: [Q.backClear], where: at(l, whole[0]) });
+    else if (top > maxExt(name)) list.push({ grade: 'warn', text: `${iGa(ko)} 반대로 ${by.toFixed(0)}도 꺾여요. 꺾인 끝은 ${tip}을 가리켜야 해요 ${over}`, value: by, limits: [Q.backSd], where: at(l, f) });
     else list.push({ text: by > 0 ? `방향이 맞음. 가장 많이 편 ${iGa(ko)} 곧은 선을 ${by.toFixed(0)}도 넘지만 끝까지 편 범위 안` : '무릎은 앞, 비절과 팔꿈치는 뒤로 꺾임', value: Math.max(0, by), limits: [Q.backClear] });
   }
   if (lack.length) s.cannot('네3', `각도를 잴 관절이 모자라요: ${lack.join(', ')}`);
-  if (list.length) s.put('네3', worst(list));
+  if (list.length) s.putAll('네3', list);
   if (m.species !== 'dog') return s.cannot('네12', `${SPECIES_KO[m.species]}의 관절 각도는 기준으로 쓸 자료를 찾지 못했어요`);
   const far: Finding[] = [], none = new Set<string>();
   for (const l of LEGS) for (const name of namesFor(l)) {
     const leg = m.legs[l]; if (!leg) continue;
     const v = angles(m, leg, name), ko = ANGLES[name].ko; if (!v) { none.add(ko); continue; }
-    const lo = Math.min(...v), hi = Math.max(...v), a = minFlex(name), b = maxExt(name), over = Math.max(a - lo, DIRECTED.includes(name) ? -Infinity : hi - b), low = a - lo >= over - EPS;
-    far.push({ ...(over > 0 ? { grade: 'warn' as const } : {}), text: over > 0 ? `${LEG_KO[l]} ${iGa(ko)} ${(low ? lo : hi).toFixed(0)}도예요. 개의 범위는 ${a}~${b}도` : '개의 관절 범위 안', value: over > 0 ? over : 0, limits: [Q.backSd], where: at(l, v.indexOf(low ? lo : hi)) });
+    const lo = Math.min(...v), hi = Math.max(...v), a = minFlex(name), b = maxExt(name), sides = [{ over: a - lo, worst: lo, out: (d: number) => d < a }, ...(DIRECTED.includes(name) ? [] : [{ over: hi - b, worst: hi, out: (d: number) => d > b }])];
+    for (const q of sides) far.push(q.over > 0 ? { grade: 'warn', text: `${LEG_KO[l]} ${iGa(ko)} ${q.worst.toFixed(0)}도예요 (걸린 때: ${framesOf(v, q.out)}). 개의 범위는 ${a}~${b}도`, value: q.over, limits: [Q.backSd], where: at(l, v.indexOf(q.worst)) } : { text: '개의 관절 범위 안', value: 0, limits: [Q.backSd] });
   }
   if (none.size) s.cannot('네12', `재지 못한 관절: ${[...none].join(', ')} (어깨는 scapula, 엉덩이는 pelvis 자리가 있어야 해요)`, [...none].join(', '));
-  if (far.length) s.put('네12', worst(far.filter(f => f.grade === 'warn').sort((x, y) => y.value - x.value).concat(far)));
+  if (far.length) s.putAll('네12', far.sort((x, y) => y.value - x.value));
 }
 
 const SIDES = [['near_hind', 'near_fore', 'far_hind'], ['far_hind', 'far_fore', 'near_hind']] as const;
@@ -191,7 +212,7 @@ function boundOrder(m: QuadMotion, t: Stride): Finding {
 
 function gaitLines(m: QuadMotion, c: Contacts, s: Sheet): void {
   const g = m.gait as Gait, name = GAIT_KO[g], t = strides(m, c);
-  const timed = (id: QuadRuleId, on: boolean, f: (t: Stride) => Finding[]): void => { if (!on) s.skip(id, `${name}에는 쓰지 않는 검사`); else if (typeof t === 'string') s.cannot(id, t); else s.put(id, worst(t.flatMap(f))); };
+  const timed = (id: QuadRuleId, on: boolean, f: (t: Stride) => Finding[]): void => { if (!on) s.skip(id, `${name}에는 쓰지 않는 검사`); else if (typeof t === 'string') s.cannot(id, t); else s.putAll(id, t.flatMap(f)); };
   timed('네4', g === 'walk', q => walkOrder(m, q));
   timed('네5', g === 'trot' || g === 'pace', q => pairs(m, q));
   const jumps = g === 'canter' || g === 'gallop';
@@ -209,19 +230,19 @@ function gaitLines(m: QuadMotion, c: Contacts, s: Sheet): void {
   if (duty.some(q => !q.d)) s.cannot('네8', '한 걸음 주기가 다 들어 있지 않은 발이 있어요');
   else if (!count.some(v => v)) s.cannot('네8', '땅에 닿은 발이 하나도 없어요');
   else if (g !== 'walk') s.put('네8', { grade: 'info', value: Math.max(...duty.map(q => q.d!.duty)), text: `디딤 비율: ${text}` });
-  else s.put('네8', worst(duty.map(({ l, d }) => {
+  else s.putAll('네8', duty.map(({ l, d }) => {
     const v = d!.duty, base = { value: v, where: LEG_KO[l] }, slack = `, 프레임 때문에 생기는 오차 ${pct(d!.slack)}`;
     if (v + d!.slack <= Q.dutyBad.value + EPS) return { ...base, grade: 'error' as const, limits: [Q.dutyBad], text: `평보인데 ${LEG_KO[l]}가 땅에 있는 몫이 ${pct(v)}뿐이에요 (50%보다 커야 함${slack})` };
     if (v <= Q.dutyWarn.value + EPS) return { ...base, grade: 'warn' as const, limits: [Q.dutyWarn], text: `평보인데 ${LEG_KO[l]}가 땅에 있는 몫이 ${pct(v)}로 짧아요${slack}` };
     if (v <= Q.dutyLow.value + EPS || v > Q.dutyHigh.value + EPS) return { ...base, grade: 'info' as const, limits: [Q.dutyLow, Q.dutyHigh], text: `흔한 평보(60~75%)의 밖이지만 있는 걸음: ${text}` };
     return { ...base, limits: [Q.dutyBad], text: `디딤 비율: ${text}` };
-  })));
+  }));
   // 네9: 평보에서 땅에 있는 발의 수.
   if (g !== 'walk') s.skip('네9', `${name}에는 쓰지 않는 검사`);
   else if (!known) s.cannot('네9', all ? '땅에 닿은 발이 하나도 없어요' : '네 다리가 다 있어야 재요');
   else {
-    const low = Math.min(...count), f = count.indexOf(low), base = { value: low, where: `${f}프레임` };
-    s.put('네9', low === 0 ? { ...base, grade: 'error', limits: [Q.airborne], text: '평보인데 네 발이 다 떠 있는 때가 있어요' } : low === 1 ? { ...base, grade: 'warn', limits: [Q.support], text: '평보인데 발 하나로만 서 있는 때가 있어요' } : { ...base, limits: [Q.airborne], text: `땅에 있는 발 ${low}~${Math.max(...count)}개` });
+    const low = Math.min(...count), cases = [{ n: 0, grade: 'error', limit: Q.airborne, text: '평보인데 네 발이 다 떠 있는 때가 있어요' }, { n: 1, grade: 'warn', limit: Q.support, text: '평보인데 발 하나로만 서 있는 때가 있어요' }] as const, bad = cases.filter(q => count.includes(q.n));
+    s.putAll('네9', bad.length ? bad.map(q => ({ value: q.n, where: `${count.indexOf(q.n)}프레임`, grade: q.grade, limits: [q.limit], text: `${q.text} (${framesOf(count, v => v === q.n)})` })) : [{ value: low, limits: [Q.airborne], text: `땅에 있는 발 ${low}~${Math.max(...count)}개` }]);
   }
 }
 
@@ -246,7 +267,7 @@ function slideLine(m: QuadMotion, c: Contacts, s: Sheet): void {
     }
   }
   if (none.length) s.cannot(id, `두 프레임 넘게 디딘 때가 없는 발: ${none.join(', ')}`, none.join(', '));
-  if (list.length) s.put(id, worst(list.sort((a, b) => b.value - a.value)));
+  if (list.length) s.putAll(id, list.sort((a, b) => b.value - a.value));
 }
 
 function froudeLine(m: QuadMotion, s: Sheet): void {
@@ -256,11 +277,11 @@ function froudeLine(m: QuadMotion, s: Sheet): void {
   s.put('네11', v > Q.froudeWarn.value ? { ...base, grade: 'warn', limits: [Q.froudeWarn], text: `${base.text}. 1을 넘는 평보는 거의 확실히 틀려요. 더 느리게 하거나 속보로 바꿔 주세요` } : v > Q.froudeInfo.value ? { ...base, grade: 'info', limits: [Q.froudeInfo], text: `${base.text}. 말이라면 속보로 바꿀 빠르기` } : { ...base, limits: [Q.froudeWarn] });
 }
 
-/** 두 각도가 서로 다른 쪽으로 움직인 가장 큰 양. 하나만 크게 움직이고 하나는 그대로이거나 반대면 그 양이다. */
+/** 두 각도가 서로 다른 쪽으로 움직인 가장 큰 양. 하나만 크게 움직이고 하나는 거의 그대로이거나 반대면 그 양이다. */
 export function apart(a: number[], b: number[]): number {
   let out = 0;
   for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) { const p = a[j] - a[i], q = b[j] - b[i]; if (p * q < 0) out = Math.max(out, Math.min(Math.abs(p), Math.abs(q))); }
-  for (const [x, y] of [[a, b], [b, a]]) { const lo = x.indexOf(Math.min(...x)), hi = x.indexOf(Math.max(...x)); if (y[hi] - y[lo] <= EPS) out = Math.max(out, x[hi] - x[lo]); }
+  for (const [x, y] of [[a, b], [b, a]]) { const lo = x.indexOf(Math.min(...x)), hi = x.indexOf(Math.max(...x)); if (y[hi] - y[lo] <= Q.still.value * (x[hi] - x[lo]) + EPS) out = Math.max(out, x[hi] - x[lo]); }
   return out;
 }
 function togetherLine(m: QuadMotion, s: Sheet): void {
@@ -271,10 +292,10 @@ function togetherLine(m: QuadMotion, s: Sheet): void {
     const leg = m.legs[l]; if (!leg) continue;
     const k = angles(m, leg, 'knee'), h = angles(m, leg, 'hock'); if (!k || !h) { lack.push(LEG_KO[l]); continue; }
     const v = apart(k, h), over = v > Q.apart.value + EPS;
-    list.push({ ...(over ? { grade: 'warn' as const } : {}), value: v, limits: [Q.apart], where: LEG_KO[l], text: over ? `${LEG_KO[l]}의 무릎과 비절이 ${v.toFixed(0)}도만큼 따로 움직여요. 말은 함께 굽고 함께 펴져요` : `무릎과 비절이 함께 움직임 (따로 움직인 양 ${v.toFixed(0)}도)` });
+    list.push({ ...(over ? { grade: 'warn' as const } : {}), value: v, limits: [Q.apart, Q.still], where: LEG_KO[l], text: over ? `${LEG_KO[l]}의 무릎과 비절이 ${v.toFixed(0)}도만큼 따로 움직여요. 말은 함께 굽고 함께 펴져요` : `무릎과 비절이 함께 움직임 (따로 움직인 양 ${v.toFixed(0)}도)` });
   }
   if (lack.length || !list.length) s.cannot(id, `무릎과 비절의 각도를 재지 못했어요: ${lack.join(', ') || '뒷다리 없음'}`, lack.join(', ') || undefined);
-  if (list.length) s.put(id, worst(list.sort((a, b) => b.value - a.value)));
+  if (list.length) s.putAll(id, list.sort((a, b) => b.value - a.value));
 }
 
 function bodyLine(m: QuadMotion, s: Sheet): void {
@@ -290,8 +311,10 @@ function contactLine(m: QuadMotion, c: Contacts, s: Sheet): void {
   const id = '네15';
   if (!c.estimated.length) return s.put(id, { value: 0, text: '적어 준 접지 프레임을 씀', limits: [] });
   const never = c.estimated.filter(l => !c.on[l]!.some(Boolean)), who = c.estimated.map(l => LEG_KO[l]).join(', '), base = { value: c.sink, limits: [Q.touch] };
-  if (never.length) return s.put(id, { ...base, grade: 'ask', where: never.map(l => LEG_KO[l]).join(', '), text: `한 번도 땅에 닿지 않는 발이 있어요: ${never.map(l => LEG_KO[l]).join(', ')}. ground나 발의 자리가 맞나요? contact를 적으면 어림하지 않아요` });
-  if (c.sink > Q.touch.value + EPS) return s.put(id, { ...base, grade: 'ask', text: `발이 땅 아래로 키의 ${pct(c.sink, 1)}만큼 내려가요. ground가 맞나요?` });
+  const depth = (l: LegName): number[] => m.legs[l]!.foot.map(p => (p[1] - m.ground) / m.body_height), sunk = (d: number): boolean => d > Q.touch.value + EPS, list: Finding[] = [];
+  for (const l of never) list.push({ ...base, grade: 'ask', where: LEG_KO[l], text: `한 번도 땅에 닿지 않는 발이 있어요: ${LEG_KO[l]}. ground나 발의 자리가 맞나요? contact를 적으면 어림하지 않아요` });
+  for (const l of c.estimated) { const d = depth(l), deep = Math.max(...d); if (sunk(deep)) list.push({ ...base, value: deep, grade: 'ask', where: at(l, d.indexOf(deep)), text: `${LEG_KO[l]}의 발이 땅 아래로 키의 ${pct(deep, 1)}만큼 내려가요 (${framesOf(d, sunk)}). ground가 맞나요?` }); }
+  if (list.length) return s.putAll(id, list);
   s.put(id, { ...base, text: `땅에서 키의 ${pct(Q.touch.value, 2)} 안이면 닿은 것으로 어림함: ${who}. 이 값에 기대는 검사는 묻기까지만 냄` });
 }
 
@@ -313,7 +336,7 @@ function swapLine(m: QuadMotion, s: Sheet): void {
     const A = m.legs[near], B = m.legs[far], pair = isFore(near) ? '앞다리' : '뒷다리'; if (!A || !B) { s.cannot('네16', `두 ${pair}가 다 있어야 재요`, pair); continue; }
     const r = swapsIn(A.foot, B.foot, Q.touch.value * m.body_height); if (!r.judged) { s.cannot('네16', `두 ${pair}의 움직임이나 사이가 너무 작아 가릴 수 없어요`, pair); continue; }
     const w = r.hits[0];
-    s.put('네16', w ? { grade: 'ask', value: w.ratio, limits: [Q.swap, Q.touch], where: `${pair} ${r.hits.map(h => h.frame).slice(0, 5).join(', ')}프레임`, text: `${w.frame}프레임에서 앞쪽과 먼 쪽 ${pair}가 바뀐 것 같아요. 바뀌었다면 발 순서와 디딤 비율(네4~네9)도 믿을 수 없어요` } : { value: 0, limits: [Q.swap, Q.touch], text: `앞쪽과 먼 쪽 ${pair}가 이어서 움직임` });
+    s.put('네16', w ? { grade: 'ask', value: w.ratio, limits: [Q.swap, Q.touch], where: `${pair} ${r.hits.map(h => h.frame).slice(0, 5).join(', ')}프레임`, text: `${w.frame}프레임에서 앞쪽과 먼 쪽 ${pair}가 바뀐 것 같아요 (걸린 때: ${framesText(r.hits.map(h => h.frame))}). 바뀌었다면 발 순서와 디딤 비율(네4~네9)도 믿을 수 없어요` } : { value: 0, limits: [Q.swap, Q.touch], text: `앞쪽과 먼 쪽 ${pair}가 이어서 움직임` });
   }
 }
 
