@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/cli/main.ts", "tests/**/*.test.ts", "tools/{review,compare,cover,cover-hook}.ts", "examples/*.mjs"],
+  "project": ["src/**/*.ts", "tests/**/*.ts", "tools/**/*.ts"],
+  "ignoreExportsUsedInFile": { "interface": true, "type": true },
+  "ignoreUnresolved": ["../dist/.*"]
+}

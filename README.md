@@ -322,7 +322,16 @@ npm run smoke -- <폴더> --expect <앞선 결과>/smoke.json  # 앞선 결과�
 
 눈으로 볼 질문은 보지 않고 `ok`로 채워 끝까지 돌려 봐요. 도구가 도는지 보는 것이라, 여기서 문제가 없어도 리그가 합격이라는 뜻은 아니에요.
 
-코드 구조는 `src/core`(순수 계산), `src/solve`(검수와 3안 고르기), `src/guide`(수정 가이드), `src/io`(이미지 입출력), `src/render`(그리기), `src/motion`(동작 입히기와 검사, 동작 파일 읽기), `src/player`(재생기), `src/cli`(명령), `motions/`(기본 동작)예요.
+고친 것을 커밋한 뒤, 사람이나 AI가 읽기 전에 기계가 가릴 수 있는 것을 먼저 봐요.
+
+```sh
+npm run review -- main                     # main과 다른 곳만 검사해요. 막을 것이 있으면 종료 코드 2, 자세한 것은 out/review.md
+npm run compare -- <폴더> --base main      # 실제 그림을 고치기 전후의 코드로 동시에 돌려, 달라진 판정과 파츠 그림을 알려요 (--out, --refs, --only, --jobs, --no-vision)
+npm test -- --coverage=out/lcov.info       # 전체 테스트를 돌리면서 지나간 줄도 남겨요
+npm run review:coverage -- main            # 바뀐 줄 가운데 테스트가 지나가지 않은 줄을 알려요
+```
+
+코드 구조는 `src/core`(순수 계산), `src/solve`(검수와 3안 고르기), `src/guide`(수정 가이드), `src/io`(이미지 입출력), `src/render`(그리기), `src/motion`(동작 입히기와 검사, 동작 파일 읽기), `src/player`(재생기), `src/cli`(명령), `motions/`(기본 동작), `tools/`(검수 도구)예요.
 
 ## 라이선스
 
