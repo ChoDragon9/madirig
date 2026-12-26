@@ -54,6 +54,51 @@ test('크기: 시트가 작아 외곽선이 2px뿐이어도, 번진 색을 지�
   }
 });
 
+type Rgb = [number, number, number];
+/** 배경에 어두운 외곽선을 두른 원 넷을 그려 넷에 하나로 줄인 시트. 외곽선은 2px이고, 받은 그림처럼 배경색이 그 안쪽까지 번져 있다. */
+function softOutlined(key: Rgb, line: Rgb, fill: Rgb): Raster {
+  const big = newRaster(1024, 1024, [...key, 255]);
+  for (const [x, y] of [[250, 250], [750, 250], [250, 750], [750, 750]]) { fillCircle(big, x, y, 160, [...line, 255]); fillCircle(big, x, y, 152, [...fill, 255]); }
+  // 가로와 세로로 11칸(줄인 그림에서 3px 남짓) 평균.
+  let src = big;
+  for (const step of [4, 1024 * 4]) {
+    const out = newRaster(1024, 1024, [...key, 255]);
+    for (let y = 5; y < 1019; y++) for (let x = 5; x < 1019; x++) for (let c = 0; c < 3; c++) { let sum = 0; const i = (y * 1024 + x) * 4 + c; for (let d = -5; d <= 5; d++) sum += src.data[i + d * step]; out.data[i] = sum / 11; }
+    src = out;
+  }
+  return resample(src, 4, 256, 256);
+}
+/** 배경색에서 센 채널이 약한 채널보다 얼마나 더 센지. */
+const toward = (key: Rgb, d: Uint8ClampedArray, i: number): number => key[1] > key[0] ? d[i + 1] - Math.max(d[i], d[i + 2]) : Math.min(d[i], d[i + 2]) - d[i + 1];
+const GREEN: Rgb = [0, 255, 0], MAGENTA: Rgb = [255, 0, 255], INK: Rgb = [40, 30, 30];
+
+test('크기: 배경색이 2px짜리 외곽선 안쪽까지 번진 시트에서도, 외곽선을 남기면서 배경색은 남기지 않는다', () => {
+  // 외곽선을 제 색으로 두면 번진 초록이 테두리로 남고, 깊은 이웃의 색으로 바꾸면 외곽선이 사라진다. 둘 다 안 된다.
+  const ring = Math.PI * 2 * 39 * 2;
+  for (const key of [GREEN, MAGENTA]) for (const fill of [[200, 190, 225], [70, 110, 200], [245, 210, 185]] as Rgb[]) {
+    const { parts } = splitSheet(softOutlined(key, INK, fill));
+    assert.equal(parts.length, 4);
+    for (const { image: { data } } of parts) {
+      let dark = 0, tinted = 0;
+      for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 128) continue; if (data[i] + data[i + 1] + data[i + 2] < 300) dark++; if (toward(key, data, i) > 30) tinted++; }
+      assert.ok(tinted < ring * 0.05, `배경 ${key}, 옷 ${fill}: 배경색이 남은 점 ${tinted}px`);
+      assert.ok(dark > ring * 0.55, `배경 ${key}, 옷 ${fill}: 외곽선 ${dark}px, 그린 것은 ${ring.toFixed(0)}px`);
+    }
+  }
+});
+
+test('크기: 배경색과 비슷한 색의 옷은 번진 배경색으로 보지 않아, 가장자리도 옷 색 그대로 남는다', () => {
+  for (const [key, cloth] of [[GREEN, [110, 180, 90]], [MAGENTA, [200, 110, 190]]] as Array<[Rgb, Rgb]>) {
+    const own = toward(key, Uint8ClampedArray.from(cloth), 0);
+    for (const { image: { data } } of splitSheet(softOutlined(key, cloth, cloth)).parts) {
+      let seen = 0, off = 0;
+      for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 128) continue; seen++; if (Math.abs(toward(key, data, i) - own) > 12) off++; }
+      assert.ok(seen > Math.PI * 39 * 39 * 0.95, `${seen}px`);
+      assert.ok(off < seen * 0.01, `배경 ${key}: 옷 색이 달라진 점 ${off}px / ${seen}px`);
+    }
+  }
+});
+
 test('크기: 작은 시트에서도 메시의 칸 수가 비슷하다 (성글어지면 팔꿈치가 다르게 변형된다)', () => {
   const count = SIZES.map(size => {
     const { a } = analyzed({}, size), b = assemble(a, defaultChoice(a), [], 'x');
