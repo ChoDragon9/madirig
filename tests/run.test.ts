@@ -15,6 +15,7 @@ import { iGa, eulReul, waGwa } from '../src/core/ko.js';
 import type { Raster } from '../src/core/raster.js';
 import type { RunReport } from '../src/cli/report.js';
 import { exists, run, runSeen, stopped } from './helpers/run.js';
+import { clearMatchCache } from '../src/core/refmatch.js';
 
 test('눈 확인: 아무도 보지 않은 리그는 합격이 아니라 확인 필요(종료 코드 5)이고, 무엇을 봐야 하는지 적힌다', async () => {
   const r = await run({});
@@ -53,7 +54,11 @@ test('정상 시트: 눈 확인까지 답하면 합격한 안이 나오고 리�
 });
 
 test('같은 입력이면 같은 rig.json이 나온다', async () => {
-  const a = await run({}), b = await run({});
+  // 두 번째 실행이 첫 실행의 찾기 결과를 가져다 쓰면 계산이 흔들리는 것을 못 잡으니, 사이에서 기억을 비운다.
+  clearMatchCache();
+  const a = await run({});
+  clearMatchCache();
+  const b = await run({});
   for (const c of a.report!.candidates) {
     const x = JSON.parse(await readFile(join(a.dir, c.files.rig), 'utf8')), y = JSON.parse(await readFile(join(b.dir, c.files.rig), 'utf8'));
     delete x.source; delete y.source; // 경로만 다르다

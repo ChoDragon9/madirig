@@ -20,14 +20,23 @@ madirig는 캐릭터 파츠 그림에서 스켈레탈 리그 3안과 webp 미리
 
 ```sh
 npm ci      # 처음 한 번. 설치하면서 빌드까지 해요
-npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌려요
+npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js를 코어 수만큼 동시에, 오래 걸리는 파일부터 돌려요
 ```
 
-- 저장소에 올리면 `.github/workflows/test.yml`이 Linux, macOS, Windows에서 `npm test`를 돌려요.
+- 저장소에 올리면 `.github/workflows/test.yml`이 Linux, macOS, Windows에서 `npm test`를 세 몫(`--shard=1/3`)으로 나눠 동시에 돌려요.
 - 실제 그림은 저장소에 넣지 않아요. 저장소 밖 폴더에 두고 `npm run smoke -- <폴더>`로 돌려 봐요. 앞선 결과의 `smoke.json`을 `--expect`로 주면 달라진 캐릭터를 알려요.
 - 테스트 도구는 Node에 든 `node:test`와 `node:assert/strict`예요. 테스트용 라이브러리를 새로 넣지 않아요.
 - 테스트는 TypeScript로 쓰고, 빌드된 `dist/tests/`에서 돌아요. 그래서 타입 오류가 있으면 테스트가 시작되지 않아요.
 - 테스트 하나만 돌리려면: `npm run build && node --test --test-name-pattern="<이름 일부>" "dist/tests/**/*.test.js"`
+
+### 테스트와 검수에 드는 시간
+
+검사하는 것은 줄이지 않고, 기다리는 시간만 줄여요.
+
+- 고치는 동안에는 바꾼 곳의 테스트 파일만 돌리고 (아래 표), 전체 `npm test`는 다 고친 뒤 `main`에 올리기 전에 한 번 돌려요. 올리기 전에 모두 통과해야 하는 것은 같아요.
+- 새 눈 검수는 빼지 않아요. 검수에게는 바뀐 차이(`git diff`)를 주고, 서로 겹치지 않는 변경이 여럿이면 영역마다 한 명씩 동시에 맡겨요.
+- 검수와 실제 그림의 앞뒤 비교는 전체 테스트를 시작하기 전에 함께 돌려요. 검수에서 나온 고침을 넣은 뒤에 전체 테스트를 돌리면 두 번 돌리지 않아요. 검수는 전체 `npm test`를 따로 돌리지 않아요.
+- 테스트가 `run`을 같은 입력으로 여러 번 돌려도, 기준 그림에서 찾기(`matchPart`)는 한 파일 안에서 한 번만 계산해요. 그래서 비슷한 입력을 쓰는 테스트는 같은 파일에 두는 편이 빨라요. 계산이 흔들리는지 보는 테스트는 `clearMatchCache()`로 기억을 비우고 견줘요.
 
 ### 테스트를 두는 곳
 
@@ -68,10 +77,12 @@ npm test    # tsc로 빌드한 뒤 node --test로 dist/tests/**/*.test.js를 돌
 | 천과 머리카락 검사(천1~천12: `src/motion/check-cloth.ts`, `rules-cloth.ts`), 재생기의 흔들림 계산이 화면 빠르기에 따라 달라지지 않는지 (`src/player/actor.ts`) | `tests/cloth.test.ts` |
 | 네발 동물 동작 검사 (`src/quad/`, `quad` 명령, `docs/QUAD.md`) | `tests/quad.test.ts` (걸음을 계산으로 만듦. 검사마다 틀린 예와 맞는 예) |
 | 그림 크기를 바꿔도 같은 결과가 나오는지 (다시 뽑기 `resample()`, 기준 그림의 단계, 외곽선, 메시 칸, 소품 자리) | `tests/size.test.ts`, 끝까지 돌리는 것은 `tests/run-size.test.ts`. 같은 그림의 크기만 바꾼 입력은 `puppetAt()`이나 `shrinkTo`로 만들어요 (`size`는 처음부터 작게 그려서 번진 가장자리가 달라요) |
+| 기준 그림에서 찾기의 기억 (`src/core/refmatch.ts`의 `matchPart()` 열쇠) | `tests/match-cache.test.ts`. `matchPart`가 새로 읽는 값이 생기면 열쇠에 넣고 여기에 다른 값 예를 더해요 |
+| `npm test`의 실행기 (`examples/test.mjs`) | `tests/runner.test.ts` |
 | 위에 맞는 곳이 없는 새 영역 (예: 내보내기 형식, 새 명령) | `tests/<영역>.test.ts`를 새로 만들어요 |
 
 - 파일 이름은 `tests/*.test.ts`여야 `npm test`가 찾아요. 여러 테스트가 같이 쓰는 코드는 `tests/helpers/`에 둬요.
-- `run`을 끝까지 돌리는 테스트는 하나에 수십 초라 `run*.test.ts` 여섯 파일에 나눠 뒀어요 (파일끼리는 동시에, 한 파일 안에서는 차례로 돌아요). 새 테스트는 주제에 맞는 파일에 두고 한 파일에 몰지 않아요: `run-hands`(손 크기, 망가뜨린 입력), `run-gate`(사전 검수), `run-direction`(방향, 소품, 다시 받은 파츠), `run-scale`(파츠 배율), `run-names`(파츠 이름, 두 손의 크기), `run-size`(시트 크기), `run`(그 밖).
+- `run`을 끝까지 돌리는 테스트는 하나에 수십 초라 `run*.test.ts` 일곱 파일에 나눠 뒀어요 (파일끼리는 동시에, 한 파일 안에서는 차례로 돌아요). 새 테스트는 주제에 맞는 파일에 두고 한 파일에 몰지 않아요: `run-hands`(손 크기, 망가뜨린 입력), `run-gate`(사전 검수), `run-direction`(방향, 소품, 다시 받은 파츠), `run-scale`(파츠 배율), `run-names`(파츠 이름, 두 손의 크기), `run-size`(시트 크기), `run`(그 밖).
 - 테스트 이름은 지켜야 할 동작을 한국어 한 문장으로 적어요. 예: `'해부학 사전 검수: 팔꿈치가 거꾸로 꺾인 팔은 리깅하지 않고, 앞으로 굽은 팔은 통과한다'`
 
 ### 테스트 입력 만드는 법

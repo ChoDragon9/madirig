@@ -1,4 +1,5 @@
 // 조립된 기준 그림에서 파츠가 어디에 어떤 크기로 있는지 찾는다 (색 맞추기, 거친 것에서 고운 것으로). 파일 입출력 없음.
+import { createHash } from 'node:crypto';
 import { Raster, downscale, resample } from './raster.js';
 import { PartPiece, findBackdrop } from './split.js';
 import { Xf } from './assemble.js';
@@ -292,6 +293,25 @@ interface Cand { c: number; scale: number; rot: number; cx: number; cy: number }
 /** 찾기 시작하는 단계에서 파츠의 크기(넓이의 제곱근)가 이만큼은 되어야 한다 (칸, 출처 없는 임시 값). */
 const SMALL_CELLS = 14;
 
+// 같은 파츠를 같은 조건으로 여러 번 찾는 일이 잦다 (답을 넣어 다시 돌리기, 방향 견주기, 테스트). 결과는 입력으로만 정해지므로 한 프로세스 안에서 기억해 둔다.
+// 열쇠에는 matchPart가 읽는 것을 모두 넣는다: 파츠에서 뽑은 표본(모양, 색, 무게), 무게중심과 넓이, 기준 그림, 조건, 가려진 곳. 읽는 것을 늘리면 열쇠에도 넣어야 한다.
+const CACHE_MAX = 20000;
+const cache = new Map<string, RefMatch>(), refKeys = new WeakMap<RefImage, string>();
+let hits = 0, misses = 0;
+export function clearMatchCache(): void { cache.clear(); hits = 0; misses = 0; }
+export function matchCacheStats(): { hits: number; misses: number } { return { hits, misses }; }
+const copyMatch = (m: RefMatch): RefMatch => ({ ...m, xf: { ...m.xf } });
+function refKey(ref: RefImage): string {
+  let k = refKeys.get(ref);
+  if (!k) {
+    const h = createHash('sha1');
+    for (const lv of ref.levels) { h.update(`${lv.img.w},${lv.img.h},${lv.factor};`); h.update(lv.img.data); h.update(lv.mask); }
+    h.update(JSON.stringify(ref.bbox));
+    refKeys.set(ref, k = h.digest('hex'));
+  }
+  return k;
+}
+
 /** 파츠 하나를 기준 그림에서 찾는다. */
 export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): RefMatch {
   const sMid = Math.sqrt(opt.scaleMin * opt.scaleMax), last = ref.levels.length - 1;
@@ -300,6 +320,18 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
   const mkSamples = (factor: number, max: number): Samples => sampleSet(piece, factor / sMid / 1.3, max, opt.heavy);
   const sc = mkSamples(coarse.factor, 260);
   const claimedOf = (li: number): Uint8Array | null => opt.claimed?.[li] ?? null;
+  // 고운 단계의 표본. 열쇠를 만들려고 먼저 모두 뽑는다 (찾기에 드는 시간에 견주면 아주 작다).
+  const fine = new Map<number, Samples>();
+  for (let li = stride > 1 ? cl : cl - 1; li >= 0; li--) fine.set(li, mkSamples(ref.levels[li].factor, li === 0 ? 1400 : 700));
+  const finestSamples = fine.get(0) ?? mkSamples(ref.levels[0].factor, 1400);
+  const h = createHash('sha1');
+  h.update(refKey(ref));
+  h.update(JSON.stringify([piece.cx, piece.cy, piece.area, opt.scaleMin, opt.scaleMax, opt.rotations, opt.prefer ?? null, opt.pin ?? null, opt.window ?? null]));
+  for (const s of [sc, finestSamples, ...fine.values()]) { h.update(`${s.n},${s.total};`); for (const a of [s.x, s.y, s.r, s.g, s.b, s.ring, s.x2, s.y2, s.wt]) h.update(a); }
+  for (const c of opt.claimed ?? []) h.update(c);
+  const key = h.digest('hex'), known = cache.get(key);
+  if (known) { hits++; return copyMatch(known); }
+  misses++;
   const scales: number[] = [];
   for (let s = opt.scaleMin; s <= opt.scaleMax * 1.001; s *= SCALE_STEP) scales.push(s);
   const win = opt.window ?? ref.bbox;
@@ -339,7 +371,7 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
   let cands = keep.sort((a, b) => a.c - b.c);
   for (let li = stride > 1 ? cl : cl - 1; li >= 0; li--) {
     const lv = ref.levels[li];
-    const ss = mkSamples(lv.factor, li === 0 ? 1400 : 700);
+    const ss = fine.get(li)!;
     const rotStep = opt.rotations.length > 1 ? (li === 0 ? 2.5 : 5) : 0;
     cands = cands.map(k => {
       let best = { ...k, c: 1e9 };
@@ -357,7 +389,7 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
     }).sort((a, b) => a.c - b.c).slice(0, li > 0 ? 16 : 4);
   }
   // 배율과 각도의 걸음(4.5%, 2.5도) 사이를 좁혀 끝까지 다듬는다. 다듬지 않으면 출발한 배율이 1%만 달라도 (시트 크기가 다르면 그렇게 된다) 다른 자리에서 멈춘다.
-  const finest = ref.levels[0], ff = finest.factor, fs = mkSamples(ff, 1400), turn = opt.rotations.length > 1;
+  const finest = ref.levels[0], ff = finest.factor, fs = finestSamples, turn = opt.rotations.length > 1;
   const polish = (start: Cand): Cand => {
     const at = (scale: number, rot: number, cx: number, cy: number, limit: number): number => { const pen = pull(scale, opt.prefer); return fineCost(fs, scale, rot, cx / ff, cy / ff, finest, claimedOf(0), limit - pen) + pen; };
     let best: Cand = { ...start, c: at(start.scale, start.rot, start.cx, start.cy, 1e9) };
@@ -380,7 +412,10 @@ export function matchPart(piece: PartPiece, ref: RefImage, opt: MatchOptions): R
   const r = b.rot * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r);
   // 무게중심(시트)이 (cx, cy)(기준 그림)에 오는 변환.
   const xf: Xf = { s: b.scale, cos, sin, tx: b.cx - b.scale * (cos * piece.cx - sin * piece.cy), ty: b.cy - b.scale * (sin * piece.cx + cos * piece.cy) };
-  return { score: Math.max(0, Math.min(1, 1 - (b.c - pull(b.scale, opt.prefer)))), xf, scale: b.scale, rot: b.rot };
+  const found: RefMatch = { score: Math.max(0, Math.min(1, 1 - (b.c - pull(b.scale, opt.prefer)))), xf, scale: b.scale, rot: b.rot };
+  if (cache.size >= CACHE_MAX) cache.clear();
+  cache.set(key, found);
+  return copyMatch(found);
 }
 
 /** 자리 잡은 파츠가 덮는 픽셀을 단계별 마스크에 적는다. */

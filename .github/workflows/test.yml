@@ -15,11 +15,13 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    # 테스트 파일을 세 몫으로 나눠 동시에 돌린다. 세 몫을 합치면 모든 파일이다.
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,4 +31,4 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm test -- --shard=${{ matrix.shard }}/3
