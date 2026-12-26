@@ -23,7 +23,7 @@ npm ci      # 처음 한 번. 설치하면서 빌드까지 해요
 npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js를 코어 수만큼 동시에, 오래 걸리는 파일부터 돌려요
 ```
 
-- 저장소에 올리면 `.github/workflows/test.yml`이 Linux, macOS, Windows에서 `npm test`를 세 몫(`--shard=1/3`)으로 나눠 동시에 돌려요.
+- 저장소에 올리면 `.github/workflows/test.yml`이 Linux에서 `npm test`를 열 몫(`--shard=1/10`)으로 나눠 동시에 돌려요. macOS와 Windows에서는 돌리지 않아요.
 - 실제 그림은 저장소에 넣지 않아요. 저장소 밖 폴더에 두고 `npm run smoke -- <폴더>`로 돌려 봐요. 앞선 결과의 `smoke.json`을 `--expect`로 주면 달라진 캐릭터를 알려요.
 - 테스트 도구는 Node에 든 `node:test`와 `node:assert/strict`예요. 테스트용 라이브러리를 새로 넣지 않아요.
 - 테스트는 TypeScript로 쓰고, 빌드된 `dist/tests/`에서 돌아요. 그래서 타입 오류가 있으면 테스트가 시작되지 않아요.

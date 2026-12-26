@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,19 @@ test('실행기: 아래 폴더까지 모든 테스트 파일을 돌리고, 몫�
   assert.deepEqual(ran(all.out), names);
   const shards = await Promise.all([1, 2, 3].map(i => runner([dir, `--shard=${i}/3`])));
   assert.deepEqual(shards.flatMap(s => ran(s.out)).sort(), [...names].sort());
+});
+
+test('실행기: 오래 걸리는 파일과 같은 몫에 다른 파일을 몰지 않고, 시간을 적은 파일은 모두 tests/에 있다', async () => {
+  const times = JSON.parse(await readFile(join(dirname(RUNNER), 'test-times.json'), 'utf8')) as Record<string, number>, slow = Object.entries(times).sort((a, b) => b[1] - a[1])[0][0];
+  const dir = await mkdtemp(join(tmpdir(), 'madirig-runner-')), rest = ['a', 'b', 'c', 'd'];
+  for (const n of [slow, ...rest]) await writeFile(join(dir, `${n}.test.js`), file(`이름-${n}`));
+  const [one, two] = await Promise.all([1, 2].map(i => runner([dir, `--shard=${i}/2`])));
+  // 차례대로 하나씩 나누면 오래 걸리는 파일의 몫에 b와 d가 함께 들어간다.
+  assert.deepEqual([slow, ...rest].filter(n => one.out.includes(`✔ 이름-${n} `)), [slow], one.out);
+  assert.deepEqual(rest.filter(n => two.out.includes(`✔ 이름-${n} `)), rest, two.out);
+  // 파일 이름을 바꾸고 시간을 옮기지 않으면 그 파일은 가벼운 것으로 여겨진다.
+  const have = new Set((await readdir(join(dirname(RUNNER), '..', 'tests'))).map(f => f.replace(/\.test\.ts$/, '')));
+  assert.deepEqual(Object.keys(times).filter(n => !have.has(n)), []);
 });
 
 test('실행기: 떨어진 테스트, 읽히지 않는 파일, 빈 폴더, 틀린 몫은 실패로 끝난다', async () => {
@@ -55,4 +68,15 @@ test('실행기: --coverage는 테스트를 한 번만 돌리면서 지나간 �
   assert.deepEqual([4, 5, 7, 8, 9, 11, 12].map(l => got[l]), ['1', '0', '1', '0', '1', '0', '1'], JSON.stringify(got)); assert.equal(got[1], undefined, '타입 줄은 세지 않는다');
   await writeFile(join(dir, 'b.test.js'), file('떨어짐', "throw new Error('no')")); assert.equal((await run(`--coverage=${lcov}`)).code, 1);
   assert.equal((await run('--coverage')).code, 2);
+});
+
+test('GitHub 설정: 몫 목록이 --shard의 몫 수와 맞아 빠지는 파일이 없다', async () => {
+  const flow = await readFile(join(process.cwd(), '.github', 'workflows', 'test.yml'), 'utf8');
+  const check = (text: string): boolean => {
+    const list = /shard: \[([\d, ]+)\]/.exec(text)?.[1].split(',').map(Number) ?? [], total = Number(/--shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(text)?.[1]);
+    return list.length === total && list.every((n, i) => n === i + 1);
+  };
+  assert.ok(check(flow));
+  // 틀린 예: 몫 하나를 목록에서 빼면 그 몫의 파일은 아무도 돌리지 않는다.
+  assert.equal(check(flow.replace('[1, 2, ', '[1, ')), false);
 });
