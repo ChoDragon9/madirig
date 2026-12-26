@@ -617,6 +617,8 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
   const legIds = legs.map(l => l.id);
   /** 발끝이 또렷이 오른쪽을 향한 다리: 이 다리는 좌우가 뒤집히지 않았다고 볼 수 있다. */
   const footRight = new Set<string>();
+  /** 그중 두 발끝이 또렷해서(FOOT_CLEAR 이상) 계산으로 본 다리. 답으로 보는 쪽만 확인한 둥근 발은 넣지 않는다. */
+  const toeRight = new Set<string>();
   if (legs.length === 2 && feet.length < 2) {
     // 발을 찾지 못한 다리가 있다: 발끝 방향과 보는 쪽을 재지 못했다. 재지 못한 것을 통과로 치지 않고 묻는다.
     const lost = legs.filter(l => !l.landmarks.foot), names = lost.map(l => `${l.id}번 ${l.name}`).join(', ');
@@ -670,7 +672,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const allLeft = fa === -1 && fb === -1, allRight = fa === 1 && fb === 1;
     const facing = { check: 'facing' as const, part: a.name, id: a.id, measured: { foot_lean: +lean.toFixed(2), lean_needed: FOOT_CLEAR, facing: allRight ? 'right' : allLeft ? 'left' : 'mixed' }, table: '나7' };
     const leftWhy = '왼쪽을 보는 캐릭터로 그려진 시트예요. madirig는 오른쪽을 보는 그림만 리깅해요 (앞쪽 팔다리와 오른손, 왼손을 그 기준으로 정해요).';
-    if (allRight && clear) { items.push({ ...facing, blocking: true, verdict: 'pass', why: '발끝이 화면 오른쪽을 향해요. 오른쪽을 보는 캐릭터예요.' }); for (const f of feet) footRight.add(f.name); }
+    if (allRight && clear) { items.push({ ...facing, blocking: true, verdict: 'pass', why: '발끝이 화면 오른쪽을 향해요. 오른쪽을 보는 캐릭터예요.' }); for (const f of feet) { footRight.add(f.name); toeRight.add(f.name); } }
     else if (allLeft || allRight) {
       look(facing, 'ask', 'sheet', GATE_LIMITS.footClear, {
         ask: allLeft && clear
@@ -694,6 +696,16 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const bent = bendOf.get(d.part);
     const bentNote = bent !== undefined && Math.abs(bent) > 3 ? ` 이 파츠는 ${Math.abs(bent).toFixed(0)}도 ${bent > 0 ? '거꾸로' : '정상 방향으로'} 굽어 재졌어요. 좌우가 뒤집혔거나 위아래가 뒤바뀐 그림이면 굽은 방향이 반대로 재지니, 어깨(골반) 쪽 끝이 위에 있는지도 같이 봐 주세요.` : '';
     if (d.verdict === 'pass') items.push({ ...base, blocking: true, verdict: 'pass', why: d.why });
+    else if (d.verdict === 'fail' && d.code === 'PART_MIRRORED' && toeRight.has(d.part)) {
+      // 발끝과 기준 그림 맞춤이 서로 다른 말을 한다. 다리는 옷에 가리면 맞춤이 거꾸로 나오므로, 불합격을 내지도 말없이 넘기지도 않고 묻는다.
+      const both = `${d.why} 그런데 두 발끝은 또렷이 화면 오른쪽을 향해요. 다리가 옷에 가려 있으면 맞춤이 틀릴 수 있어요.`;
+      look(base, 'ask', d.part, undefined, {
+        ask: `${d.id}번 파츠(${d.part}): ${both} debug/numbered.webp의 이 파츠와 기준 그림(debug/reference.webp의 왼쪽)을 견줘 보고, 같은 방향이면 ok, 좌우가 뒤집혀 그려졌으면 problem.`,
+        openCode: 'DIRECTION_UNSURE', open: `${both} 그림을 보고 답해야 리깅해요.`,
+        ok: `${both} 그림을 보고 기준 그림과 같은 방향이라고 답했어요.`,
+        problemCode: 'PART_MIRRORED', problem: `좌우가 뒤집혀 그려진 파츠예요. 기준 그림과 견줘 보고 그렇다고 답했어요 (맞춘 점수: 그대로 ${d.asDrawn.toFixed(2)}, 뒤집어서 ${d.mirrored.toFixed(2)}).`,
+      });
+    }
     else if (d.verdict === 'fail' && d.code) items.push({ ...base, blocking: true, verdict: 'fail', grade: 'error', code: d.code, why: d.why });
     else if (footRight.has(d.part)) items.push({ ...base, measured: { ...measured, confirmed_by: 'foot' }, blocking: true, verdict: 'pass', why: `${d.why} 발끝이 화면 오른쪽을 향해 있어, 좌우가 뒤집힌 다리는 아니에요.` });
     else look(base, 'ask', d.part, undefined, {

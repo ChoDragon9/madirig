@@ -302,6 +302,32 @@ test('나5 좌우 뒤집힘: 발끝이 또렷이 오른쪽을 향한 다리는 �
   assert.equal(ans(left, 'direction', 'leg_R').code, 'DIRECTION_UNSURE');
 });
 
+test('나5 좌우 뒤집힘: 발끝은 오른쪽이 또렷한데 기준 그림 맞춤만 뒤집혔다고 하는 다리는 불합격 대신 묻는다', () => {
+  const legs = (lean: number) => [limb('leg_R', { foot: 1, lean }), limb('leg_L', { foot: 1, lean })];
+  const dir = { direction: [finding('leg_R', 'pass'), finding('leg_L', 'fail', 'PART_MIRRORED')] };
+  // 맞는 예: 다리가 로브에 가려 맞춤 점수만 거꾸로 나온 경우. 그림을 보고 답하면 리깅해요.
+  const open = anatomyGate([], [], legs(0.3), undefined, dir);
+  assert.equal(open.verdict, 'unknown');
+  assert.equal(ans(open, 'direction', 'leg_L').code, 'DIRECTION_UNSURE');
+  assert.match(ans(open, 'direction', 'leg_L').ask!, /발끝/);
+  const seen = anatomyGate([], [], legs(0.3), { [L('나5', 'leg_L')]: 'ok' }, dir);
+  assert.equal(seen.verdict, 'pass');
+  // 틀린 예: 그림을 보고 뒤집혔다고 답하면 그대로 불합격.
+  const bad = anatomyGate([], [], legs(0.3), { [L('나5', 'leg_L')]: 'problem' }, dir);
+  assert.equal(bad.verdict, 'fail');
+  assert.equal(ans(bad, 'direction', 'leg_L').code, 'PART_MIRRORED');
+  // 둥근 발은 발끝이 증거가 못 되니, 시트가 오른쪽을 본다고 답했어도 불합격을 그대로 둬요.
+  const round = anatomyGate([], [], legs(0.05), { [L('나4', 'feet')]: 'ok', [L('나7', 'sheet')]: 'ok' }, dir);
+  assert.equal(round.verdict, 'fail');
+  // 두 발끝이 서로 반대면(다리 하나를 뒤집은 시트) 그대로 불합격.
+  const flipped = anatomyGate([], [], [limb('leg_R', { foot: 1 }), limb('leg_L', { foot: -1 })], undefined, dir);
+  assert.equal(ans(flipped, 'direction', 'leg_L').code, 'PART_MIRRORED');
+  assert.equal(ans(flipped, 'direction', 'leg_L').verdict, 'fail');
+  // 팔은 발끝과 상관없이 그대로 불합격.
+  const arm = anatomyGate([], [limb('arm_R')], legs(0.3), undefined, { direction: [finding('arm_R', 'fail', 'PART_MIRRORED')] });
+  assert.equal(arm.verdict, 'fail');
+});
+
 test('사전 검수의 결과: 불합격이 하나라도 있으면 불합격, 답이 필요한 것만 있으면 답 필요, 경고만 있으면 통과로 넘어간다', () => {
   const dir = (v: 'pass' | 'fail' | 'unknown', code?: string) => ({ direction: [finding('torso', v, code)] });
   assert.equal(anatomyGate([], [limb('arm_R', { bend: 30 })], [], undefined, dir('unknown')).verdict, 'fail');
