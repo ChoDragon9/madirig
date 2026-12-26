@@ -174,7 +174,7 @@ test('기준 그림: 있으면 파츠마다 기준 그림과 같은 방향인지
   assert.ok(dir.every(i => i.verdict !== 'fail'));
   assert.ok(await exists(join(r.dir, 'debug', 'reference.webp')));
   assert.match(await readFile(join(r.dir, 'REPORT.md'), 'utf8'), /기준 그림과 같은 방향/);
-  // 가리지 못해 물은 파츠가 남아 있지 않다: 기준 그림으로 가렸거나, 좌우가 같은 그림이거나, 그림을 보고 한 답으로 통과했다.
+  // 가리지 못해 물은 파츠가 남아 있지 않다: 기준 그림으로 가렸거나, 그림을 보고 한 답으로 통과했다.
   assert.ok(dir.every(i => i.verdict === 'pass'), JSON.stringify(dir.filter(i => i.verdict !== 'pass').map(i => i.part)));
   assert.ok(!r.report!.problems.some(p => p.code === 'DIRECTION_UNSURE'));
 });

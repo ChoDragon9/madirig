@@ -156,16 +156,16 @@ test('나5 좌우 방향 묻기: 기준 그림으로 가리지 못한 파츠는 
   assert.equal(ask.out.reason, 'ANATOMY_CHECK_NEEDED');
   assert.ok(!(await exists(join(ask.dir, 'candidates'))));
   const open = stopped(ask).anatomy.items.filter(i => i.code === 'DIRECTION_UNSURE');
-  assert.deepEqual(open.map(i => i.part).sort(), ['arm_L', 'arm_R'], '무늬 없는 곧은 팔만 묻는다');
+  assert.deepEqual(open.map(i => i.part).sort(), ['arm_L', 'arm_R', 'hair_front', 'torso'], '무늬 없는 곧은 팔과, 좌우가 거의 같은 몸통과 앞머리를 묻는다');
   // 나15: 손 인식 모델을 끄고 돌리면 손목을 맞는 끝에서 찾았는지 견줄 것이 없어, 두 손 모두 묻는다 (재지 못한 것을 통과로 치지 않는다).
   assert.deepEqual(stopped(ask).anatomy.items.filter(i => i.code === 'HAND_WRIST_UNSURE').map(i => i.part).sort(), ['hand_L', 'hand_R']);
   const askQs = JSON.parse(await readFile(join(ask.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; blocking: boolean; show?: string }> };
   const wristQs = askQs.questions.filter(x => /^look_나15_hand_\d+_[0-9a-z]{8}$/.test(x.id));
   assert.ok(wristQs.length === 2 && wristQs.every(x => x.blocking && x.show === 'debug/hands.webp'));
-  // 좌우가 같은 그림(이 인형의 몸통, 앞머리)은 뒤집어 그려도 같은 그림이라 묻지 않는다.
-  // 머리는 눈과 입이 앞쪽으로 조금 치우쳐 있어서, 기준 그림과 견줘 바른 방향이라고 가려진다 (전에는 그 차이를 못 가려 좌우가 같은 그림으로 쳤다).
+  // 좌우가 거의 같은 그림(이 인형의 몸통, 앞머리)도 말없이 통과시키지 않고 묻는다.
+  // 머리는 눈과 입이 앞쪽으로 조금 치우쳐 있어서, 기준 그림과 견줘 바른 방향이라고 가려진다.
   assert.equal(stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === 'head')?.verdict, 'pass');
-  for (const part of ['torso', 'hair_front']) assert.equal((stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === part) as { measured?: { confirmed_by?: string } } | undefined)?.measured?.confirmed_by, 'symmetry', part);
+  for (const part of ['torso', 'hair_front']) assert.equal(stopped(ask).anatomy.items.find(i => i.check === 'direction' && i.part === part)?.code, 'DIRECTION_UNSURE', part);
   assert.ok(!stopped(ask).anatomy.items.some(i => i.check === 'direction' && /^leg_/.test(i.part) && i.verdict !== 'pass'), '발끝이 또렷이 오른쪽인 다리는 묻지 않는다');
   assert.ok(stopped(ask).next.some(n => /ok\(문제없음\), problem\(문제 있음\), unsure\(모름\)/.test(n)));
   assert.match(await readFile(join(ask.dir, 'REPORT.md'), 'utf8'), /look_나5_arm_R_[0-9a-z]{8}/);

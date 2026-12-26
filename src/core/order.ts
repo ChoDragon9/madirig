@@ -11,7 +11,7 @@ import { RefContext, RefMatch, MatchOptions, matchPart, claim, frontOf } from '.
 export const ORDER_MARGIN = 0.08;
 /** 맞춤 점수가 이만큼은 되어야 그 그림을 기준 그림에서 찾았다고 본다. 출처 없는 임시 값 (방향 검수와 같다). */
 export const ORDER_MIN_SCORE = 0.6;
-/** 두 그림에서 같은 픽셀의 몫이 이 이상이면 같은 그림이다: 이름이 바뀌어도 리그가 같다. 출처 없는 임시 값 (좌우가 같은 그림을 가르는 값과 같다). */
+/** 두 그림에서 같은 픽셀의 몫이 이 이상이면 같은 그림이다: 이름이 바뀌어도 리그가 같다. 출처 없는 임시 값. */
 export const ORDER_SAME = 0.95;
 /** 두 그림의 자리가 (작은 쪽 넓이의) 이만큼 넘게 겹치면 같은 자리로 본다. 출처 없는 임시 값. */
 export const ORDER_SHARED = 0.5;

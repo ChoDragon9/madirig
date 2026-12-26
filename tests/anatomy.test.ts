@@ -2,7 +2,7 @@
 // 테스트 이름 앞의 나2, 나3 ...은 검사 기준표의 번호다. 검사마다 표의 "잡아야 할 틀린 예"와 "막으면 안 되는 맞는 예"를 넣는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, SELF_SYMMETRIC, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, TORSO_MATCH, torsoDoubt, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
+import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, TORSO_MATCH, torsoDoubt, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
 import type { LimbLandmarks, HandLandmarks } from '../src/core/landmarks.js';
 import { explain } from '../src/core/problems.js';
 import { judge, lookId, isProvisional } from '../src/core/verdict.js';
@@ -260,23 +260,19 @@ test('나5 좌우 뒤집힘: 뒤집힌 파츠는 리깅을 막고, 가리지 못
   assert.equal(head.table, '나5');
   assert.equal(head.measured.margin_needed, 0.08);
   assert.equal(ans(blocked, 'direction', 'torso').verdict, 'pass');
-  // 맞는 예: 좌우가 같은 뒷머리. 뒤집어 그려도 같은 그림이라 묻지 않고 지나간다.
-  const alike: DirectionFinding = { ...finding('hair_back', 'unknown'), symmetry: 0.97 };
-  const same = anatomyGate([], [], [], undefined, { direction: [alike] });
-  assert.equal(same.verdict, 'pass');
-  assert.equal(ans(same, 'direction', 'hair_back').measured.confirmed_by, 'symmetry');
-  assert.equal(ans(same, 'direction', 'hair_back').look, undefined);
-  // 경계: 제 거울상과 95%가 같아야 좌우가 같은 그림이다. 94%면 묻는다.
-  assert.equal(SELF_SYMMETRIC, 0.95);
-  assert.equal(anatomyGate([], [], [], undefined, { direction: [{ ...alike, symmetry: 0.95 }] }).verdict, 'pass');
-  const asked = anatomyGate([], [], [], undefined, { direction: [{ ...alike, symmetry: 0.94 }] });
+  // 좌우가 거의 같은 뒷머리도 묻는다 (사용자 결정 2026-12-26: 몫의 기준값에 출처가 없어 말없이 통과시키지 않는다).
+  const alike: DirectionFinding = { ...finding('hair_back', 'unknown'), symmetry: 1 };
+  const asked = anatomyGate([], [], [], undefined, { direction: [alike] });
   assert.equal(asked.verdict, 'unknown');
   const it = ans(asked, 'direction', 'hair_back');
   assert.equal(it.grade, 'ask');
   assert.equal(it.blocking, true);
   assert.equal(it.code, 'DIRECTION_UNSURE');
   assert.equal(it.look, L('나5', 'hair_back'));
-  assert.equal(anatomyGate([], [], [], { [L('나5', 'hair_back')]: 'ok' }, { direction: [{ ...alike, symmetry: 0.94 }] }).verdict, 'pass');
+  assert.equal(it.measured.self_symmetry, 1);
+  assert.equal(it.measured.confirmed_by, undefined);
+  // 그림을 보고 같은 방향이라고 답하면 통과한다.
+  assert.equal(anatomyGate([], [], [], { [L('나5', 'hair_back')]: 'ok' }, { direction: [alike] }).verdict, 'pass');
   // 좌우가 같아 보여도, 뒤집어 맞춘 쪽이 또렷이 높으면 불합격이 먼저다.
   assert.equal(anatomyGate([], [], [], undefined, { direction: [{ ...finding('head', 'fail', 'PART_MIRRORED'), symmetry: 0.99 }] }).verdict, 'fail');
   // 무늬 없는 곧은 팔: 점수로는 가릴 수 없어 묻는다. 그림을 보고 뒤집혔다고 답하면 불합격.
@@ -367,7 +363,7 @@ test('공통 판정 틀: 사전 검수의 줄을 judge에 넣으면 같은 판�
   }
   // 출처: 팔꿈치와 무릎의 기준에는 출처가 있고, 직접 재서 고른 값에는 없다 (임시).
   for (const k of ['elbowWarn', 'elbowError', 'kneeWarn', 'kneeError'] as const) assert.ok(!isProvisional(GATE_LIMITS[k]), k);
-  for (const k of ['armEndRatio', 'armTopWrist', 'footClear', 'selfSymmetric'] as const) assert.ok(isProvisional(GATE_LIMITS[k]), k);
+  for (const k of ['armEndRatio', 'armTopWrist', 'footClear'] as const) assert.ok(isProvisional(GATE_LIMITS[k]), k);
   // 임시 기준으로 묻는 줄에는 임시라고 적힌다. 출처가 있는 경고에는 적히지 않는다.
   const ends = anatomyGate([], [limb('arm_R', { top: 42, bottom: 70 })], [], undefined).items.find(i => i.check === 'arm_ends')!;
   assert.equal(ends.line!.provisional, true);

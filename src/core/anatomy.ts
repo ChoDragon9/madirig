@@ -84,12 +84,6 @@ export const BEND_LIMIT = ELBOW_WARN;
 export const ARM_END_RATIO = 1.4;
 /** 위쪽 끝 폭이 손목 폭의 이 배율 이하면 "손목만큼 가늘다"고 본다. 바르게 놓인 팔은 1.47배 이상이었다. */
 export const ARM_TOP_WRIST = 1.25;
-/**
- * 제 거울상과 겹쳤을 때 같은 픽셀의 몫이 이 값 이상이면 "좌우가 같은 그림"으로 본다 (잠정 값).
- * 좌우가 같은 그림은 뒤집어 그려도 같은 그림이라, 기준 그림으로 가리지 못해도 묻지 않는다.
- * 실제 파츠에서 잰 값은 0.04~0.68이라 실제 그림에서는 쓰이지 않았고, 무늬 없는 인형의 몸통(1.0)과 머리(0.98)에서만 쓰인다.
- */
-export const SELF_SYMMETRIC = 0.95;
 /** 모델이 찾은 손끝 방향을 믿을 "손으로 알아본 정도" (잠정 값). 손 49장 가운데 이 값 이상인 37장은 모두 적어 둔 방향과 60도 안으로 맞았다. */
 /**
  * 몸통이라고 이름 붙인 조각을 기준 그림에서 찾았다고 치는 맞춤 점수 (가5). 그 아래이고 이름 없는 더 넓은 조각이 있으면 이름을 의심해 묻는다.
@@ -207,10 +201,9 @@ const LIMITS = {
   orderMargin: { value: ORDER_MARGIN, unit: '', about: '한 자리에 두 그림이 다 맞을 때 주인을 가르는 점수 차', basis: '방향 검수의 점수 차와 같음. 경고와 묻기만 정함' },
   orderScore: { value: ORDER_MIN_SCORE, unit: '', about: '팔다리를 기준 그림에서 찾았다고 치는 점수', basis: '기준 그림에서 파츠를 찾았다고 치는 기존 값과 같음. 경고와 묻기만 정함' },
   orderShared: { value: ORDER_SHARED, unit: '', about: '두 그림이 같은 자리에 맞았다고 보는 겹침', basis: '두 손이 같은 자리인지 가르는 값과 같음. 경고와 묻기만 정함' },
-  orderSame: { value: ORDER_SAME, unit: '', about: '두 팔(다리)이 같은 그림이라고 보는 픽셀의 몫', basis: '좌우가 같은 그림을 가르는 값과 같음. 실제 그림의 두 팔은 0.12~0.22, 두 다리는 0.18~0.69 (직접 잰 값)' },
+  orderSame: { value: ORDER_SAME, unit: '', about: '두 팔(다리)이 같은 그림이라고 보는 픽셀의 몫', basis: '출처 없는 임시 값. 실제 그림의 두 팔은 0.12~0.22, 두 다리는 0.18~0.69 (직접 잰 값)' },
   partMatch: { value: PART_MATCH, unit: '', about: '파츠가 기준 그림에 맞은 점수', basis: '검사 기준표 가6의 임시 값. 묻기만 정함' },
   handMatch: { value: HAND_MATCH, unit: '', about: '손이 기준 그림에 맞은 점수', basis: '검사 기준표 가6의 임시 값. 묻기만 정함' },
-  selfSymmetric: { value: SELF_SYMMETRIC, unit: '', about: '제 거울상과 같은 픽셀의 몫', basis: '실제 파츠 0.04~0.68, 무늬 없는 인형 0.98~1.0 (직접 잰 값)' },
 } satisfies Record<string, Limit>;
 export const GATE_LIMITS: Record<keyof typeof LIMITS, Limit> = LIMITS;
 
@@ -692,7 +685,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
   }
 
   // 기준 그림과 견준 방향(나5): 뒤집힌 파츠는 불합격. 가리지 못한 파츠는 그림을 보고 답해야 한다.
-  // 다만 좌우가 같은 그림(뒤집어 그려도 같은 그림)과, 발끝으로 방향이 확인된 다리는 묻지 않는다.
+  // 좌우가 거의 같아 보이는 그림도 묻는다 (그 몫의 기준값에 출처가 없어 말없이 통과시키지 않는다). 발끝으로 방향이 확인된 다리만 묻지 않는다.
   for (const d of opts.direction ?? []) {
     const measured: Record<string, number | string> = { as_drawn: d.asDrawn, mirrored: d.mirrored };
     if (opts.directionMargin !== undefined) measured.margin_needed = opts.directionMargin;
@@ -702,7 +695,6 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const bentNote = bent !== undefined && Math.abs(bent) > 3 ? ` 이 파츠는 ${Math.abs(bent).toFixed(0)}도 ${bent > 0 ? '거꾸로' : '정상 방향으로'} 굽어 재졌어요. 좌우가 뒤집혔거나 위아래가 뒤바뀐 그림이면 굽은 방향이 반대로 재지니, 어깨(골반) 쪽 끝이 위에 있는지도 같이 봐 주세요.` : '';
     if (d.verdict === 'pass') items.push({ ...base, blocking: true, verdict: 'pass', why: d.why });
     else if (d.verdict === 'fail' && d.code) items.push({ ...base, blocking: true, verdict: 'fail', grade: 'error', code: d.code, why: d.why });
-    else if (d.symmetry !== undefined && d.symmetry >= SELF_SYMMETRIC) items.push({ ...base, measured: { ...measured, confirmed_by: 'symmetry', symmetry_needed: SELF_SYMMETRIC }, blocking: true, verdict: 'pass', why: `좌우가 같은 그림이에요 (제 거울상과 ${Math.round(d.symmetry * 100)}%가 같음). 뒤집어 그려도 같은 그림이라 방향을 따지지 않아요.` });
     else if (footRight.has(d.part)) items.push({ ...base, measured: { ...measured, confirmed_by: 'foot' }, blocking: true, verdict: 'pass', why: `${d.why} 발끝이 화면 오른쪽을 향해 있어, 좌우가 뒤집힌 다리는 아니에요.` });
     else look(base, 'ask', d.part, undefined, {
       ask: `${d.id}번 파츠(${d.part})가 기준 그림과 같은 좌우 방향으로 그려졌나요? ${d.why}${bentNote} debug/numbered.webp의 이 파츠와 기준 그림(debug/reference.webp의 왼쪽)을 견줘 보고, 같은 방향이면 ok, 좌우가 뒤집혀 그려졌으면 problem.`,
