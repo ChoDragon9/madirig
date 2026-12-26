@@ -118,5 +118,5 @@ test('animate: 일부러 한 과장은 동작 파일에 까닭과 함께 적은 
 
 test('동작 묶음 어림: 무기 수와 길이로 고르고, 형식 설명이 있다', async () => {
   const { rig } = await puppetRig(); assert.equal(guessStyle(rig).style, 'blade');
-  for (const k of ['setup', 'motion', 'character']) assert.ok(k in SCHEMAS, k);
+  for (const k of ['setup', 'motion', 'character', 'parts']) assert.ok(k in SCHEMAS, k);
 });

@@ -105,6 +105,26 @@ test('그림 모으기: 파츠가 서로 겹치지 않고, 2의 거듭제곱 크
   assert.throws(() => new Character({ format: 'other' } as never), /madirig 캐릭터 파일이 아니에요/);
 });
 
+test('그림 모으기: 파츠마다 적힌 칸과 배율로 원래 그림의 자리를 되찾고, 놓은 자리는 모은 그림의 px로 잰다', async () => {
+  const { pk, d } = await setup(), src = new Map(d.rig.parts.map(p => [p.name, p]));
+  type Atlas = NonNullable<typeof pk.data.rig.parts[number]['atlas']>;
+  /** 적힌 칸으로 원래 그림의 px를 모은 그림으로 보낸 것과 실제 uvs의 가장 큰 차이 (px). */
+  const off = (n: string, uvs: number[], a: Atlas): number => { let m = 0; src.get(n)!.uvs.forEach((v, i) => { m = Math.max(m, Math.abs((i % 2 ? a.y + (v - a.v0) * a.scale : a.x + (v - a.u0) * a.scale) - uvs[i])); }); return m; };
+  const place = (p: typeof pk.data.rig.parts[number], m: number[]): number => { let e = 0; for (let i = 0; i < p.uvs.length; i += 2) e = Math.max(e, Math.hypot(m[0] * p.uvs[i] + m[2] * p.uvs[i + 1] + m[4] - p.vertices[i], m[1] * p.uvs[i] + m[3] * p.uvs[i + 1] + m[5] - p.vertices[i + 1])); return e; };
+  assert.ok(new Set(pk.data.rig.parts.map(p => p.atlas!.scale)).size > 1, '파츠마다 배율이 다른 입력이어야 한다');
+  let placed = 0;
+  for (const p of pk.data.rig.parts) {
+    const a = p.atlas!; assert.ok(off(p.name, p.uvs, a) <= 0.011, p.name);
+    for (let i = 0; i < p.uvs.length; i += 2) assert.ok(p.uvs[i] >= a.x && p.uvs[i] <= a.x + a.w && p.uvs[i + 1] >= a.y && p.uvs[i + 1] <= a.y + a.h, `${p.name}이 칸 밖으로 나간다`);
+    // 틀린 예: 가로로만 늘려 담았거나, 배율이나 칸을 잘못 적었으면 어긋난다.
+    assert.ok(off(p.name, p.uvs.map((v, i) => (i % 2 ? v : a.x + (v - a.x) * 1.1)), a) > 1); assert.ok(off(p.name, p.uvs, { ...a, scale: a.scale * 1.1 }) > 1); assert.ok(off(p.name, p.uvs, { ...a, x: a.x + 2 }) > 1);
+    for (const q of pk.data.rig.parts) { const b = q.atlas!; if (p.name < q.name && !(a.x === b.x && a.y === b.y)) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${p.name}과 ${q.name}의 칸이 겹친다`); }
+    if (!p.place) continue;
+    placed++; assert.ok(place(p, p.place) < 0.1, `${p.name}: ${place(p, p.place)}`); assert.ok(place(p, src.get(p.name)!.place!) > 1, '원래 그림의 px로 적은 자리는 모은 그림에 맞지 않는다');
+  }
+  assert.ok(placed >= 8);
+});
+
 test('미리보기: 무기 끝과 넘어진 몸이 칸 밖으로 잘리지 않는다', async () => {
   const d = await dressed(), clips = [motion('high', 10, { arm_R_up: -80, arm_R_lo: -85, weapon_R: -90 }), motion('low', 10, { hip: -85, 'hip.y': 0.7 })].map(m => d.fitter.fit(m).clip), pk = packCharacter('p', d.rig, clips, d.images, 256, 'p.webp'), ch = new Character(pk.data);
   const edge = (r: { w: number; h: number; data: Uint8Array | Uint8ClampedArray }, cw: number, top: number, h: number): number => { let n = 0; for (let x = 0; x < cw; x++) for (const y of [top + 1, top + h - 2]) { const o = (y * r.w + x) * 4; if (r.data[o] !== 38 || r.data[o + 1] !== 40 || r.data[o + 2] !== 52) n++; } return n; };

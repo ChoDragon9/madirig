@@ -15,7 +15,7 @@ import { limbOrder } from '../core/order.js';
 import { mirrorRaster } from '../core/raster.js';
 import { checkReference } from '../core/refcheck.js';
 import { classifyHandBothWays, handDirection } from '../vision/handside.js';
-import { isNeutralKey } from '../core/split.js';
+import { isNeutralKey, PARTS_NOTE } from '../core/split.js';
 import { prepareRef } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { SCALE_GAP, measureProportions } from '../solve/proportion.js';
@@ -312,8 +312,8 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     await writeWebp(join(dir, 'debug', 'hands.webp'), await handsSheet(handParts.map(h => ({ piece: split.parts.find(p => p.id === h.id)!, label: `${h.id} ${h.name.toUpperCase()}`, dir: handLm.get(h.id)?.dir })), refEarly ? await readRaster(refEarly) : undefined), 90);
   }
   await writeFile(join(dir, 'parts', 'parts.json'), JSON.stringify({
-    sheet: split.sheet, mode: split.mode, key: split.key,
-    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3) }; }),
+    note: PARTS_NOTE, sheet: split.sheet, mode: split.mode, key: split.key,
+    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, image: `${n.name}.png`, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3) }; }),
     dropped: split.dropped, warnings: split.warnings,
   }, null, 1));
 

@@ -1,4 +1,6 @@
 // 파일 형식 설명. `madirig schema <이름>`이 출력한다.
+import { PARTS_NOTE } from '../core/split.js';
+
 export const SCHEMAS: Record<string, unknown> = {
   rig: {
     title: 'rig.json (madirig-rig-1)',
@@ -18,6 +20,15 @@ export const SCHEMAS: Record<string, unknown> = {
       meta: '{tool, version, candidate, score, pass, verdict, checked(뼈마다 검사한 각도), screen_height, variant, scale, blend, summary, sheet_joints, anatomy, attach}. sheet_joints는 파츠별 관절 자리(입력 그림 px), anatomy는 손과 팔 사전 검수의 결과("pass"여야 동작을 입힌다), attach는 답 파일에서 소품이 붙는 곳',
     },
     play: '자세 = {rot: {뼈: 더할 회전}, move: {뼈: [dx, dy]}, ik: {ik 이름: [x, y]}}. src/player/rig.ts의 RigPlayer가 world(자세) → 뼈 행렬, skin(파츠, 행렬) → 정점 위치를 계산한다. 의존성이 없어 브라우저에서도 쓴다.',
+  },
+  parts: {
+    title: 'parts/parts.json (run과 split이 나눈 파츠)',
+    note: PARTS_NOTE,
+    fields: {
+      sheet: '{w, h} 시트 크기', mode: '"key"(단색 배경을 지움) | "alpha"(투명 배경)', key: '[r, g, b] 지운 배경색 | null',
+      parts: '[{id, name, image(같은 폴더의 PNG), box: {x, y, w, h}(시트 px), area(마스크의 px 수), length, width, skin, confidence, why}]. 시트의 (X, Y)는 image의 (X - box.x, Y - box.y)',
+      dropped: '[{area, x, y}] 너무 작아 버린 조각', warnings: '[{code, message}]',
+    },
   },
   report: {
     title: 'report.json',
@@ -77,7 +88,7 @@ export const SCHEMAS: Record<string, unknown> = {
   character: {
     title: 'game/<이름>.json (madirig-character-1)',
     note: '게임에 넣는 자료. 재생기(madirig-player.mjs)가 읽는다: load(주소) → Character, character.actor() → Actor.',
-    fields: { name: '캐릭터 이름', image: '그림 파일 이름 (같은 폴더)', imageSize: '[w, h]', height: '키 (리그 px)', rig: 'rig.json과 같은 형식. 파츠 그림이 한 장에 모여 uvs가 그 그림의 px를 가리킨다. springs(흔들리는 뼈), weapons, faces가 더해진다', clips: '{이름: {fps, frames, loop, speed(걷기 빠르기, 리그 px/초), path(돌진처럼 한 번에 나아가는 동작에서 프레임마다 나아간 거리, 리그 px), events, face, rot: {뼈: [도]}, move: {hip: [[x], [y]]}}}' },
+    fields: { name: '캐릭터 이름', image: '그림 파일 이름 (같은 폴더)', imageSize: '[w, h]', height: '키 (리그 px)', rig: 'rig.json과 같은 형식. 파츠 그림이 한 장에 모여 uvs와 place가 그 그림의 px를 가리킨다. 파츠마다 atlas: {x, y, w, h, u0, v0, scale}가 있다: 모은 그림의 px = (x + (u - u0) × scale, y + (v - v0) × scale), u와 v는 parts/<이름>.png의 px. 배율은 파츠마다 다를 수 있지만 가로와 세로는 늘 같고, 칸 {x, y, w, h}은 겹치지 않는다. 같은 그림을 쓰는 파츠는 한 칸을 같이 쓰므로, 칸을 바꾸면 함께 바뀐다. springs(흔들리는 뼈), weapons, faces가 더해진다', clips: '{이름: {fps, frames, loop, speed(걷기 빠르기, 리그 px/초), path(돌진처럼 한 번에 나아가는 동작에서 프레임마다 나아간 거리, 리그 px), events, face, rot: {뼈: [도]}, move: {hip: [[x], [y]]}}}' },
     play: 'actor.play(이름, {fade, then, speed, from, onEnd}), actor.update(초), actor.positions(정점 [x0, y0, ...]), actor.indices(삼각형), character.uvs(0..1). 게임에 자기 그리기 방식이 있으면 이 셋을 그대로 넘긴다. indices는 actor.indexVersion이 바뀔 때만 다시 넘기면 된다.',
   },
   exit_codes: { 0: '합격한 안이 있음 (animate는 리그와 동작이 모두 기준을 지킴)', 2: '안은 냈지만 불합격 (오류가 있거나, 보고 문제가 있다고 답함. animate는 결과를 냈지만 리그나 동작이 기준 아래)', 3: '비서의 답이나 기준 그림이 필요함, 리깅하지 않음. reason이 REFERENCE_NEEDED면 --ref로 조립된 전신 그림을 준다. ANATOMY_CHECK_NEEDED(손 질문, 그리고 계산으로 가리지 못한 방향을 묻는 look_ 질문), ATTACH_UNSURE(소품 붙일 곳), 그 밖의 질문은 questions.json을 보고 --answers로 다시 실행', 4: '해부학 사전 검수 불합격, 리깅하지 않음 (있어야 할 부위가 없거나 같은 이름이 겹침(reason이 PARTS_INCOMPLETE: 그려 넣거나 answers.json의 absent, same_as에 적는다), 또는 손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향으로 그려졌거나, look_ 질문에 problem이라고 답함. fix_guide의 요청서대로 그림을 다시 받음. FACING_LEFT는 파츠 그림과 기준 그림을 둘 다 좌우로 뒤집어 다시 실행)', 5: '확인 필요: 오류는 없지만 경고나 묻기가 남음. 표준 출력의 look에 적힌 그림을 크게 보고 answers.json의 checks에 ok나 problem을 적어 --answers로 다시 실행 사전 검수의 경고에 답하지 않으면 problems에 REVIEW_NEEDED가 있음', 6: '판정 못 함: 재지 못한 검사가 있음', 1: '오류' },
