@@ -8,11 +8,11 @@ import { readParts } from '../src/core/naming.js';
 import { analyze } from '../src/core/assemble.js';
 import { prepareRef } from '../src/core/refmatch.js';
 import { placeWithReference } from '../src/solve/place.js';
-import { limbOrder, pairOrder, OrderPair, OrderVerdict, PairEvidence, ORDER_MARGIN, ORDER_MIN_SCORE, ORDER_SAME } from '../src/core/order.js';
+import { limbOrder, pairOrder, sameImage, OrderPair, OrderVerdict, PairEvidence, ORDER_MARGIN, ORDER_MIN_SCORE, ORDER_SAME } from '../src/core/order.js';
 import { anatomyGate, gateLookId, limbsWhere, GATE_LIMITS } from '../src/core/anatomy.js';
 import { isProvisional } from '../src/core/verdict.js';
 import { explain } from '../src/core/problems.js';
-import { drawPuppetSheet, drawPuppetReference, PuppetOptions, PuppetRefOptions } from './helpers/puppet.js';
+import { drawPuppetSheet, drawPuppetReference, puppetAt, PuppetOptions, PuppetRefOptions } from './helpers/puppet.js';
 import { run } from './helpers/run.js';
 import { LOOKS_OK } from './helpers/looks.js';
 
@@ -83,6 +83,24 @@ test('나9 사전 검수: 바뀌어 보이면 경고, 알 수 없으면 묻기�
 test('나9 기준값은 모두 임시 기준이고, 문제 코드마다 설명이 있다', () => {
   for (const l of [GATE_LIMITS.orderMargin, GATE_LIMITS.orderScore, GATE_LIMITS.orderShared, GATE_LIMITS.orderSame]) assert.ok(isProvisional(l), l.about);
   for (const c of ['LIMB_ORDER_REVIEW', 'LIMB_ORDER_UNSURE', 'LIMB_SWAPPED']) assert.ok(explain(c)?.fix, c);
+});
+
+test('나9 같은 그림: 시트를 어떤 크기로 줄여도 같은 두 팔다리는 같은 그림이고, 소매 끝 색이나 줄무늬가 다른 팔은 아니다', () => {
+  const limbs = (opts: PuppetOptions, size: number) => {
+    const { parts } = splitSheet(puppetAt(opts, size).sheet), names = readParts(parts).names.parts;
+    return (n: string) => parts.find(p => p.id === names.find(q => q.name === n)!.id)!;
+  };
+  // 전에는 700px 시트에서 같은 두 다리가 0.91이라 "앞뒤를 알 수 없음"으로 멈췄고, 1024px에서는 1이라 지나갔다.
+  for (const size of [600, 700, 1024, 1400]) {
+    const at = limbs({ marks: true }, size), R = at('arm_R'), L = at('arm_L');
+    for (const kind of ['arm', 'leg']) { const v = sameImage(at(`${kind}_R`), at(`${kind}_L`)); assert.ok(v >= ORDER_SAME, `${size} ${kind}: ${v.toFixed(3)}`); }
+    // 넓이의 8%에 다른 색 띠를 두른 팔. 어느 쪽을 먼저 넣어도 다른 그림이다.
+    const cuff = { ...L, image: { ...L.image, data: L.image.data.slice() } };
+    for (let p = L.mask.length - 1, left = L.area * 0.08; left > 0; p--) if (L.mask[p]) { cuff.image.data.set([200, 60, 50], p * 4); left--; }
+    for (const v of [sameImage(R, cuff), sameImage(cuff, R)]) assert.ok(v < ORDER_SAME, `${size} 띠: ${v.toFixed(3)}`);
+    const turned = limbs({ marks: true, mirror: ['arm_L'] }, size), t = sameImage(turned('arm_R'), turned('arm_L'));
+    assert.ok(t < ORDER_SAME, `${size} 줄무늬가 반대쪽인 팔: ${t.toFixed(3)}`);
+  }
 });
 
 /** 가짜 시트와 기준 그림으로 두 쌍의 앞뒤를 잰다. */
