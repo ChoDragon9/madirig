@@ -15,7 +15,7 @@ import { contactLines } from './contact.js';
 import { SheetKey, acrossLines, fringeLines } from './edgeline.js';
 import { LIKE_LIMIT, evenAnkles, feetCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { type BodySize, bodySizeChecks, withProportion } from './bodysize.js';
-import { type Spots, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, withSpot } from './refplace.js';
+import { type Spot, type Spots, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, withSpot, wristSpots } from './refplace.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx, toScreenPx } from '../core/screen.js';
@@ -83,7 +83,7 @@ export interface Attempt {
  * 크기를 고쳐 다시 받을 파츠. times는 지금 파츠 그림의 몇 배로 받아야 하는지, what은 무엇을 바꿀지:
  * size 전체, length 길이만(폭은 그대로), foot 발만, wrist 손목의 폭만, look 도구가 재지 못해 보고 맞출 것(times 없음).
  */
-export interface Redraw { part: string; what: 'size' | 'length' | 'foot' | 'wrist' | 'look' | 'hem'; times?: number; /** look: 편 손이 어른의 비율이 되는 길이. hem: 옷 밑단을 올릴 길이 (음수면 내린다). 지금 그림의 px. */ px?: number; /** 다리의 위쪽에 더 그릴 길이 (px). 있으면 길이를 고루 늘리지 않는다. */ top?: number; /** 기준 그림의 손도 이 배로 고쳐야 한다. */ ref?: number }
+export interface Redraw { part: string; what: 'size' | 'length' | 'foot' | 'wrist' | 'look' | 'hem' | 'stub'; times?: number; /** look: 편 손이 어른의 비율이 되는 길이. hem: 옷 밑단을 올릴 길이 (음수면 내린다). stub: 손목 쪽에 더 그릴 길이. 지금 그림의 px. */ px?: number; /** 다리의 위쪽에 더 그릴 길이 (px). 있으면 길이를 고루 늘리지 않는다. */ top?: number; /** 기준 그림의 손도 이 배로 고쳐야 한다. */ ref?: number }
 
 export interface GlobalItem {
   key: string;
@@ -271,7 +271,7 @@ export class Solver {
   private seenLegs: string[];
   constructor(private opt: SolveOptions) {
     this.seenLegs = Object.keys(opt.refCentres ?? {}).filter(n => /^leg_/.test(n));
-    this.spots = limbSpots(opt.analysis, opt.refView, this.seenLegs);
+    this.spots = { ...limbSpots(opt.analysis, opt.refView, this.seenLegs), ...wristSpots(opt.analysis, opt.refView, this.seenLegs) };
   }
 
   private log(a: Omit<Attempt, 'n'>): void { this.attempts.push({ n: this.attempts.length + 1, ...a }); }
@@ -348,7 +348,8 @@ export class Solver {
     const [kind, side] = joint.split('_') as [string, Side | undefined];
     const drawn: JointPick[] = kind === 'neck' ? o.neck : ((o as unknown as Record<string, Partial<Record<Side, JointPick[]>>>)[kind]?.[side!] ?? []);
     // 기준 그림에서 자리를 찾은 관절은 거기에 가장 가까운 것만 쓴다. 이음매가 깨끗해도 몸의 비율이 달라지는 자리는 고르지 않는다.
-    const out = (kind === 'shoulder' || kind === 'hip' ? this.seated(kind, scale, scaleName)[side!] : undefined) ?? this.poolOf(joint, drawn, scale, scaleName);
+    const spot = kind === 'wrist' ? this.spots[`wrist_${side!}`] : undefined, seated = kind === 'shoulder' || kind === 'hip' ? this.seated(kind, scale, scaleName)[side!] : spot ? this.nearest(joint, drawn, spot, (scale[`hand_${side}`] ?? 1) / (scale[`arm_${side}`] ?? 1), scale, scaleName, this.heightOf(scale) / (scale[`arm_${side}`] ?? 1)) : undefined;
+    const out = seated ?? this.poolOf(joint, drawn, scale, scaleName);
     this.pools.set(pk, out);
     return out;
   }
@@ -362,12 +363,16 @@ export class Solver {
     const own = jointOptions(this.opt.analysis, scale)[kind], out: Partial<Record<Side, Evaluated[]>> = {}, h = this.heightOf(scale);
     for (const side of SIDES) {
       const joint = `${kind}_${side}` as const, spot = this.spots[joint], drawn = own[side]; if (!spot || !drawn) continue;
-      const limb = scale[`${kind === 'hip' ? 'leg' : 'arm'}_${side}`] ?? 1, sound = (e: Evaluated): boolean => !Object.values(this.inspect(joint, e, scale, h).items).some(i => !i.pass && !i.skipped && i.grade === 'error');
-      const near = nearSpot(this.poolOf(joint, withSpot(drawn, spot, limb), scale, scaleName), spot, limb, h, sound);
+      const near = this.nearest(joint, drawn, spot, scale[`${kind === 'hip' ? 'leg' : 'arm'}_${side}`] ?? 1, scale, scaleName, h);
       if (!near) { this.seats.set(k, {}); return {}; }
       out[side] = near;
     }
     this.seats.set(k, out); return out;
+  }
+  /** 윤곽에서 나온 후보(drawn)와 기준 그림의 자리(spot)에서 나온 후보 가운데, 이음매가 깨끗하고 그 자리에 가장 가까운 것들. height는 부모 파츠의 px로 잰 키. */
+  private nearest(joint: string, drawn: readonly JointPick[], spot: Spot, limb: number, scale: Record<string, number>, scaleName: string, height: number): Evaluated[] | undefined {
+    const sound = (e: Evaluated): boolean => !Object.values(this.inspect(joint, e, scale).items).some(i => !i.pass && !i.skipped && i.grade === 'error');
+    return nearSpot(this.poolOf(joint, withSpot(drawn, spot, limb), scale, scaleName), spot, limb, height, sound) ?? undefined;
   }
   private seats = new Map<string, Partial<Record<Side, Evaluated[]>>>();
   private seatKey(kind: 'shoulder' | 'hip', scale: Record<string, number>): string { return SIDES.map(s => `${kind}|${this.scaleKey(`${kind}_${s}`, scale)}`).join(); }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { type Built, SIDES, assemble, defaultChoice } from '../src/core/assemble.js';
 import { checkLine, judge } from '../src/core/verdict.js';
 import { PROBLEMS } from '../src/core/problems.js';
-import { SPOT_LIMITS, type RefView, type SpotGaps, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, sureTorso, withSpot } from '../src/solve/refplace.js';
+import { SPOT_LIMITS, type RefView, type SpotGaps, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, sureTorso, withSpot, wristSpots } from '../src/solve/refplace.js';
 import { type GlobalItem, Solver } from '../src/solve/solve.js';
 import type { PuppetOptions, PuppetRefOptions } from './helpers/puppet.js';
 import { LEGS, puppetParts, puppetView } from './helpers/refview.js';
@@ -88,6 +88,16 @@ test('나18: 무늬 없는 몸통이 줄거나 밀려서 엉뚱하게 맞았으�
     if (bad.found.torso.ty !== 70) assert.equal(sureTorso(a, { ...bad, score: { ...bad.score, head: 0.4 } }, LEGS), null, '머리를 못 찾았으면 다시 놓을 데가 없다');
     assert.equal(sureTorso(a, { ...bad, found: { ...bad.found, leg_R: { ...v.found.leg_R, s: 1.3 }, leg_L: { ...v.found.leg_L, s: 1.3 } } }, LEGS), null);
   }
+});
+
+test('손의 자리: 소매 끝이 보이는 기준 그림에서는 손목 끝을 소매 끝까지 내린다. 맨팔이거나 팔을 찾지 못했으면 정하지 않는다', () => {
+  // 기준 그림의 손은 소매 끝에 살짝 물려 있다. 손을 소매 속으로 깊이 넣은 조립은 이음매가 깨끗해도 팔이 짧아 보인다.
+  const o = { sleeves: true }, at = { hand_R: [-637, 235] as [number, number], hand_L: [-607, 235] as [number, number] }, v = puppetView(o, {}, at), { a } = puppetParts(o), spot = wristSpots(a, v, LEGS).wrist_R!;
+  assert.ok(spot, '소매 끝이 보이면 자리가 있다'); const end = a.arm.R!.profile; assert.ok(spot.parent[1] > a.arm.R!.dist[0].y + 10, `${spot.parent[1]} ${a.arm.R!.dist[0].y} ${end.L}`);
+  assert.deepEqual(wristSpots(puppetParts().a, puppetView({}, {}, at), LEGS), {}, '맨팔'); assert.deepEqual(wristSpots(a, { ...v, score: { ...v.score, arm_R: 0.3, arm_L: 0.3 } }, LEGS), {});
+  // 손을 찾지 못해도, 손이 소매 끝을 덮은 만큼 팔이 짧다고 묻고 손목을 길게 그려 달라고 한다.
+  const blind = { ...v, score: { ...v.score, hand_R: 0.3, hand_L: 0.3 } }, c = defaultChoice(a), deep = (y: number): GlobalItem => { const k = structuredClone(c); for (const s of SIDES) k.wrist[s] = { ...k.wrist[s]!, child: spotFor({ child: [0, 0], parent: k.wrist[s]!.child, by: 'seen' }, [0, y], 1) }; return of(spotChecks(spotGaps(a, assemble(a, k, [], 't'), blind, LEGS)), '어깨와 팔'); };
+  const bad = deep(30); assert.equal(bad.pass, false, bad.value); assert.match(bad.detail, /손이 소매 끝을 덮어서/); assert.equal(bad.redraw![0].what, 'stub'); assert.ok(bad.redraw![0].px! > 20);
 });
 
 test('기준 그림의 자리: 좌우 높이가 크게 다르면 믿지 않고, 한쪽만 찾았으면 다른 쪽은 높이를 따른다', () => {

@@ -3,6 +3,7 @@
 // 어깨와 고관절의 소켓은 몸통의 윤곽에서 어림한다. 옷에 덮인 몸통은 윤곽만으로 다리가 얼마나 깊이 들어가는지 알 수 없어서,
 // 그 어림만 쓰면 다리가 키의 3~14%만큼 높거나 낮게 붙어도 이음매 검사는 모두 통과한다. 어디에 있어야 하는지는 기준 그림에 있다.
 import { Analysis, Built, JointPick, SIDES, Side, Xf, xfApply, xfInvert } from '../core/assemble.js';
+import { type Profile, profileCoords, profilePoint } from '../core/measure.js';
 import type { Raster } from '../core/raster.js';
 import type { Limit } from '../core/verdict.js';
 import { shareOf } from './bodycheck.js';
@@ -21,8 +22,8 @@ const ARM_SCALE = 0.09, ARM_TURN = 20;
 const PAIR_APART = 0.05;
 
 /** 팔이나 다리가 붙을 자리: 파츠의 점 child가 몸통의 점 parent에 온다 (각자 시트 좌표). */
-export interface Spot { child: [number, number]; parent: [number, number]; /** seen: 이 파츠를 기준 그림에서 찾음, pair: 반대쪽의 높이를 따름. */ by: 'seen' | 'pair' }
-export type Spots = Partial<Record<`${'shoulder' | 'hip'}_${Side}`, Spot>>;
+export interface Spot { child: [number, number]; parent: [number, number]; /** seen: 이 파츠를 기준 그림에서 찾음, pair: 반대쪽의 높이를 따름. */ by: 'seen' | 'pair'; /** 손목: 손은 팔의 방향에 맞춰 돌려 붙이므로, 축점을 손의 축으로 옮긴 만큼 소켓을 팔의 축으로 옮긴다. */ along?: { hand: [number, number]; arm: [number, number] } }
+export type Spots = Partial<Record<`${'shoulder' | 'hip' | 'wrist'}_${Side}`, Spot>>;
 
 const turnOf = (m: Xf): number => Math.atan2(m.sin, m.cos) * 180 / Math.PI;
 const rough = (a: Analysis): number => ['head', 'torso', a.parts.has('leg_R') ? 'leg_R' : 'leg_L'].reduce((s, n) => s + (a.parts.get(n)?.piece.box.h ?? 0), 0);
@@ -74,9 +75,12 @@ export function limbSpots(a: Analysis, view: RefView | undefined, legs: readonly
 }
 
 /** 파츠를 이 배율로 놓을 때, child를 축점으로 쓰면 몸통의 어디에 와야 파츠가 기준 그림의 자리에 놓이는지. */
-export const spotFor = (s: Spot, child: [number, number], scale: number): [number, number] => [s.parent[0] + scale * (child[0] - s.child[0]), s.parent[1] + scale * (child[1] - s.child[1])];
+export function spotFor(s: Spot, child: [number, number], scale: number): [number, number] {
+  const dx = scale * (child[0] - s.child[0]), dy = scale * (child[1] - s.child[1]); if (!s.along) return [s.parent[0] + dx, s.parent[1] + dy];
+  const d = dx * s.along.hand[0] + dy * s.along.hand[1]; return [s.parent[0] + d * s.along.arm[0], s.parent[1] + d * s.along.arm[1]];
+}
 /** 이 자리로 붙이면 파츠가 기준 그림의 자리에서 얼마나 벗어나는지 (몸통 시트 px). */
-export function spotAway(s: Spot, pick: Pick<JointPick, 'child' | 'parent'>, scale: number): number { const p = spotFor(s, pick.child, scale); return Math.hypot(pick.parent[0] - p[0], pick.parent[1] - p[1]); }
+function spotAway(s: Spot, pick: Pick<JointPick, 'child' | 'parent'>, scale: number): number { const p = spotFor(s, pick.child, scale); return Math.hypot(pick.parent[0] - p[0], pick.parent[1] - p[1]); }
 
 /** 몸통의 윤곽에서 어림한 자리에서 기준 그림의 자리 쪽으로 이만큼씩 간 자리도 후보로 둔다. 몸통이 짧게 그려져 거기까지 가면 틈이 벌어지는 시트에서, 틈이 없는 가장 가까운 자리를 찾으려는 것이다. */
 const TOWARD = [1, 0.85, 0.7, 0.55, 0.4, 0.25];
@@ -92,7 +96,7 @@ export function withSpot(list: readonly JointPick[], s: Spot, scale: number): Jo
 }
 
 /** 가장 가까운 후보보다 키의 이만큼 안에서 가까운 것만 남긴다 (잠정. 자리를 고를 때만 쓴다). */
-export const SPOT_SLACK = 0.01;
+const SPOT_SLACK = 0.01;
 /** 자리를 고르며 촘촘히 재 볼 후보 수의 한도 (시간 한도). */
 const LOOKS = 24;
 /**
@@ -127,7 +131,7 @@ export interface SpotGaps {
   hem?: { v: number; side: Side; by: string; px: number };
   blur?: true;
   /** 어깨에서 손목까지. 음수면 팔이 짧다. sure: 기준 그림에서 팔을 그린 자세 그대로 찾았고, 길어서 넘친 끝에 팔이 보이지 않는다. times는 팔 길이를 지금의 몇 배로 하면 기준 그림과 같은지. */
-  arms: Array<{ side: Side; v: number; sure: boolean; times: number }>;
+  arms: Array<{ side: Side; v: number; sure: boolean; times: number; /** 손을 찾지 못해 소매 끝으로 쟀다: 손이 소매 끝을 기준 그림보다 이만큼(손 그림의 px) 더 덮는다. */ over?: number }>;
   /** 어깨의 높이. 음수면 위로 붙은 것. */
   shoulders: Array<{ side: Side; v: number }>;
 }
@@ -143,14 +147,14 @@ function seenAt(built: Built, front: readonly string[], x: number, y: number): {
   return null;
 }
 /** 다리의 색과 이만큼 안에서 같으면 다리가 보이는 것으로 친다 (RGB 거리, 잠정). 그늘은 색을 그대로 두고 어둡게만 하므로, 밝기가 SHADE배까지 다른 것은 같은 색으로 본다. */
-const SAME = 60, SHADE: [number, number] = [0.6, 1.5];
+const SAME = 40, SHADE: [number, number] = [0.6, 1.5];
 function sameColour(c: Rgb, d: ArrayLike<number>, i: number): boolean {
   const q = d[i] ** 2 + d[i + 1] ** 2 + d[i + 2] ** 2, k = q ? Math.max(SHADE[0], Math.min(SHADE[1], (c[0] * d[i] + c[1] * d[i + 1] + c[2] * d[i + 2]) / q)) : 1;
   return Math.hypot(c[0] - k * d[i], c[1] - k * d[i + 1], c[2] - k * d[i + 2]) <= SAME;
 }
 type LegPiece = { box: { x: number; y: number; w: number; h: number }; image: Raster; mask: Uint8Array };
 /** 다리 파츠에서 위쪽이 옷에 가려지지 않기 시작하는 줄 (파츠 높이의 몫, 0..1). seen은 시트의 점에 다리가 보이는지이고, null이면 세지 않는다. */
-export function shownFrom(piece: LegPiece, seen: (x: number, y: number, i: number) => boolean | null): number {
+function shownFrom(piece: LegPiece, seen: (x: number, y: number, i: number) => boolean | null): number {
   const { w, h, x: bx, y: by } = piece.box, step = Math.max(1, Math.round(h / 200)), rows: number[] = [];
   for (let y = 0; y < h; y += step) {
     let n = 0, same = 0;
@@ -193,6 +197,40 @@ function endSeen(piece: LegPiece, m: Xf, axis: { ux: number; uy: number }, end: 
   return n ? same / n : 1;
 }
 
+/** 기준 그림에서 소매 끝이 팔 그림 길이의 이만큼 넘게 가려져 있으면, 손이 아니라 소품이나 옷에 가려진 것이라 쓰지 않는다 (잠정). */
+const COVER_MAX = 0.15;
+/** 팔 그림의 손목 쪽 끝에서부터 가려진 길이 (팔 길이의 몫). seen은 시트의 점에 팔이 보이는지다. */
+function coverOf(piece: LegPiece, pr: Profile, seen: (x: number, y: number, i: number) => boolean): number {
+  const BINS = 100, n = new Float64Array(BINS), same = new Float64Array(BINS), { w, x: bx, y: by } = piece.box;
+  for (let p = 0; p < piece.mask.length; p += 2) {
+    if (!piece.mask[p]) continue; const x = bx + p % w + 0.5, y = by + ((p / w) | 0) + 0.5, b = Math.floor((1 - profileCoords(pr, x, y)[0] / pr.L) * BINS); if (b < 0 || b >= BINS) continue;
+    n[b]++; if (seen(x, y, p * 4)) same[b]++;
+  }
+  // 외곽선 한 줄에 흔들리지 않게, 이어서 네 칸이 보이기 시작하는 곳을 쓴다.
+  for (let b = 0; b + 4 <= BINS; b++) { let k = 0; for (let q = b; q < b + 4; q++) if (!n[q] || same[q] / n[q] >= 0.5) k++; if (k === 4) return b / BINS; }
+  return 1;
+}
+/** 기준 그림에서 소매 끝이 손에 가려진 몫. 팔을 그린 자세 그대로 찾지 못했거나, 손과 소매의 색이 같아 가릴 수 없거나, 다른 것에 많이 가려졌으면 null. */
+function cuffCover(a: Analysis, view: RefView, side: Side, torso: Xf): number | null {
+  const al = a.arm[side], hd = a.hand[side], arm = a.parts.get(`arm_${side}`)?.piece, hand = a.parts.get(`hand_${side}`)?.piece, m = sureArm(view, side, torso); if (!al || !hd || !arm || !hand || !m || a.shared.has(`arm_${side}`) || a.shared.has(`hand_${side}`)) return null;
+  // 손의 가운데 색이 소매 끝에서도 나오면 맨팔이거나 같은 색의 장갑이다.
+  const gx = Math.floor(hd.grip[0] - hand.box.x), gy = Math.floor(hd.grip[1] - hand.box.y), near: Rgb[] = []; for (let y = gy - 6; y <= gy + 6; y += 3) for (let x = gx - 6; x <= gx + 6; x += 3) { const p = y * hand.box.w + x; if (x >= 0 && y >= 0 && x < hand.box.w && y < hand.box.h && hand.mask[p]) near.push([hand.image.data[p * 4], hand.image.data[p * 4 + 1], hand.image.data[p * 4 + 2]]); }
+  if (!near.length) return null; const c = [0, 1, 2].map(i => near.map(q => q[i]).sort((x, y) => x - y)[near.length >> 1]) as Rgb, d = arm.image.data; let n = 0, like = 0;
+  for (let p = 0; p < arm.mask.length; p += 3) if (arm.mask[p] && 1 - profileCoords(al.profile, arm.box.x + p % arm.box.w, arm.box.y + ((p / arm.box.w) | 0))[0] / al.profile.L < COVER_MAX) { n++; if (sameColour(c, d, p * 4)) like++; }
+  if (!n || like / n > 0.3) return null;
+  const { w, h, data } = view.ref, got = coverOf(arm, al.profile, (x, y, i) => { const [u, v] = xfApply(m, x, y).map(Math.floor), j = (v * w + u) * 4; return u >= 0 && v >= 0 && u < w && v < h && sameColour([data[j], data[j + 1], data[j + 2]], d, i); });
+  return got <= COVER_MAX ? got : null;
+}
+/** 손이 놓일 자리: 기준 그림에서 소매 끝이 보이는 데까지 손목 끝을 내린다. 손목을 소매 속에 깊이 넣으면 이음매는 깨끗해도 손이 소매 끝을 덮어 팔이 짧아 보인다. */
+export function wristSpots(a: Analysis, view: RefView | undefined, legs: readonly string[]): Spots {
+  const T = sureTorso(a, view, legs), out: Spots = {}; if (!T || !view) return out;
+  for (const s of SIDES) {
+    const r = cuffCover(a, view, s, T); if (r === null) continue; const al = a.arm[s]!.profile, hd = a.hand[s]!, e = profilePoint(al, (al.L - 1) * (1 - r)), t = profilePoint(hd.profile, hd.wristEnd === 0 ? 0 : hd.profile.L - 1);
+    out[`wrist_${s}`] = { child: t, parent: e, by: 'seen', along: { hand: hd.dir, arm: [al.ux, al.uy] } };
+  }
+  return out;
+}
+
 /** 조립한 몸이 기준 그림과 얼마나 다른 자리에 있는지. 몸통을 찾지 못했으면 null. */
 export function spotGaps(a: Analysis, built: Built, view: RefView | undefined, legs: readonly string[]): SpotGaps | null {
   const T = sureTorso(a, view, legs), tn = a.torso?.neck[0], out: SpotGaps = { arms: [], shoulders: [] };
@@ -226,7 +264,12 @@ export function spotGaps(a: Analysis, built: Built, view: RefView | undefined, l
     if (!jS || !al || a.shared.has(`arm_${s}`)) continue;
     const own = sureArm(view, s, T), am = built.xf.get(`arm_${s}`)!, hm = built.xf.get(`hand_${s}`), hand = view.found[`hand_${s}`];
     if (own) out.shoulders.push({ side: s, v: ((xfApply(am, al.prox[0].x, al.prox[0].y)[1] - neckB[1]) * k - (xfApply(own, al.prox[0].x, al.prox[0].y)[1] - neckR[1])) / HR });
-    if (!jW || !hd || !hm || a.shared.has(`hand_${s}`) || !hand || (view.score[`hand_${s}`] ?? 0) < SURE) continue;
+    if (!jW || !hd || !hm || a.shared.has(`hand_${s}`)) continue;
+    if (!hand || (view.score[`hand_${s}`] ?? 0) < SURE) {
+      const r = cuffCover(a, view, s, T); if (r === null) continue; const q = a.parts.get(`hand_${s}`)!.piece, piece = a.parts.get(`arm_${s}`)!.piece;
+      const now = coverOf(piece, al.profile, (x, y) => { const [u, v] = xfInvert(hm, ...xfApply(am, x, y)), c = Math.floor(u - q.box.x), l = Math.floor(v - q.box.y); return c < 0 || l < 0 || c >= q.box.w || l >= q.box.h || !q.mask[l * q.box.w + c]; }), more = (now - r) * al.profile.L * am.s;
+      out.arms.push({ side: s, v: -more * k / HR, sure: true, times: 1, over: more / hm.s }); continue;
+    }
     // 손목은 손 파츠의 같은 점으로 견준다. 팔을 찾지 못했으면 어깨는 조립한 자리를 기준 그림으로 옮겨 쓴다.
     const c = xfInvert(am, jS.x, jS.y), S = own ? xfApply(own, ...c) : xfApply(T, ...xfInvert(bt, jS.x, jS.y)), pc = a.parts.get(`hand_${s}`)!.piece, B = xfApply(hm, pc.cx, pc.cy), W = xfApply(hand, pc.cx, pc.cy);
     const now = Math.hypot(B[0] - jS.x, B[1] - jS.y) * k / HR, want = Math.hypot(W[0] - S[0], W[1] - S[1]) / HR, v = now - want, p = al.profile;
@@ -272,12 +315,12 @@ export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p 
     });
   }
   const armOff = g.arms.filter(x => x.v < -A.value || x.v > (x.sure ? A.value : LONG_UNSURE)), shOff = g.shoulders.filter(x => Math.abs(x.v) > A.value), missing = SIDES.filter(s => !g.arms.some(x => x.side === s));
-  const said = [...shOff.map(x => `${SIDE[x.side]} 어깨가 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '높아요' : '낮아요'}. 몸통 그림의 어깨(소매 구멍)가 기준 그림과 같은 높이인지 봐 주세요`), ...armOff.map(x => `${SIDE[x.side]} 팔이 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '짧아요' : '길어요'}. 어깨와 손목의 자리가 맞으면, 팔 그림을 지금의 약 ${x.times.toFixed(2)}배 길이로 다시 받으세요`)];
+  const said = [...shOff.map(x => `${SIDE[x.side]} 어깨가 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '높아요' : '낮아요'}. 몸통 그림의 어깨(소매 구멍)가 기준 그림과 같은 높이인지 봐 주세요`), ...armOff.map(x => `${SIDE[x.side]} 팔이 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '짧아요' : '길어요'}. ${x.over ? `손이 소매 끝을 덮어서 그래요. 손 그림의 손목(소매 속으로 들어가는 쪽)을 약 ${Math.round(x.over)}px 더 길게 그려 다시 받으세요` : '어깨와 손목의 자리가 맞으면, 팔 그림을 지금의 약 ' + `${x.times.toFixed(2)}배 길이로 다시 받으세요`}`)];
   const worst = Math.max(0, ...g.shoulders.map(x => Math.abs(x.v)), ...g.arms.filter(x => x.sure || armOff.includes(x)).map(x => Math.abs(x.v)));
   out.push({
     ...base, ...(g.arms.length || g.shoulders.length ? { share: share(worst, A.value) } : { kind: 'info' as const, grade: 'info' as const }), label: '어깨와 팔 (기준 그림 대비)', where: '어깨와 팔', same: [...shOff.map(x => way(`shoulder_${x.side}`, x.v)), ...armOff.map(x => way(`arm_${x.side}`, x.v))].join(' '),
     value: [...g.shoulders.map(x => `${SIDE[x.side]} 어깨 ${pct(x.v)} ${x.v < 0 ? '높음' : '낮음'}`), ...g.arms.map(x => `${SIDE[x.side]} 팔 ${sign(x.v)}`)].join(', ') || '재지 못함', pass: !said.length, limits: [A],
-    redraw: armOff.map(x => ({ part: `arm_${x.side}`, what: 'length' as const, times: x.times })),
+    redraw: armOff.map(x => (x.over ? { part: `hand_${x.side}`, what: 'stub' as const, px: Math.round(x.over) } : { part: `arm_${x.side}`, what: 'length' as const, times: x.times })),
     detail: `키에 견준 차이이고, 임시 기준은 ${pct(A.value)} 이하예요.${said.length ? ` ${said.join('. ')}.` : ''}${missing.length ? ` ${missing.map(s => SIDE[s]).join('과 ')} 팔 길이는 기준 그림에서 손이나 팔이 가려지거나 굽어 있어 재지 못했어요.` : ''}`,
   });
   return out;
