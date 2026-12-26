@@ -91,6 +91,19 @@ test('표2 감은 눈: 뜬 눈이나 눈동자가 켜진 채면 오류, 흰자�
   skipped(run(await simple(), say([])), '표2', /감지 않는/); assert.equal(FACE_LIMITS.eyeLeft.value, 1); assert.ok(!('source' in FACE_LIMITS.eyeLeft));
 });
 
+test('표2 감은 눈: 색만 조금 다른 뜬 눈은 말없이 통과시키지 않고 묻고, 살색으로 덮은 눈꺼풀과 굵은 속눈썹은 통과한다', async () => {
+  const near = (c: RGBA, d: number): RGBA => [c[0] - d, c[1] - d, c[2] - d, 255], off = (d: number): Draw => all(dot(15, 0, 10, near(INK, d)), dot(15, 0, 8, near(WHITE, d)), dot(15, 0, 4, near(BLUE, d))), closed = async (f: Face): Promise<MotionReport> => run(await kit(f), say(nap));
+  for (const d of [2, 10, 30]) { const r = await closed({ parts: { eye_open: EYE }, faces: { blink: { eye_open: off(d) } } }); caught(r, '표2', 'ask', /뜬 눈.*임시/); assert.notEqual(r.result, 'fail'); }
+  // 흰자와 눈동자를 나눈 눈: 눈동자는 껐지만 흰자가 색만 바뀐 채 떠 있다.
+  const split = { eye_white: dot(15, 0, 10, WHITE), pupil: dot(15, 0, 4, BLUE) }; caught(await closed({ parts: split, faces: { blink: { eye_white: dot(15, 0, 10, near(WHITE, 10)), pupil: null } } }), '표2', 'ask');
+  // 한쪽 눈만 덜 감겼다.
+  const left = (d: Draw): Draw => (g, p) => d(g, { ...p, x: v => p.x(v - 30) }); assert.equal(caught(await closed({ parts: { eye_open_R: left(EYE), eye_open_L: EYE }, faces: { blink: { eye_open_R: left(off(10)), eye_open_L: LID } } }), '표2', 'ask').where, 'blink R 눈');
+  // 머리를 통째로 그린 표정도 색만 조금 다르면 묻는다.
+  const tint: Draw = g => { for (let i = 0; i < g.data.length; i += 4) g.data[i] = Math.max(0, g.data[i] - 6); }; caught(await closed({ head: EYE, faces: { blink: tint } }), '표2', 'ask', /머리 그림/);
+  const h = (await puppet()).images.get('head')!, i = (Math.floor(h.w / 2) * h.w + Math.floor(h.w / 2)) * 4, skin = [...h.data.slice(i, i + 4)] as RGBA;
+  fine(await closed({ parts: { eye_open: EYE }, faces: { blink: { eye_open: all(dot(15, 0, 10, skin), LID) } } }), '표2'); fine(await closed({ parts: { eye_open: EYE }, faces: { blink: { eye_open: bar(6, 3, 24, 3, 5) } } }), '표2');
+});
+
 test('표3 눈동자: 흰자 밖으로 나가면 경고, 눈 선에 겹치거나 앞 파츠에 가리면 통과', async () => {
   const eye = (x: number, more: Record<string, Draw> = {}): Face => ({ parts: { eye_white: dot(15, 0, 10, WHITE), pupil: dot(15, 0, 4, BLUE), ...more }, faces: { look: { pupil: dot(x, 0, 4, BLUE) } } }), go = async (f: Face): Promise<MotionReport> => run(await kit(f), say([[0, 'neutral'], [10, 'look']]));
   const r = await go(eye(25)); assert.ok(Math.abs(caught(r, '표3', 'warn', /임시/).value - 4) < 1, String(lines(r, '표3')[0].value)); assert.equal(lines(r, '표3')[0].where, 'look'); fine(await go(eye(20)), '표3');
@@ -151,6 +164,13 @@ test('표11 소리와 입: 입이 200ms 늦거나 233ms 앞서면 경고, 두 �
   assert.deepEqual(pairUp(['A', 'B', 'C'], ['B', 'D', 'C']), [[1, 0], [2, 2]]); const lost = lines(talk(k, [[0, 'F']], { voice: [[0, 'D']] }), '표11')[0]; assert.match(lost.text, /재지 못함/);
 });
 
+test('표11 소리와 입: 일부 소리만 어긋나면 가운데 값이 맞아도 묻고, 모두 범위 안에서 들쭉날쭉하면 통과한다', async () => {
+  const k = await speaker(), sound: Array<[number, string]> = [[10, 'A'], [20, 'D'], [30, 'B'], [40, 'C'], [50, 'A']], go = (...d: number[]): MotionReport => talk(k, sound.map(([f, s], i) => [f + d[i], s]), { voice: sound });
+  const late = caught(go(0, 0, 0, 8, 8), '표11', 'ask', /5곳 가운데 2곳.*267ms/); assert.equal(late.where, 'C 40프레임'); assert.ok(Math.abs(late.value - 8 / 30) < 1e-3); caught(go(0, 6, 0, 0, 0), '표11', 'ask', /1곳/); caught(go(0, 0, -8, 0, 0), '표11', 'ask', /입이 소리보다 267ms/);
+  // 앞서고 늦은 것이 서로 지워져 가운데 값이 0이 된다.
+  caught(go(-7, -7, 0, 7, 7), '표11', 'ask', /4곳/); fine(go(2, -5, 0, 1, -2), '표11'); assert.equal(caught(go(6, 6, 6, 0, 6), '표11', 'warn').where, '대사 전체');
+});
+
 test('표12 입 떨림: 1초에 열 번 넘게 여닫으면 알리고, 네 번이면 통과', async () => {
   const k = await speaker(), flap = (every: number): MotionReport => talk(k, Array.from({ length: Math.floor(60 / every) }, (_, i) => [i * every, i % 2 ? 'D' : 'A'])); assert.ok(caught(flap(1), '표12', 'info').value > 12); fine(flap(4), '표12'); skipped(run(k, say([])), '표12', /바꾸지 않는/);
 });
@@ -179,7 +199,7 @@ test('표14 표정을 바꿀 때 튐: 감은 눈이나 머리가 옆으로 6px �
 
 test('기준: 출처 없는 숫자는 임시로 남고 오류를 내지 않으며, 오류는 표1과 표2뿐이다', () => {
   assert.deepEqual(IDS.filter(id => FACE_RULES[id as keyof typeof FACE_RULES].grade === 'error'), ['표1', '표2']);
-  assert.deepEqual(Object.entries(FACE_LIMITS).filter(([, l]) => !('source' in l)).map(([k]) => k), ['eyeLeft', 'pupilOut', 'blinkSame', 'mouthOut', 'mouthClosed', 'lipTime', 'moodShift', 'faceJump']);
+  assert.deepEqual(Object.entries(FACE_LIMITS).filter(([, l]) => !('source' in l)).map(([k]) => k), ['eyeLeft', 'eyeLike', 'pupilOut', 'blinkSame', 'mouthOut', 'mouthClosed', 'lipTime', 'moodShift', 'faceJump']);
 });
 
 test('형식: 소리 시간표와 얼굴 파츠 설정의 잘못을 짚는다', async () => {
