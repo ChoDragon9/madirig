@@ -341,9 +341,11 @@ function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backd
     };
     let best = pick(3);
     if (best.q < 0) {
-      // 가는 조각: 색은 두고 알파만 살짝 낮춘다.
+      // 가는 조각: 알파를 살짝 낮추고, 바로 옆의 더 두꺼운 곳보다 배경색이 더 섞인 몫만 뺀다. 리본처럼 두께가 고른 초록 줄은 옆도 같은 색이라 그대로다.
+      const [r, g, b, t] = unmix(i, deepest(x, y), key);
       const d = Math.abs(src[i] - key[0]) + Math.abs(src[i + 1] - key[1]) + Math.abs(src[i + 2] - key[2]);
-      data[i + 3] = Math.max(0, Math.min(255, Math.round((d - 60) / 140 * 255)));
+      const a = Math.max(0, Math.min(255, Math.round((d - 60) / 140 * 255)));
+      data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = Math.min(a, Math.round((1 - t) * 255));
       continue;
     }
     const deep = deepest(x, y);

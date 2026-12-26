@@ -65,19 +65,32 @@ export function pairOrder(kind: 'arm' | 'leg', e: PairEvidence): OrderVerdict {
 
 export interface OrderPair { kind: 'arm' | 'leg'; verdict: OrderVerdict; idR: number; idL: number; evidence: PairEvidence }
 
-/** 두 그림을 가운데를 맞춰 포갰을 때 같은 픽셀의 몫 (0..1). 한 칸 어긋남은 봐준다. */
+/**
+ * 두 그림을 가운데를 맞춰 포갰을 때 같은 픽셀의 몫 (0..1). 한 칸 어긋남은 봐준다.
+ * 같은 그림도 시트를 줄이거나 키우면 두 조각이 칸에 반 칸쯤 다르게 걸려, 외곽선처럼 색이 바뀌는 곳의 픽셀 색이 달라진다.
+ * 그 몫은 그림이 작을수록 커서(700px 시트에서 9%), 색 하나와 견주지 않고 상대 그림의 둘레 3x3 칸에 있는 색의 사이에 드는지 본다. 색이 고른 곳에서는 전과 같다.
+ */
 export function sameImage(a: PartPiece, b: PartPiece): number {
+  const A = a.image.data, B = b.image.data, W = b.box.w, H = b.box.h, lo = new Uint8Array(W * H * 3).fill(255), hi = new Uint8Array(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const q = y * W + x; if (!b.mask[q]) continue;
+    for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(W - 1, x + 1); u++) for (let c = 0; c < 3; c++) {
+      const n = (v * W + u) * 3 + c, k = B[q * 4 + c];
+      if (k < lo[n]) lo[n] = k; if (k > hi[n]) hi[n] = k;
+    }
+  }
   let best = 0;
   for (const sy of [-1, 0, 1]) for (const sx of [-1, 0, 1]) {
-    const ox = Math.round((b.box.w - a.box.w) / 2) + sx, oy = Math.round((b.box.h - a.box.h) / 2) + sy;
+    const ox = Math.round((W - a.box.w) / 2) + sx, oy = Math.round((H - a.box.h) / 2) + sy;
     let same = 0;
     for (let y = 0; y < a.box.h; y++) for (let x = 0; x < a.box.w; x++) {
       const p = y * a.box.w + x, bx = x + ox, by = y + oy;
-      if (!a.mask[p] || bx < 0 || by < 0 || bx >= b.box.w || by >= b.box.h) continue;
-      const q = by * b.box.w + bx;
+      if (!a.mask[p] || bx < 0 || by < 0 || bx >= W || by >= H) continue;
+      const q = by * W + bx;
       if (!b.mask[q]) continue;
-      const A = a.image.data, B = b.image.data, i = p * 4, j = q * 4;
-      if (Math.abs(A[i] - B[j]) + Math.abs(A[i + 1] - B[j + 1]) + Math.abs(A[i + 2] - B[j + 2]) <= 48) same++;
+      let off = 0;
+      for (let c = 0; c < 3; c++) { const v = A[p * 4 + c]; off += Math.max(0, lo[q * 3 + c] - v, v - hi[q * 3 + c]); }
+      if (off <= 48) same++;
     }
     best = Math.max(best, same / Math.max(1, a.area, b.area));
   }

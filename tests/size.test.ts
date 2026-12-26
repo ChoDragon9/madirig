@@ -55,10 +55,8 @@ test('크기: 시트가 작아 외곽선이 2px뿐이어도, 번진 색을 지�
 });
 
 type Rgb = [number, number, number];
-/** 배경에 어두운 외곽선을 두른 원 넷을 그려 넷에 하나로 줄인 시트. 외곽선은 2px이고, 받은 그림처럼 배경색이 그 안쪽까지 번져 있다. */
-function softOutlined(key: Rgb, line: Rgb, fill: Rgb): Raster {
-  const big = newRaster(1024, 1024, [...key, 255]);
-  for (const [x, y] of [[250, 250], [750, 250], [250, 750], [750, 750]]) { fillCircle(big, x, y, 160, [...line, 255]); fillCircle(big, x, y, 152, [...fill, 255]); }
+/** 받은 그림처럼 가장자리를 번지게 하고 넷에 하나로 줄인다 (1024 → 256). */
+function softened(big: Raster, key: Rgb): Raster {
   // 가로와 세로로 11칸(줄인 그림에서 3px 남짓) 평균.
   let src = big;
   for (const step of [4, 1024 * 4]) {
@@ -67,6 +65,12 @@ function softOutlined(key: Rgb, line: Rgb, fill: Rgb): Raster {
     src = out;
   }
   return resample(src, 4, 256, 256);
+}
+/** 배경에 어두운 외곽선을 두른 원 넷을 그려 넷에 하나로 줄인 시트. 외곽선은 2px이고, 받은 그림처럼 배경색이 그 안쪽까지 번져 있다. */
+function softOutlined(key: Rgb, line: Rgb, fill: Rgb): Raster {
+  const big = newRaster(1024, 1024, [...key, 255]);
+  for (const [x, y] of [[250, 250], [750, 250], [250, 750], [750, 750]]) { fillCircle(big, x, y, 160, [...line, 255]); fillCircle(big, x, y, 152, [...fill, 255]); }
+  return softened(big, key);
 }
 /** 배경색에서 센 채널이 약한 채널보다 얼마나 더 센지. */
 const toward = (key: Rgb, d: Uint8ClampedArray, i: number): number => key[1] > key[0] ? d[i + 1] - Math.max(d[i], d[i + 2]) : Math.min(d[i], d[i + 2]) - d[i + 1];
@@ -95,6 +99,43 @@ test('크기: 배경색과 비슷한 색의 옷은 번진 배경색으로 보지
       for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 128) continue; seen++; if (Math.abs(toward(key, data, i) - own) > 12) off++; }
       assert.ok(seen > Math.PI * 39 * 39 * 0.95, `${seen}px`);
       assert.ok(off < seen * 0.01, `배경 ${key}: 옷 색이 달라진 점 ${off}px / ${seen}px`);
+    }
+  }
+});
+
+test('크기: 끝이 뾰족한 머리카락의 가는 끝에도, 번진 배경색이 불투명하게 남지 않는다', () => {
+  for (const key of [GREEN, MAGENTA]) for (const fill of [[90, 60, 40], [235, 230, 225]] as Rgb[]) {
+    const big = newRaster(1024, 1024, [...key, 255]);
+    for (const cx of [130, 380, 630, 880]) for (let y = 100; y < 900; y++) {
+      const w = (y - 100) / 800 * 70;
+      for (let x = Math.ceil(cx - w - 6); x <= cx + w + 6; x++) big.data.set(Math.abs(x - cx) <= w - 6 ? fill : INK, (y * 1024 + x) * 4);
+    }
+    const { parts } = splitSheet(softened(big, key));
+    assert.equal(parts.length, 4);
+    for (const { image: { data, w, h }, mask } of parts) {
+      let strong = 0, seen = 0, top = h;
+      for (let p = 0; p < w * h; p++) { if (mask[p] && data[p * 4 + 3] >= 128) { seen++; top = Math.min(top, Math.floor(p / w)); if (toward(key, data, p * 4) > 60) strong++; } }
+      // 전에는 끝마다 배경색이 80 넘게 센 불투명한 점이 셋에서 여섯 남았다. 지워서 없앤 것이 아니라 끝은 그대로 남아야 한다 (상자 여백 6px).
+      assert.equal(strong, 0, `배경 ${key}, 색 ${fill}: 배경색이 센 점 ${strong}px`);
+      assert.ok(seen > 4000 && top <= 8, `끝이 사라짐: ${seen}px, 첫 줄 ${top}`);
+    }
+  }
+});
+
+test('크기: 배경색과 비슷한 색의 가는 리본은, 흰 옷에 달려 있어도 제 색과 투명도 그대로 남는다', () => {
+  for (const [key, cloth] of [[GREEN, [60, 170, 70]], [MAGENTA, [200, 70, 180]]] as Array<[Rgb, Rgb]>) for (const wide of [2, 4]) {
+    const sheet = newRaster(256, 256, [...key, 255]);
+    for (const [ox, oy] of [[20, 20], [140, 20], [20, 140], [140, 140]]) {
+      for (let y = 0; y < 50; y++) for (let x = 0; x < 50; x++) sheet.data.set([240, 240, 235], ((oy + y) * 256 + ox + x) * 4);
+      for (let y = 50; y < 90; y++) for (let x = 0; x < wide; x++) sheet.data.set(cloth, ((oy + y) * 256 + ox + 24 + x) * 4);
+    }
+    const { parts } = splitSheet(sheet);
+    assert.equal(parts.length, 4);
+    // 옷에 붙은 3px은 이웃 옷 색의 영향을 받을 수 있어 뺀다. (6, 6)은 상자 여백.
+    for (const { image: { data, w } } of parts) for (let y = 54; y < 90; y++) for (let x = 0; x < wide; x++) {
+      const i = ((6 + y) * w + 6 + 24 + x) * 4;
+      assert.deepEqual([...data.slice(i, i + 3)], cloth, `배경 ${key}, 폭 ${wide}, (${x}, ${y})`);
+      assert.ok(data[i + 3] >= 200, `투명도 ${data[i + 3]}`);
     }
   }
 });
