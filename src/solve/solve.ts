@@ -78,6 +78,12 @@ export interface Attempt {
   note?: string;
 }
 
+/**
+ * 크기를 고쳐 다시 받을 파츠. times는 지금 파츠 그림의 몇 배로 받아야 하는지, what은 무엇을 바꿀지:
+ * size 전체, length 길이만(폭은 그대로), foot 발만, wrist 손목의 폭만, look 도구가 재지 못해 보고 맞출 것(times 없음).
+ */
+export interface Redraw { part: string; what: 'size' | 'length' | 'foot' | 'wrist' | 'look'; times?: number; /** 편 손이 어른의 비율이 되는 길이 (지금 그림의 px). */ px?: number; /** 기준 그림의 손도 이 배로 고쳐야 한다. */ ref?: number }
+
 export interface GlobalItem {
   key: string;
   label: string;
@@ -104,8 +110,8 @@ export interface GlobalItem {
   share?: number;
   /** 질문 이름을 묶을 값 (verdict.ts의 same). */
   same?: string;
-  /** 다시 받을 파츠와, 지금 그림의 몇 배로 받아야 하는지. */
-  redraw?: Array<{ part: string; times: number }>;
+  /** 다시 받을 것 (수정 요청서). */
+  redraw?: Redraw[];
 }
 
 export interface SolvedRig {
@@ -728,7 +734,7 @@ export class Solver {
 
   /** 리그 전체를 보는 검사들. 하나에 함수 하나씩이다. 자기 검사만 고치면 된다. 해당이 없으면 null을 준다. */
   private globalChecks(built: Built, choice: RigChoice): GlobalItem[] {
-    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), ...bodySizeChecks(this.bodySize(built)), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
+    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), ...bodySizeChecks(this.bodySize(built, choice)), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. only를 주면 팔이나 다리만 본다. */
@@ -791,7 +797,7 @@ export class Solver {
   }
 
   /** 나13, 나16에 넣을 크기들 (리그 좌표). 정수리는 머리 파츠의 꼭대기다: 무기, 모자, 앞머리는 키에 넣지 않는다 (사람의 키도 머리카락을 빼고 잰다). */
-  private bodySize(built: Built): BodySize {
+  private bodySize(built: Built, choice: RigChoice): BodySize {
     const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [] };
     const topOf = (n: string): number[] => { const x = built.xf.get(n), p = built.pieces.get(n); return x && p ? [xfApply(x, p.cx, p.box.y)[1]] : []; };
     const [crown] = topOf('head'), hx = built.xf.get('head');
@@ -803,9 +809,11 @@ export class Solver {
       if (arm && !a.shared.has(`arm_${side}`)) out.arms.push({ side, len: arm });
       if (leg && !a.shared.has(`leg_${side}`)) out.legs.push({ side, len: leg });
       if (ll?.foot && lm && !a.shared.has(`leg_${side}`)) out.feet.push({ side, len: ll.foot.length * lm.s });
-      if (!hd || !hm || a.shared.has(`hand_${side}`)) continue;
-      const px = this.opt.handLengths?.[`hand_${side}`], ref = this.refHand(side, hm.s);
-      out.hands.push({ side, ...(px ? { length: px * hm.s } : {}), outline: hd.length * hm.s, width: hd.width * hm.s, ...(arm ? { arm } : {}), ...(lo ? { forearm: lo } : {}), ...(ref === null ? {} : { ref }) });
+      if (a.shared.has(`hand_${side}`)) continue;
+      if (!hd || !hm) { if (arm) (out.bare ??= []).push(side); continue; }
+      const px = this.opt.handLengths?.[`hand_${side}`], ref = this.refHand(side, hm.s), skin = !this.sleeve(side), torso = built.xf.get('torso')?.s ?? 1;
+      const by = this.opt.fixedScales?.includes(`hand_${side}`) || this.handRef(choice.scale) !== null ? 'ref' as const : skin ? 'wrist' as const : undefined;
+      out.hands.push({ side, ...(px ? { length: px * hm.s } : {}), outline: hd.length * hm.s, width: hd.width * hm.s, scale: hm.s / torso, ...(by ? { by } : {}), ...(arm ? { arm } : {}), ...(lo ? { forearm: lo } : {}), ...(ref === null ? {} : { ref }) });
     }
     return out;
   }

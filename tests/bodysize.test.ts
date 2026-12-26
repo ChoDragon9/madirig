@@ -30,7 +30,7 @@ test('나16 틀린 예: 손이 1.3배, 1.5배, 1.7배로 크면 기준 그림의
     const gs = bodySizeChecks(body({ hand, hands: [{ ref }, { ref }] })), g = gs.find(x => x.where === '손')!;
     assert.equal(g.pass, false); assert.equal(g.code, 'PROPORTION_ODD'); assert.equal(g.id, '나16'); assert.equal(verdict(gs), 'review', `${hand}배`);
     assert.ok(withProportion(100, gs) <= 80, `${hand}배: ${withProportion(100, gs)}`); assert.match(g.detail, /너무 커요/); assert.equal(/일부러 이렇게/.test(g.detail), ref === 1);
-    assert.deepEqual(g.redraw!.map(r => [r.part, +(r.times * hand).toFixed(2)]), [['hand_R', 1], ['hand_L', 1]]);
+    assert.deepEqual(g.redraw!.map(r => [r.part, +(r.times! * hand).toFixed(2)]), [['hand_R', 1], ['hand_L', 1]]);
   }
   // 클수록 점수가 낮다.
   const s = [1, 1.3, 1.5, 1.7].map(hand => withProportion(100, bodySizeChecks(body({ hand })))); assert.deepEqual(s, s.slice().sort((a, b) => b - a)); assert.ok(s[3] < s[1]);
@@ -39,7 +39,30 @@ test('나16 틀린 예: 손이 1.3배, 1.5배, 1.7배로 크면 기준 그림의
 test('나16 틀린 예: 한 손만 크거나, 두 손이 아주 작으면 그 손을 짚는다', () => {
   const one = body({ hand: 1.5 }), g = handSizeCheck({ ...one, hands: [body().hands[0], one.hands[1]] })!;
   assert.equal(g.pass, false); assert.deepEqual(g.redraw!.map(r => r.part), ['hand_L']);
-  const tiny = handSizeCheck(body({ hand: 0.5 }))!; assert.equal(tiny.pass, false); assert.match(tiny.detail, /너무 작아요/); assert.ok(tiny.redraw![0].times > 1.9);
+  const tiny = handSizeCheck(body({ hand: 0.5 }))!; assert.equal(tiny.pass, false); assert.match(tiny.detail, /너무 작아요/); assert.ok(tiny.redraw![0].times! > 1.9);
+});
+
+test('나16 고칠 것: 도구가 키운 손은 작게 다시 받으라고 하지 않고, 키운 까닭(가는 손목, 큰 기준 그림)을 고치라고 한다', () => {
+  const two = (p: Partial<HandSize>): GlobalItem => handSizeCheck(body({ hand: 1.4, hands: [p, p] }))!;
+  // 그려진 그대로 쓴 큰 손과, 그려진 것부터 큰 손: 그림의 몇 배로 받을지 적는다.
+  for (const p of [{}, { scale: 1, by: 'wrist' as const }]) { const g = two(p); assert.deepEqual(g.redraw!.map(r => [r.what, r.times!.toFixed(2)]), [['size', '0.71'], ['size', '0.71']]); }
+  // 맞게 그린 손을 가는 손목에 맞춰 1.35배로 키웠다.
+  const wrist = two({ scale: 1.35, by: 'wrist' }); assert.deepEqual(wrist.redraw!.map(r => [r.what, r.times]), [['wrist', 1.35], ['wrist', 1.35]]); assert.match(wrist.detail, /손목의 폭만 약 1\.35배로/);
+  // 기준 그림의 손을 따른 것이면 기준 그림도 고치라고 한다. 파츠 그림의 손이 맞으면 파츠는 다시 받지 않는다.
+  const both = two({ scale: 1, by: 'ref' }); assert.equal(both.redraw![0].ref!.toFixed(2), '0.71'); assert.match(both.detail, /기준 그림의 손도 약 0\.71배로/);
+  const only = two({ scale: 1.4, by: 'ref' }); assert.deepEqual(only.redraw, []); assert.equal(only.pass, false); assert.match(only.detail, /파츠는 그대로 두고 기준 그림의 손을 약 0\.71배로/);
+});
+
+test('나16 두 손이 서로 다르게 틀리면 저마다 적고, 한 손이 크고 한 손은 재지 못했으면 재지 못한 손도 봐 달라고 한다', () => {
+  const big = body({ hand: 1.5 }).hands[0], small = { ...body({ hand: 0.5 }).hands[0], side: 'L' as const };
+  const g = handSizeCheck({ ...body(), hands: [big, small] })!; assert.match(g.detail, /앞쪽 손이 몸에 견줘 너무 커요\. 뒤쪽 손이 몸에 견줘 너무 작아요/); assert.ok(g.redraw![0].times! < 1 && g.redraw![1].times! > 1);
+  const blind = { ...body({ model: false, hand: 1.05 }).hands[1] }, v = handSizeCheck({ ...body(), hands: [big, blind] })!; assert.equal(v.code, 'PROPORTION_ODD'); assert.match(v.detail, /손 인식 모델이 뒤쪽 손을 알아보지 못했/);
+});
+
+test('나16 손 파츠가 없는 팔: 손이 팔 그림에 붙어 있을 수 있으므로 통과시키지 않고 묻는다', () => {
+  for (const b of [{ ...body(), hands: [], bare: ['R' as const, 'L' as const] }, { ...body(), hands: [body().hands[0]], bare: ['L' as const] }]) {
+    const g = handSizeCheck(b)!; assert.equal(g.pass, false); assert.equal(g.grade, 'ask'); assert.equal(g.code, 'PROPORTION_UNMEASURED'); assert.match(g.detail, /뒤쪽 손은 파츠가 없어서/); assert.equal(verdict([g]), 'review');
+  }
 });
 
 test('나16 손 크기의 경계: 0.65배와 1.2배까지, 3등신보다 작은 몸은 1.3배까지 통과한다', () => {
@@ -82,9 +105,11 @@ test('나16 재지 못함: 키도 팔 길이도 모르면 묻고, 손이 없는 
 });
 
 test('나16 팔, 다리, 발: 한쪽 팔만 길거나 다리가 짧거나 발이 크면 그 부위를 짚고, 앞을 보는 짧은 발은 넘긴다', () => {
-  const odd = (o: Parameters<typeof body>[0]): string[] => { const gs = limbSizeChecks(body(o)).filter(g => !g.pass); if (gs.length) { assert.equal(verdict(gs), 'review'); assert.ok(withProportion(100, gs) <= 80); } return gs.flatMap(g => g.redraw!.map(r => `${r.part} ${r.times < 1 ? '작게' : '크게'}`)); };
+  const odd = (o: Parameters<typeof body>[0]): string[] => { const gs = limbSizeChecks(body(o)).filter(g => !g.pass); if (gs.length) { assert.equal(verdict(gs), 'review'); assert.ok(withProportion(100, gs) <= 80); } return gs.flatMap(g => g.redraw!.map(r => `${r.part} ${r.times! < 1 ? '작게' : '크게'}`)); };
   assert.deepEqual(odd({}), []); assert.deepEqual(odd({ arm: 1.6 }), ['arm_R 작게']); assert.deepEqual(odd({ arm: 0.5 }), ['arm_R 크게']);
   assert.deepEqual(odd({ leg: 0.5 }), ['leg_R 크게']); assert.deepEqual(odd({ leg: 1.5 }), ['leg_R 작게']); assert.deepEqual(odd({ foot: 1.6 }), ['leg_R 작게']);
+  // 발만 고친다. 두 발이 다 크면 둘 다 받는다.
+  const feet = limbSizeChecks({ ...body(), feet: [{ side: 'R', len: 250 }, { side: 'L', len: 240 }] }).find(g => g.where === '발')!; assert.deepEqual(feet.redraw!.map(r => [r.part, r.what]), [['leg_R', 'foot'], ['leg_L', 'foot']]);
   // 머리가 커서 키에 견주면 짧아 보이는 2등신의 팔다리도 넘긴다.
   assert.deepEqual(odd({ heads: 2 }), []);
 });

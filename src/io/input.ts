@@ -47,6 +47,8 @@ export const receivedRecord = (p: PartPiece): { received?: ReceivedAs & { hash: 
 
 /** 다시 그린 팔다리의 길이 ÷ 폭이 이 배를 넘으면 일부러 길게 그린 것으로 본다. 출처 없는 임시 값이고, 맞추는 배율만 정한다 (합격을 정하지 않는다). */
 const LONGER = 1.08;
+/** 수정 요청서가 이 파츠를 지금의 몇 배로 다시 받으라고 했는지 (parts.json의 resize, 나13과 나16). */
+export interface Resize { what: 'size' | 'length'; times: number }
 
 async function exists(p: string): Promise<boolean> { try { await access(p); return true; } catch { return false; } }
 
@@ -77,19 +79,19 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   let x = gap, y = gap, rowH = 0, sheetW = 0;
   const maxRow = 2400;
   // 앞선 실행이 남긴 parts.json이 있으면, 다시 받은 그림(단색 배경)을 원래 파츠 크기에 맞춘다.
-  const known = new Map<string, { w: number; h: number; length?: number; width?: number }>();
+  const known = new Map<string, { w: number; h: number; length?: number; width?: number; resize?: Resize }>();
   const measured: Array<ReceivedAs & { name: string; hash: string }> = [];
   let ours = false, sheetKey: [number, number, number] | null = null, applied: AppliedNames | undefined;
   const confirmed = new Map<string, 'right' | 'left'>(), both = new Set<string>(), read: Record<string, { path: string; hash: string }> = {};
   try {
-    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; applied?: AppliedNames; parts?: Array<{ name: string; box: { w: number; h: number }; length?: number; width?: number; received?: ReceivedAs & { hash: string }; confirmed?: { side: string; hash: string } }> } | null;
+    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; applied?: AppliedNames; parts?: Array<{ name: string; box: { w: number; h: number }; length?: number; width?: number; resize?: Resize; received?: ReceivedAs & { hash: string }; confirmed?: { side: string; hash: string } }> } | null;
     // 다른 도구의 parts.json일 수 있다: 파츠마다 이름과 box가 적힌 것만 madirig가 적은 것으로 본다.
     ours = Array.isArray(meta?.parts) && meta.parts.length > 0 && meta.parts.every(p => typeof p?.name === 'string' && Number.isFinite(p.box?.w) && Number.isFinite(p.box?.h));
     if (ours) {
       for (const p of meta!.parts!) {
         if (p.received) measured.push({ ...p.received, name: p.name });
         const c = p.confirmed; if (c && (c.side === 'right' || c.side === 'left')) { if ((confirmed.get(c.hash) ?? c.side) !== c.side) both.add(c.hash); confirmed.set(c.hash, c.side); }
-        known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2, length: p.length, width: p.width });
+        known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2, length: p.length, width: p.width, ...(p.resize && Number.isFinite(p.resize.times) && p.resize.times > 0.1 && p.resize.times < 10 ? { resize: p.resize } : {}) });
       }
       for (const h of both) confirmed.delete(h); // 두 손이 똑같은 그림이면 어느 쪽이든 같아서 가릴 것이 없다.
       const a = meta!.applied; if (a && typeof a.from === 'string' && typeof a.to === 'string' && a.parts) applied = a;
@@ -117,8 +119,11 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
         // 팔다리를 요청서대로 같은 폭에 더 길게 그려 오면, 대각선을 맞추면 옛 길이로 도로 줄어든다. 더 길쭉해졌으면 폭을 맞춘다.
         if (/^(arm|leg)_[RL]$/.test(basename(f, extname(f))) && want.length && want.width) {
           const now = measurePart(big, null);
-          if (now.length / Math.max(1, now.maxWidth) > (want.length / want.width) * LONGER) k = want.width / Math.max(1, now.maxWidth);
+          // 길이만 고쳐 달라고 한 요청서대로 받은 그림도 폭을 맞춘다. 대각선을 맞추면 고친 길이가 옛 길이로 돌아간다.
+          if (want.resize?.what === 'length' || now.length / Math.max(1, now.maxWidth) > (want.length / want.width) * LONGER) k = want.width / Math.max(1, now.maxWidth);
         }
+        // 크기를 고쳐 달라고 한 파츠는 고친 크기에 맞춘다.
+        if (want.resize?.what === 'size') k *= want.resize.times;
         if (Math.abs(k - 1) > 0.03) r = await resizeRaster(r, Math.max(8, Math.round(r.w * k)), Math.max(8, Math.round(r.h * k)));
       }
       replaced.push(basename(f, extname(f)));

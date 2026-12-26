@@ -98,9 +98,9 @@ export function feetCheck(soleR: number, soleL: number, legLen: number): GlobalI
 export function headsCheck(height: number, headLen: number): GlobalItem {
   const { min, max } = HEADS_LIMITS, n = height / headLen, pass = n >= min.value && n <= max.value;
   return {
-    key: 'proportion', label: '몸 비율 (등신)', where: '머리', value: `${n.toFixed(1)}등신`, pass,
+    key: 'proportion', label: '크기 (등신)', where: '머리', value: `${n.toFixed(1)}등신`, pass,
     kind: 'fail', id: '나13', grade: 'warn', limits: [min, max], code: 'PROPORTION_ODD', share: shareOf(n, { full: 1.7, look: min.value, zero: 1 }, { full: 8.5, look: max.value, zero: 12 }),
-    redraw: pass ? [] : [{ part: 'head', times: n / (n < min.value ? 1.7 : 8.5) }],
+    redraw: pass ? [] : [{ part: 'head', what: 'size', times: n / (n < min.value ? 1.7 : 8.5) }],
     detail: `키를 머리 길이로 나눈 값이에요. 기준은 ${min.value}~${max.value}등신이에요 (${max.value}는 임시 기준).${pass ? '' : ` 머리가 몸에 견줘 너무 ${n < min.value ? '크거나' : '작거나'}, 머리나 다리를 잘못 잡았을 수 있어요.`}`,
   };
 }

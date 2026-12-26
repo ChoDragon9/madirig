@@ -102,7 +102,7 @@ npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js�
 | 그림이 든 한 파일 묶음과 한눈에 보기 (`bundle`, `overview` 명령, `src/cli/resultdir.ts`, `src/io/reportpage.ts`, `markdown.ts`, `src/render/overview.ts`) | `tests/bundle.test.ts` |
 | 계속 시도와 안 고르기: 굽는 관절 옮기기, 점수 묶기, 서로 다른 안, 모자란 까닭, 다음에 할 일 (`src/solve/candidates.ts`) | `tests/candidates.test.ts` |
 | 몸 비율: 위아래 뼈, 좌우 길이, 발 높이, 등신, 기준 그림과 닮음의 기준값 (`src/solve/bodycheck.ts`) | `tests/bodycheck.test.ts` (값만 넣는 시험) |
-| 몸에 견준 손, 팔, 다리, 발의 크기 (나16)와 비율의 점수 몫 (`src/solve/bodysize.ts`) | `tests/bodysize.test.ts` (값만 넣는 시험), 끝까지 돌리는 것은 `tests/run-proportion*.test.ts`. 손 크기에 답하지 않고 돌리려면 `LOOKS_OK`에서 `나16`을 빼요 |
+| 몸에 견준 손, 팔, 다리, 발의 크기 (나16)와 비율의 점수 몫 (`src/solve/bodysize.ts`) | `tests/bodysize.test.ts` (값만 넣는 시험), 끝까지 돌리는 것은 `tests/run-proportion*.test.ts`. 손 크기에 답하지 않고 돌리려면 `LOOKS_OK`에서 `나16`을 빼요. 크기를 고쳐 받은 그림을 읽는 것은 `tests/answers-received.test.ts` |
 | 받은 그림 검사: 배경, 시트 끝, 큰 조각, 이름, 앞뒤 순서, 파츠 배율 (`src/core/received.ts`) | `tests/received.test.ts` |
 | 답을 본 그림에 묶기: 앞뒤 머리, 시점, 자리, 옮긴 자리(`nudge`)의 질문 이름 (`src/cli/run.ts`), 다시 받은 파츠의 배경과 잘린 끝 (`src/io/input.ts`, `parts.json`의 `received`), 파츠 폴더의 답과 파일 이름, `nudge` 값 살피기 | `tests/answers*.test.ts`: 옮긴 자리는 `answers-nudge`, 바꾼 이름은 `answers-rename`, 다시 쓰는 파츠 폴더는 `answers-folder`, 다시 받은 파츠는 `answers-received`, 그 밖은 `answers` |
 | 가장자리에 남은 배경색(가10), 관절을 가로지르는 선(다8) (`src/solve/edgeline.ts`) | `tests/edgeline.test.ts` |

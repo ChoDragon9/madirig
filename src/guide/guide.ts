@@ -15,6 +15,7 @@ import { RigPlayer } from '../player/rig.js';
 import { seamTile } from '../render/preview.js';
 import { buildZip, ZipEntry } from '../io/zip.js';
 import { encodePng } from '../io/image.js';
+import type { Resize } from '../io/input.js';
 import type { Answers, GuideResult } from '../cli/report.js';
 import type { AnatomyItem } from '../core/anatomy.js';
 
@@ -123,6 +124,14 @@ const END_KO: Record<string, [string, string]> = {
   hip: ['다리가 붙는 아래쪽 자리', '몸통에 붙는 위쪽 끝'],
 };
 
+/** 크기를 고쳐 다시 받을 파츠를 parts.json에 적어 둔다: 받은 그림을 옛 크기가 아니라 고친 크기에 맞추게 (io/input.ts). */
+async function noteResize(path: string, resize: Record<string, Resize>): Promise<void> {
+  if (!Object.keys(resize).length) return;
+  const meta = JSON.parse(await readFile(path, 'utf8')) as { parts: Array<{ name: string; resize?: Resize }> };
+  for (const p of meta.parts) if (resize[p.name]) p.resize = { what: resize[p.name].what, times: +resize[p.name].times.toFixed(3) };
+  await writeFile(path, JSON.stringify(meta, null, 1));
+}
+
 interface Item { markedNote?: string; n: number; part: string; other: string; joint: string; code: string; title: string; where: string; why: string; files: string[]; marked?: string; save: string; prompt: string }
 
 export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
@@ -137,7 +146,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   }
   const asym = !!solved && solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
   // 몸에 견줘 크기가 이상한 부위(나13, 나16): 불합격이거나, 보고 문제가 있다고 답한 것만 다시 받는다.
-  const odd = !solved ? [] : [...solved.rigs[0].judged.errors, ...solved.rigs[0].judged.rejected].flatMap(l => solved.rigs[0].global.filter(g => g.id === l.id && g.where === l.where && !g.pass).flatMap(g => (g.redraw ?? []).map(r => ({ ...r, why: `${g.value}. ${g.detail}` }))));
+  const odd = !solved ? [] : [...solved.rigs[0].judged.errors, ...solved.rigs[0].judged.rejected].flatMap(l => solved.rigs[0].global.filter(g => g.id === l.id && g.where === l.where && !g.pass).flatMap(g => (g.redraw ?? []).map(r => ({ ...r, code: g.code ?? 'PROPORTION_ODD', why: `${g.value}. ${g.detail}` }))));
   const fails = a.anatomyFails ?? [];
   // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
   const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
@@ -287,25 +296,30 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     }
   }
 
+  const resize: Record<string, Resize> = {};
   for (const o of odd) {
-    const now = await putPart('지금', o.part), to = o.times < 1 ? '작게' : '크게', k = o.times.toFixed(2);
-    if (!now) continue;
+    const now = await putPart('지금', o.part); if (!now) continue;
+    const t = o.times ?? 1, k = t.toFixed(2), to = t < 1 ? '작게' : '크게', hand = o.part.startsWith('hand_'), limb = o.part.startsWith('arm_') ? '팔' : '다리';
+    if (o.what === 'size' || o.what === 'length') resize[o.part] = { what: o.what, times: t };
+    const [title, change, keep]: [string, string[], string] = o.what === 'wrist'
+      ? [`손목이 팔 끝보다 가늘어요 (손목 폭을 지금의 약 ${k}배로)`, ['고칠 곳은 손목의 폭 하나입니다.', `- 팔에 붙는 쪽 끝(손목)의 폭을 지금의 약 ${k}배로 넓혀 주세요. 손바닥과 손가락의 크기는 그대로 둡니다.`], '모양, 방향, 색, 무늬']
+      : o.what === 'look' ? ['크기가 이상하다고 답한 손이에요 (도구가 정확히 재지 못했어요)', ['고칠 곳은 손의 크기 하나입니다.', `- 손을 편 길이(손목에서 가운뎃손가락 끝까지)가 약 ${o.px}px이면 어른의 비율입니다. 주먹이면 그 0.6배쯤입니다. 첨부한 그림의 1px을 그대로 1px로 세어 그 크기로 그려 주세요.`], '모양, 방향, 색, 무늬']
+        : o.what === 'foot' ? [`발이 몸에 견줘 너무 ${t < 1 ? '커요' : '작아요'} (발만 지금의 약 ${k}배로)`, ['고칠 곳은 발의 크기 하나입니다.', `- 발(신발)만 지금의 약 ${k}배로 ${to} 그려 주세요. 다리의 길이와 폭은 그대로 둡니다.`], '다리와 옷, 색, 무늬']
+          : o.what === 'length' ? [`${limb} 길이가 몸에 견줘 너무 ${t < 1 ? '길어요' : '짧아요'} (길이를 지금의 약 ${k}배로)`, ['고칠 곳은 길이 하나입니다.', `- 길이를 지금의 약 ${k}배로 ${t < 1 ? '줄여' : '늘려'} 주세요. 폭은 그대로 둡니다.`], '모양, 방향, 색, 무늬']
+            : [`몸에 견줘 너무 ${t < 1 ? '커요' : '작아요'} (지금의 약 ${k}배가 맞아요)`, ['고칠 곳은 크기 하나입니다.', `- ${hand ? '손 전체' : '전체'} 크기를 지금의 약 ${k}배로 ${to} 그려 주세요.${hand ? ' 팔에 붙는 쪽 끝(손목)의 폭은 지금 그대로 두세요.' : ''}`], '모양, 방향, 색, 무늬'];
     items.push({
-      n: items.length + 1, part: o.part, other: 'torso', joint: '', code: 'PROPORTION_ODD', title: `몸에 견줘 너무 ${o.times < 1 ? '커요' : '작아요'} (지금의 약 ${k}배가 맞아요)`,
-      where: `${partKo(o.part)} 파츠(\`${o.part}\`)${o.part.startsWith('leg_') ? '. 발만 이상하면 발만 바꿔도 돼요' : ' 전체'}.`,
-      why: `${o.why} 이 도구는 기준 그림도 같은 크기로 틀렸을 수 있어서 파츠를 몰래 줄이거나 키우지 않아요.`,
+      n: items.length + 1, part: o.part, other: 'torso', joint: '', code: o.code, title, where: `${partKo(o.part)} 파츠(\`${o.part}\`).`,
+      why: `${o.why}${o.ref ? ` **기준 그림의 손도 약 ${o.ref.toFixed(2)}배로 고쳐서 같이 넣으세요.** 그대로 두면 도구가 손을 기준 그림의 크기로 도로 키워요.` : ''}${o.what === 'look' ? ' **받은 그림은 배경을 지운 투명 PNG로 저장하세요.** 단색 배경이면 도구가 옛 크기로 맞춰요.' : o.what === 'foot' || o.what === 'wrist' ? '' : ' 단색 배경으로 받으면 크기가 조금 달라도 도구가 이 배율에 맞춰요.'}`,
       files: [now, refRel].filter((x): x is string => !!x), save: `${o.part}.png`,
       prompt: [
         `첨부한 ${o.part}.png는 지금 쓰는 ${partKo(o.part)} 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
         `${o.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 각도로 이 파츠 하나만 다시 그려 주세요.`,
-        '',
-        '고칠 곳은 크기 하나입니다.',
-        `- 전체 크기를 지금의 약 ${k}배로 ${to} 그려 주세요. 외곽선 굵기는 그대로 둡니다.`,
-        `- 모양, 방향, 색, 무늬는 ${o.part}.png 그대로 두세요.`,
+        '', ...change, `- ${keep}는 ${o.part}.png 그대로 두세요.`,
         '', outSpec,
       ].join('\n'),
     });
   }
+  await noteResize(join(a.dir, 'parts', 'parts.json'), resize);
 
   // 그리는 순서를 한 장으로 못 맞추는 파츠.
   for (const c of a.layerConflicts) {
@@ -451,7 +465,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   L.push('## 쓰는 법', '');
   L.push(`1. 이 폴더의 묶음 \`${a.name}_다시_그림_요청.zip\`을 풀어요. 요청서와 \`지금/\`, \`참조/\` 그림이 들어 있어요.`);
   L.push('2. 항목마다 "첨부 그림"에 적힌 파일을 그림 만드는 AI(예: Gemini)에 올리고, 프롬프트를 그대로 붙여 넣어요.');
-  L.push('3. 받은 그림을 "저장 이름"으로, 결과 폴더의 `parts/` 폴더에 덮어써요. 배경이 단색이어도 돼요 (도구가 지우고, 원래 파츠 크기에 맞춰요).');
+  L.push('3. 받은 그림을 "저장 이름"으로, 결과 폴더의 `parts/` 폴더에 덮어써요. 배경이 단색이어도 돼요 (도구가 지우고, 원래 파츠 크기에 맞춰요. 크기를 고치는 항목은 고친 크기에 맞춰요).');
   L.push('4. `madirig run <결과 폴더>/parts' + (a.refPath ? ' --ref <기준 그림>' : '') + '` 로 다시 검수해요.', '');
   L.push(`고칠 곳은 ${items.length}건이에요.`, '');
   for (const it of items) {

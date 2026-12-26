@@ -46,4 +46,8 @@ test('다시 그린 팔: 같은 폭에 길게 그려 온 그림은 옛 길이로
   await writeFile(join(dir, 'parts.json'), JSON.stringify({ parts: [{ name: 'arm_R', box: { w: 52, h: 132 }, length: 120, width: 40 }] }));
   assert.ok(Math.abs(await arm(40, 180) - 192) <= 4, '길게 그린 팔이 줄었어요');
   assert.ok(Math.abs(await arm(80, 240) - 132) <= 4, '두 배로 그린 팔은 옛 크기로 맞춰요');
+  // 길이를 0.7배로 받으라고 한 팔 (나16): 같은 폭에 짧게 그려 오면 짧은 채로 쓴다. 적어 두지 않았으면 대각선이 맞게 커진다.
+  assert.ok(await arm(40, 84) > 110);
+  await writeFile(join(dir, 'parts.json'), JSON.stringify({ parts: [{ name: 'arm_R', box: { w: 52, h: 132 }, length: 120, width: 40, resize: { what: 'length', times: 0.7 } }] }));
+  assert.ok(Math.abs(await arm(80, 168) - 96) <= 4, '길이만 줄여 받은 팔이 옛 길이로 돌아갔어요');
 });

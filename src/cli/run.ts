@@ -170,7 +170,7 @@ function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
       const id = lookId(l), answer = answers.checks?.[id];
       if (!out.has(id)) out.set(id, {
         id, type: 'choice', blocking: false, options: [...LOOK_OPTIONS], show: lookShow(l, i + 1), answered: answer === 'ok' || answer === 'problem', answer,
-        ask: `[${l.id} ${GRADE_KO[l.grade]}] ${l.where ? `${l.where}: ` : ''}${l.label}. ${l.text}. 그림을 크게 보고, 이상해 보이지 않으면 ok, 이상하면 problem이라고 답해 주세요. 보지 않고 답하지 말고, 모르겠으면 unsure로 두세요. problem이면 불합격이 돼요.`,
+        ask: `[${l.id} ${GRADE_KO[l.grade]}] ${l.where ? `${l.where}: ` : ''}${l.label}. ${l.text.replace(/\.$/, '')}. 그림을 크게 보고, 이상해 보이지 않으면 ok, 이상하면 problem이라고 답해 주세요. 보지 않고 답하지 말고, 모르겠으면 unsure로 두세요. problem이면 불합격이 돼요.`,
       });
     }
   });

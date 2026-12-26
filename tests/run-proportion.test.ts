@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { EXIT } from '../src/cli/main.js';
 import { LOOKS_OK, Looks } from './helpers/looks.js';
 import { runSeen } from './helpers/run.js';
+import { blit, newRaster } from '../src/core/raster.js';
+import { readRaster, resizeRaster, writePng } from '../src/io/image.js';
+import { loadInput } from '../src/io/input.js';
 
 /** 손 크기(나16)에는 답하지 않는다. */
 const SIZE_OPEN: Looks = Object.fromEntries(Object.entries(LOOKS_OK).filter(([k]) => k !== '나16'));
@@ -24,7 +27,14 @@ test('나16 손 크기: 시트와 기준 그림의 손이 함께 큰 캐릭터�
   const bad = await runSeen(big, {}, ref, undefined, said('problem'), SIZE_OPEN);
   assert.equal(bad.code, EXIT.BELOW);
   const items = bad.report!.fix_guide!.items.filter(i => i.code === 'PROPORTION_ODD'); assert.deepEqual(items.map(i => i.part).sort(), ['hand_L', 'hand_R']);
-  const md = await readFile(join(bad.dir, bad.report!.fix_guide!.file), 'utf8'); assert.match(md, /전체 크기를 지금의 약 0\.\d\d배로 작게/);
+  const md = await readFile(join(bad.dir, bad.report!.fix_guide!.file), 'utf8'); assert.match(md, /손 전체 크기를 지금의 약 0\.\d\d배로 작게/); assert.match(md, /기준 그림의 손도 약 0\.\d\d배로 고쳐서/);
+
+  // 요청서대로 단색 배경으로 받은 손은 옛 크기로 되돌아가지 않고, 고친 크기로 들어간다 (AI가 그린 그림의 크기는 제각각이라 2배로 받아 본다).
+  const parts = join(bad.dir, 'parts'), f = join(parts, 'hand_R.png'), listed = async (): Promise<{ box: { w: number; h: number }; resize?: { what: string; times: number } }> => (JSON.parse(await readFile(join(parts, 'parts.json'), 'utf8')) as { parts: Array<{ name: string; box: { w: number; h: number }; resize?: { what: string; times: number } }> }).parts.find(p => p.name === 'hand_R')!;
+  const was = await listed(), k = was.resize!.times; assert.equal(was.resize!.what, 'size'); assert.ok(k > 0.5 && k < 0.8, `${k}`);
+  const img = await readRaster(f), got = await resizeRaster(img, img.w * 2, img.h * 2), sheet = newRaster(got.w + 80, got.h + 80, [255, 0, 255, 255]); blit(sheet, got, 40, 40); await writePng(f, sheet);
+  const back = await loadInput(parts), hand = back.split.parts.find(p => back.nameHints[String(p.id)] === 'hand_R')!;
+  for (const [now, old] of [[hand.box.w, was.box.w], [hand.box.h, was.box.h]]) assert.ok(Math.abs((now - 12) - (old - 12) * k) <= 4, `${old} → ${now} (${k}배)`);
 
   // 일부러 크게 그린 캐릭터면 답하고 합격한다. 점수는 그대로 낮다.
   const ok = await runSeen(big, {}, ref, undefined, said('ok'), SIZE_OPEN);

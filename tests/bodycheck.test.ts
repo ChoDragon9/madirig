@@ -57,7 +57,7 @@ test('나12 두 발 높이: 한 발이 다리 길이의 10% 위에 있으면 알
 test('나13 등신: 머리카락까지 머리로 재서 1.2등신이 된 것은 경고하고 머리를 몇 배로 다시 받을지 적고, 1.6등신 마스코트는 넘긴다', () => {
   const bad = headsCheck(480, 400);
   assert.equal(bad.pass, false); assert.equal(bad.grade, 'warn'); assert.equal(bad.code, 'PROPORTION_ODD'); assert.equal(bad.value, '1.2등신'); assert.equal(worst(bad), 'review');
-  assert.equal(bad.redraw![0].part, 'head'); assert.ok(bad.redraw![0].times < 1); assert.ok(headsCheck(1000, 100).redraw![0].times > 1); assert.deepEqual(headsCheck(480, 300).redraw, []);
+  assert.equal(bad.redraw![0].part, 'head'); assert.ok(bad.redraw![0].times! < 1); assert.ok(headsCheck(1000, 100).redraw![0].times! > 1); assert.deepEqual(headsCheck(480, 300).redraw, []);
   assert.equal(headsCheck(480, 300).pass, true);
   assert.deepEqual([149, 150, 900, 901].map(h => headsCheck(h, 100).pass), [false, true, true, false]);
 });
