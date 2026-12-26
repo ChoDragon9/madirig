@@ -1,7 +1,7 @@
 // run: 분리 → 이름 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 보고서.
-import { join, resolve } from 'node:path';
-import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { loadInput, receivedRecord } from '../io/input.js';
+import { basename, extname, join, resolve } from 'node:path';
+import { mkdir, writeFile, readFile, rm, rename } from 'node:fs/promises';
+import { loadInput, receivedRecord, partsAbout } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
 import { readParts, applyNameAnswers, NamingResult, roster, RosterEntry, extraParts, hiddenHands, mayHideHand, HiddenHand } from '../core/naming.js';
@@ -67,16 +67,20 @@ export const placeId = (about: string, part: string, piece: number, anchor: numb
 interface Nudge { dx: number; dy: number; scale: number }
 /** 답 파일의 nudge를 살핀다. 글자로 적은 숫자("120")는 더할 때 이어 붙어 엉뚱한 자리가 되므로, 숫자가 아니면 멈추고 알린다. 빈 칸은 옮기지 않는 값이다. */
 function checkNudge(nudge: unknown): void {
-  if (nudge === undefined) return;
+  if (nudge === undefined || nudge === null) return;
   const how = '{ "hair_back": { "dx": 0, "dy": -10, "scale": 1 } }처럼 적어 주세요.', object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
   if (!object(nudge)) throw new Error(`answers.json의 nudge를 읽을 수 없어요 (${JSON.stringify(nudge)}). ${how}`);
   for (const [part, n] of Object.entries(nudge)) {
     if (!object(n)) throw new Error(`answers.json의 nudge에서 ${part}의 값을 읽을 수 없어요 (${JSON.stringify(n)}). ${how} 옮기지 않으려면 ${part}를 지우세요.`);
-    for (const k of ['dx', 'dy', 'scale']) if (n[k] !== undefined && !(Number.isFinite(n[k]) && (k !== 'scale' || (n[k] as number) > 0))) throw new Error(`answers.json의 nudge에서 ${part}의 ${k}는 ${k === 'scale' ? '0보다 큰 ' : ''}숫자여야 해요 (지금 ${JSON.stringify(n[k])}). 따옴표 없이 적어 주세요.`);
+    const other = Object.keys(n).filter(k => !['dx', 'dy', 'scale'].includes(k));
+    if (other.length) throw new Error(`answers.json의 nudge에서 ${part}에 적은 ${other.join(', ')}는 쓸 수 없는 이름이에요. dx, dy, scale만 적을 수 있어요.`);
+    for (const k of ['dx', 'dy', 'scale']) if (n[k] !== undefined && !(Number.isFinite(n[k]) && (k !== 'scale' || (n[k] as number) > 0))) throw new Error(`answers.json의 nudge에서 ${part}의 ${k}는 ${k === 'scale' ? '0보다 큰 ' : ''}숫자여야 해요 (지금 ${JSON.stringify(n[k])}).${typeof n[k] === 'string' ? ' 따옴표 없이 적어 주세요.' : ''}`);
   }
 }
 /** 지금 그림과 이름에 맞는 눈 확인 질문의 이름과, 답 파일의 값으로 옮긴 파츠. */
-interface EyeKeys { about: string; hair: string; view: string; moved: Map<string, Nudge> }
+interface EyeKeys { about: string; hair: string; view: string; moved: Map<string, Nudge>; /** parts 답이 지금 파일들을 보고 적은 것이 아니라 쓰지 않았다. */ stale?: boolean }
+
+const STALE_NAMES = 'answers.json의 parts를 쓰지 않았어요: 지금 파일들을 보고 적은 답인지 알 수 없어요 (앞 실행에서 파일 이름이 바뀌면 같은 번호가 다른 그림을 가리켜요). debug/numbered.webp를 보고 answers.template.json의 parts를 고치고 parts_about은 그대로 두세요. 바꿀 것이 없으면 parts를 {}로 비우세요.';
 
 /**
  * 답을 받지 못한 이름: 확신이 낮게 붙인 몸 파츠와 이름 없는 소품. 답으로 적은 파츠는 확신이 1이 되어 빠진다.
@@ -92,7 +96,7 @@ function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, pla
   const qs: Question[] = [];
   const has = (n: string): boolean => names.parts.some(p => p.name === n);
   const open = openNames(names, answers, eye);
-  const unsure = names.missing.length > 0 || names.minConfidence < 0.6 || names.parts.some(p => p.role === 'prop' && /^prop_\d+$/.test(p.name)) || rosterBad.length > 0;
+  const unsure = eye.stale || names.missing.length > 0 || names.minConfidence < 0.6 || names.parts.some(p => p.role === 'prop' && /^prop_\d+$/.test(p.name)) || rosterBad.length > 0;
   const lost = rosterBad.filter(r => r.state === 'missing').map(r => r.name), twice = rosterBad.filter(r => r.state === 'duplicate').map(r => r.name);
   if (unsure) {
     const guess: Record<string, string> = {};
@@ -101,17 +105,20 @@ function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, pla
       id: 'parts', type: 'name_parts', blocking: true, show: 'debug/numbered.webp',
       ask: '번호 붙인 그림을 보고 파츠 이름을 확인해 주세요. 틀린 이름은 고치고, prop_번호로 남은 소품에는 이름(영문, 예: hat, staff)을 붙여 주세요. 소품이 어디에 붙는지 알면 attach에 적어 주세요 (head, hand_R, hand_L, torso, 다른 소품 이름). 비워 두면 기준 그림에서 찾아요.'
         + (lost.length ? ` 있어야 할 부위 가운데 보이지 않는 것이 있어요: ${lost.join(', ')}. 다른 이름이 붙은 조각이 그 부위면 parts에서 이름을 고치고, 가려서 그리지 않은 부위면 absent에 { "${lost[0]}": "까닭" }처럼 적어 주세요 (리그에서 빠져요). 반대쪽 그림을 같이 쓰려면 same_as에 적어요. 빠뜨린 그림이면 그려 넣어야 해요.` : '')
-        + (twice.length ? ` ${twice.join(', ')}라는 이름이 둘 이상의 조각에 붙어 있어요. 하나만 남기고 고쳐 주세요.` : ''),
+        + (twice.length ? ` ${twice.join(', ')}라는 이름이 둘 이상의 조각에 붙어 있어요. 하나만 남기고 고쳐 주세요.` : '')
+        + (eye.stale ? ` ${STALE_NAMES}` : ''),
       guess,
       detail: names.parts.map(p => ({ id: p.id, name: p.name, confidence: Math.round(p.confidence * 100) / 100, why: p.why })),
       allowed: ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back', '그 밖의 이름은 소품'],
-      answered: !open.length,
+      answered: !open.length && !eye.stale,
     });
   }
   const check = (id: string, was: string, ask: string, options: string[], show: string, part?: string): void => {
     // 지문이 없던 옛 이름의 답은 어느 그림의 것인지 알 수 없다. 말없이 버리지 않고 왜 다시 묻는지 적는다.
     if (answers.checks?.[was] !== undefined && answers.checks[id] === undefined) ask += ` 답 파일의 ${was}는 어느 그림을 보고 한 답인지 알 수 없어 쓰지 않았어요. 그림을 보고 ${id}에 답해 주세요.`;
-    qs.push({ id, type: 'choice', ...(part ? { part } : {}), blocking: false, ask, options, show, answered: answers.checks?.[id] !== undefined, answer: answers.checks?.[id] });
+    const v = answers.checks?.[id], known = v !== undefined && options.includes(v);
+    if (v !== undefined && !known) ask += ` 답 파일의 "${v}"는 쓸 수 없는 답이라 답하지 않은 것으로 쳐요. ${options.join(', ')} 가운데 하나를 적어 주세요.`;
+    qs.push({ id, type: 'choice', ...(part ? { part } : {}), blocking: false, ask, options, show, answered: known, answer: v });
   };
   // 손: 윤곽이 좌우 대칭이 아닌 손 파츠마다 세 가지를 묻는다. 손등과 손바닥은 윤곽이 같아서 계산으로는 가릴 수 없다.
   // 이 답이 없으면 리깅을 시작하지 않는다 (--no-ask로도 건너뛸 수 없다).
@@ -122,7 +129,7 @@ function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, pla
     const weak = m && m.score < 0.6 ? ` 기준 그림에서 이 손과 같은 모습을 찾지 못했어요 (맞춤 점수 ${m.score.toFixed(2)}). 기준 그림과 다르게 그려졌을 수 있으니 특히 잘 봐 주세요.` : '';
     const blk = (id: string, ask: string, options: string[]): void => {
       const v = answers.checks?.[id];
-      qs.push({ id, type: 'choice', blocking: true, ask, options, show: 'debug/hands.webp', answered: v !== undefined && v !== 'unsure', answer: v });
+      qs.push({ id, type: 'choice', blocking: true, ask, options, show: 'debug/hands.webp', answered: v !== undefined && v !== 'unsure' && options.includes(v), answer: v });
     };
     blk(`hand_${h.id}_surface`, `${h.id}번 파츠(${h.name}): 손바닥이 보이는 그림인가요, 손등이 보이는 그림인가요? debug/hands.webp에서 이 파츠를 크게 보고 답해 주세요. 손금이나 안으로 말린 손가락 끝, 엄지 두덩이 보이면 palm, 손톱이나 손마디(주먹 쥔 손등의 마디)가 보이면 back이에요. 가릴 수 없으면 unsure.`, ['palm', 'back', 'unsure']);
     blk(`hand_${h.id}_thumb`, `${h.id}번 파츠(${h.name}): debug/hands.webp의 가운데 그림(손목이 아래, 손가락이 위로 가게 돌린 그림)에서 엄지는 왼쪽에 있나요, 오른쪽에 있나요? 엄지가 그려지지 않았거나 가려졌으면 hidden. 가운데 그림에서 손목이 아래에 있지 않으면 unsure.`, ['left', 'right', 'hidden', 'unsure']);
@@ -252,6 +259,18 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   let answers: Answers = {};
   if (o.answers) answers = JSON.parse(await readFile(o.answers, 'utf8')) as Answers;
   checkNudge(answers.nudge);
+  // 파츠 폴더의 번호는 파일 이름 차례라, 이름이 바뀌면 같은 번호가 다른 그림이 된다. 이름을 바꾸는 parts 답은 그 파일들을 보고 적은 것만 쓴다 (parts_about).
+  // 쓰지 않으면, 두 파일 이름을 맞바꾸라는 답이 다시 돌릴 때마다 도로 뒤집는다.
+  const folder = input.kind === 'folder', inPlace = resolve(o.input) === resolve(join(dir, 'parts'));
+  const files = input.files ?? {}, was = folder ? partsAbout(Object.entries(files).map(([id, f]) => [input.nameHints[id], f.hash])) : '';
+  const written = answers.parts, given = written ?? {};
+  const renames = folder && Object.entries(given).some(([id, n]) => input.nameHints[id] !== undefined && !!String(n).trim() && String(n).trim() !== input.nameHints[id]);
+  // 이미 파일 이름에 옮겨 적은 답(같은 답, 그 뒤로 그대로인 폴더)은 다시 옮기지 않고 넘어간다.
+  const last = input.applied, sameNames = (a: Record<string, string>, b: Record<string, string>): boolean => Object.keys({ ...a, ...b }).every(k => a[k] === b[k]);
+  const already = renames && !!last && last.to === was && last.from === (answers.parts_about ?? '') && sameNames(last.parts, given);
+  const stale = renames && !already && answers.parts_about !== was;
+  if (already || stale) answers = { ...answers, parts: {} };
+  if (already) log('[run] parts의 이름 답은 앞 실행에서 파일 이름에 옮겨 적었어요. 다시 옮기지 않아요.');
   const hinted: Record<string, string> = { ...input.nameHints, ...(answers.parts ?? {}) };
   const reading = readParts(split.parts, hinted), { skin, feats } = reading;
   let names = reading.names;
@@ -306,13 +325,17 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   if (notHand.length) throw new Error(`--human-hand에 적은 ${notHand.join(', ')}번은 손 파츠가 아니에요. 손 파츠: ${names.parts.filter(p => p.role === 'hand').map(p => `${p.id}번(${p.name})`).join(', ') || '없음'}.`);
   const handNone = names.parts.filter(p => p.role === 'hand' && human[p.id] === 'none');
   if (handNone.length) throw new Error(`--human-hand에 손이 아니라고(none) 적은 ${handNone.map(p => `${p.id}번`).join(', ')}에 손 이름(${handNone.map(p => p.name).join(', ')})이 붙어 있어요. 손이 아니면 answers.json의 parts에서 이름부터 고쳐 주세요.`);
+  // 앞 실행이 이름을 바로잡으면 파츠 폴더의 번호가 다른 손을 가리킨다. 같은 --human-hand를 또 주면 두 손이 도로 뒤바뀌므로, 앞서 확인한 그림과 어긋나면 멈춘다.
+  const side = { right: '오른손', left: '왼손' } as const, confirmedBefore = (id: number): 'right' | 'left' | undefined => input.confirmed?.get(files[String(id)]?.hash ?? '');
+  const against = names.parts.filter(p => (human[p.id] === 'right' || human[p.id] === 'left') && confirmedBefore(p.id) && confirmedBefore(p.id) !== human[p.id]);
+  if (against.length) throw new Error(`--human-hand가 앞 실행의 확인과 달라요: ${against.map(p => `${p.id}번(${input.nameHints[p.id]}) 그림은 앞서 ${side[confirmedBefore(p.id)!]}으로 확인했는데 이번에는 ${side[human[p.id] as 'right' | 'left']}으로 적었어요`).join(', ')}. 앞 실행이 파일 이름을 바로잡아 번호가 가리키는 그림이 바뀌었을 수 있어요. 지금 파일들이면 --human-hand ${names.parts.filter(p => p.id in human).map(p => `${p.id}=${confirmedBefore(p.id) ?? human[p.id]}`).join(',')}예요 (사용자와 그림을 다시 확인해 주세요). 앞의 확인이 틀렸다면 parts/parts.json에서 그 파츠의 confirmed를 지우고 다시 실행하세요.`);
   let handsSwapped = false;
   if (anatomyGate(handInputs().map(h => ({ ...h, pointing: undefined })), [], [], answers.checks, { human }).handsSwapped) { swap('hand_R', 'hand_L'); handsSwapped = true; }
   /** 눈 확인이 꼭 필요한 손: 윤곽이 좌우 대칭이 아니고, 손 인식 모델이 판정하지 못한 손. */
   const askHands = new Set<number>([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC && !handModel.get(id)?.side && !human[id]).map(([id]) => id));
   // 앞뒤 머리의 답은 바꿔 붙이기 전의 이름에 묶는다: 바뀌었다고 답한 뒤 parts에서 이름까지 고치면 두 번 뒤집히지 않고 다시 묻는다.
   const idOf = (n: string): number => names.parts.find(p => p.name === n)?.id ?? 0;
-  const eye: EyeKeys = { about, hair: hairId(about, idOf('hair_front'), idOf('hair_back')), view: viewId(about), moved: new Map() };
+  const eye: EyeKeys = { about, hair: hairId(about, idOf('hair_front'), idOf('hair_back')), view: viewId(about), moved: new Map(), stale };
   if (answers.checks?.[eye.hair] === 'swapped') swap('hair_front', 'hair_back');
   // 손일 수 있는데 다른 이름이 붙은 조각 (나1). 답 파일로 이름을 바꾸거나 손이 없다고 적어 손 검사를 빠져나가지 못하게 한다.
   const checkedHands = new Set([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC || human[id]).map(([id]) => id));
@@ -331,8 +354,19 @@ export async function cmdRun(o: RunOptions): Promise<number> {
 
   const labels = new Map(names.parts.map(n => [n.id, n.name]));
   // 입력이 바로 이 결과의 parts 폴더면 지우지 않는다 (다시 받은 파츠를 덮어쓴 뒤 다시 돌리는 경우).
-  if (resolve(o.input) !== resolve(join(dir, 'parts'))) await rm(join(dir, 'parts'), { recursive: true, force: true });
-  for (const p of split.parts) await writePng(join(dir, 'parts', `${labels.get(p.id)}.png`), p.image);
+  if (!inPlace) await rm(join(dir, 'parts'), { recursive: true, force: true });
+  // 입력으로 받은 폴더에 다시 적을 때: 답을 쓰지 않고 멈추거나 두 조각의 이름이 같으면, 사용자의 그림을 덮어쓰지 않게 그대로 둔다.
+  const kept = inPlace && (stale || new Set(labels.values()).size < labels.size);
+  const target = (id: number): string => join(dir, 'parts', `${labels.get(id)}.png`);
+  if (!kept) for (const p of split.parts) await writePng(target(p.id), p.image);
+  // 이름이 바뀐 파츠의 옛 파일이 남으면 파츠가 하나 늘고 번호가 밀린다. 지우지 않고 debug/renamed로 옮긴다.
+  if (!kept && inPlace) {
+    const now = new Set(split.parts.map(p => resolve(target(p.id))));
+    for (const f of Object.values(files)) if (!now.has(resolve(f.path))) {
+      await mkdir(join(dir, 'debug', 'renamed'), { recursive: true });
+      await rename(f.path, join(dir, 'debug', 'renamed', `${basename(f.path, extname(f.path))}_${f.hash.slice(0, 8)}${extname(f.path)}`));
+    }
+  }
   await writeWebp(join(dir, 'debug', 'numbered.webp'), numberedSheet(input.sheet, split, labels));
   // 손을 크게 보는 그림 (눈 확인용): 손 파츠와 기준 그림을 나란히.
   const handParts = names.parts.filter(p => p.role === 'hand' || hidden.some(h => h.id === p.id));
@@ -340,11 +374,25 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const refEarly = o.ref ?? input.autoRef;
     await writeWebp(join(dir, 'debug', 'hands.webp'), await handsSheet(handParts.map(h => ({ piece: split.parts.find(p => p.id === h.id)!, label: `${h.id} ${h.name.toUpperCase()}`, dir: handLm.get(h.id)?.dir })), refEarly ? await readRaster(refEarly) : undefined), 90);
   }
-  await writeFile(join(dir, 'parts', 'parts.json'), JSON.stringify({
-    note: PARTS_NOTE, sheet: split.sheet, mode: split.mode, key: split.key,
-    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, image: `${n.name}.png`, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p) }; }),
+  // 다음에 이 폴더를 읽으면 나올 지문. 이번에 옮겨 적은 이름 답은 함께 적어 두어, 같은 답을 또 옮기지 않는다.
+  const next = partsAbout(split.parts.map(p => [labels.get(p.id)!, rasterHash(p.image)]));
+  const applied = !stale && !already && (folder ? renames : Object.keys(given).length > 0) ? { from: answers.parts_about ?? '', to: next, parts: given } : last && last.to === was ? { ...last, to: next } : undefined;
+  const sideOf = (id: number): 'right' | 'left' | undefined => (human[id] === 'right' || human[id] === 'left' ? human[id] as 'right' | 'left' : human[id] ? undefined : confirmedBefore(id));
+  if (!kept) await writeFile(join(dir, 'parts', 'parts.json'), JSON.stringify({
+    note: PARTS_NOTE, sheet: split.sheet, mode: split.mode, key: split.key, ...(applied ? { applied } : {}),
+    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, image: `${n.name}.png`, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p), ...(sideOf(p.id) ? { confirmed: { side: sideOf(p.id), hash: rasterHash(p.image) } } : {}) }; }),
     dropped: split.dropped, warnings: split.warnings,
   }, null, 1));
+  // 파츠 폴더의 답 틀: 다음 실행에서 번호가 가리키는 그림이 바뀌면 parts와 parts_about을 적지 않는다 (옛 번호의 답이 다른 그림에 옮겨지지 않게).
+  const moves = !kept && inPlace && split.parts.some(p => labels.get(p.id) !== input.nameHints[String(p.id)]);
+  const template = (qs: Question[]): Answers => {
+    if (!folder) return answerTemplate(qs, answers);
+    if (stale) return { ...answerTemplate(qs, answers), parts: { ...input.nameHints }, parts_about: was };
+    if (moves) { const { parts_about: _, ...t } = answerTemplate(qs, answers); return { ...t, parts: {} }; }
+    // 결과가 다른 폴더면 입력은 그대로라, 적었던 이름 답이 다음에도 있어야 한다.
+    return inPlace && !kept ? { ...answerTemplate(qs, answers), parts_about: next } : { ...answerTemplate(qs, already ? answers : { ...answers, parts: written }), parts_about: was };
+  };
+
 
   const refPath = o.ref ?? input.autoRef;
   const partsOut = names.parts.map(p => ({ id: p.id, name: p.name, role: p.role, confidence: +p.confidence.toFixed(2), why: p.why }));
@@ -374,7 +422,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   if (hints.length) for (const q of firstQs) if (q.type === 'name_parts') q.ask += ` ${hints.join(' ')}`;
   /** 답 틀. 빠진 부위는 absent에 자리를 만들어 둔다. 까닭이 비어 있으면 여전히 빠진 것으로 친다. */
   const rosterTemplate = (): Answers => {
-    const tpl = answerTemplate(firstQs, answers);
+    const tpl = template(firstQs);
     if (rosterBad.some(r => r.state === 'missing')) tpl.absent = { ...Object.fromEntries(rosterBad.filter(r => r.state === 'missing').map(r => [r.name, ''])), ...(tpl.absent ?? {}) };
     return tpl;
   };
@@ -385,13 +433,14 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     return lm && info && !a.shared.has(`${kind}_${sd}`) ? [{ name: `${kind}_${sd}`, id: info.named.id, side: sd, landmarks: lm }] : [];
   });
   const analyzeParts = (): Analysis => analyze(names.parts.map((n): PartInfo => ({ piece: split.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! })), { share: new Set(bodyRoster.filter(r => r.state === 'shared').map(r => r.name)), flipHands: new Set(names.parts.filter(p => p.role === 'hand' && wristFlipped(p.id)).map(p => p.name)) });
-  if (blocking.length && !o.noAsk) {
+  // parts 답을 쓰지 않았으면 --no-ask여도 멈춘다: 이름을 바꾸라는 말을 버리고 지금 이름으로 리깅하지 않는다.
+  if (stale || (blocking.length && !o.noAsk)) {
     // 이름을 묻느라 멈춰도 파츠 그림만으로 볼 수 있는 사전 검수는 해서 같이 알린다.
     // 그림을 다시 받아야 하는 것을 이름에 답한 다음 실행에서야 알리면 한 번을 헛돈다. 기준 그림과 견주는 검사는 오래 걸리고 이름에 기대서, 이름을 정한 뒤에 한다.
     const a = analyzeParts(), early = anatomyGate(handInputs(), limbsOf(a, 'arm'), limbsOf(a, 'leg'), answers.checks, { human, about, hiddenHands: hidden });
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, stage: 'before_names', verdict: early.verdict, hands_swapped: handsSwapped, items: early.items }, null, 1));
     const bad = early.items.filter(i => i.blocking && i.verdict === 'fail'), hand = early.items.filter(i => i.check === 'hand_side' && i.blocking && i.verdict === 'unknown');
-    const said = ['파츠 이름에 답이 필요해서 리깅을 시작하지 않았어요.'];
+    const said = ['파츠 이름에 답이 필요해서 리깅을 시작하지 않았어요.', ...(stale ? [STALE_NAMES] : [])];
     if (bad.length) said.push(`파츠 그림만으로 먼저 본 사전 검수에서 불합격이 ${bad.length}건 있어요. ${bad.map(i => `${itemPartKo(i.part)}: ${i.why}`).join(' ')} 이름에 답해도 여기서 리깅이 막히고, 그림이 틀린 것이면 그 파츠를 다시 받아야 해요. 이름이 바뀌면 이 결과도 바뀔 수 있으니, 그 파츠의 이름이 맞는지 먼저 보세요. 다시 받는 요청서는 이름에 답한 다음 실행에서 나와요.`);
     const renamed = early.items.filter(i => i.check === 'hand_named' && i.blocking && i.verdict === 'unknown');
     if (renamed.length) said.push(`${renamed.map(i => `${i.id}번 ${i.part}`).join(', ')}: 손일 수 있는 조각에 손이 아닌 이름이 붙어 있어요. 이름에 답할 때 손이면 hand_R이나 hand_L로 적고, 아니면 사용자에게 확인해 주세요.`);
@@ -400,7 +449,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. --no-ask를 주면 지금 추정대로 끝까지 가요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(rosterTemplate(), null, 1));
     log('[run] 파츠 이름에 답이 필요해서 멈춰요');
-    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), message: said.join(' '), anatomy: [...bad, ...hand].map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), show: [join(dir, 'debug', 'numbered.webp'), ...(hasHands && (bad.length || hand.length) ? [join(dir, 'debug', 'hands.webp')] : [])], ...warned, reason: names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
+    out({ status: 'needs_input', out: dir, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), message: said.join(' '), anatomy: [...bad, ...hand].map(i => ({ part: i.part, id: i.id, code: i.code, why: i.why })), show: [join(dir, 'debug', 'numbered.webp'), ...(hasHands && (bad.length || hand.length) ? [join(dir, 'debug', 'hands.webp')] : [])], ...warned, reason: stale ? 'PARTS_ANSWER_STALE' : names.missing.length ? 'ROLE_MISSING' : rosterBad.length ? 'PART_MISSING' : names.minConfidence < 0.6 ? 'NAMES_UNSURE' : 'PROP_UNNAMED' });
     return EXIT.NEEDS_INPUT;
   }
   // 이름을 다 정하고도(또는 --no-ask로 묻지 않고) 부위가 없거나 겹치면 리깅하지 않는다.
@@ -437,7 +486,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     for (const i of gate.items) if (i.check === 'hand_side' && i.verdict === 'unknown') askHands.add(i.id);
     const firstQs = beforeRig(buildQuestions(names, answers, eye, placed, askHands, gate.items.filter(i => i.look)));
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 손 질문은 --no-ask로 건너뛸 수 없어요.' }, null, 1));
-    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(firstQs, answers), null, 1));
+    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(template(firstQs), null, 1));
     const show = [...(hasHands ? ['debug/hands.webp'] : []), 'debug/numbered.webp', ...extraShow];
     if (gate.verdict === 'unknown') {
       const need = gate.items.filter(i => i.blocking && i.verdict === 'unknown');
@@ -484,7 +533,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     if (handNamed.length) next.push(`answers.json의 parts에서 ${handNamed.map(i => `${i.id}번 ${i.part}`).join(', ')}의 이름을 hand_R이나 hand_L로 고치고, absent에 적은 손을 지운 뒤 다시 실행하세요. 그림을 다시 받을 일은 아니에요.`);
     if (handShared.length) next.push(`${handShared.map(i => i.part).join(', ')}를 따로 그려 시트에 넣으세요. 가려서 보이지 않는 손이면 answers.json의 same_as를 지우고 absent에 까닭을 적으세요 (그 손은 리그에서 빠져요).`);
     if (sheetFlipped) next.push(`두 발끝이 모두 화면 왼쪽을 향하고, 기준 그림과 좌우가 반대로 맞는 파츠가 있어요 (${bad.filter(i => i.code === 'PART_MIRRORED').map(i => i.part).join(', ')}). 시트가 왼쪽을 보는 그림이면 파츠를 다시 그릴 일이 아니에요: 파츠 그림(시트)을 좌우로 뒤집어 다시 실행하세요. 기준 그림도 왼쪽을 보고 있으면 둘 다 뒤집어요.`, `오른쪽을 보는 시트가 맞다면 answers.json의 checks에 "${leftOpen!.look}": "ok"를 적어 다시 실행하세요. 그러면 뒤집힌 파츠의 수정 요청서를 내요.`);
-    else if (misnamed.length && misnamed.every(i => i.code === 'LIMB_SWAPPED')) next.push(`answers.json의 parts에서 서로 바뀐 팔(또는 다리)의 이름을 맞바꿔 다시 실행하세요. ${misnamed[0].why}`);
+    else if (misnamed.length && misnamed.every(i => i.code === 'LIMB_SWAPPED')) next.push(`answers.json의 parts에서 서로 바뀐 팔(또는 다리)의 이름을 맞바꿔 다시 실행하세요.${folder ? ' 파츠 폴더면 answers.template.json의 parts_about도 함께 적어 주세요.' : ''} ${misnamed[0].why}`);
     else if (misnamed.length) next.push('answers.json의 parts에서 진짜 몸통 조각의 번호에 torso라고 적고, 몸통이라고 잘못 붙었던 조각에는 맞는 이름(예: hair_back, 소품이면 이름)을 적어 다시 실행하세요. debug/numbered.webp에 조각 번호가 있어요. 그림을 다시 받을 일은 아니에요.');
     else if (refBad.length) next.push('기준 그림부터 바꿔 주세요: 이 파츠들과 같은 캐릭터, 같은 옷이고 두 손과 팔다리가 바르게 그려진 전신 그림을 --ref로 주고 다시 실행하세요. 파츠를 다시 그리라는 요청서는 내지 않았어요. 기준 그림을 바꾸면 질문 이름이 달라져 다시 물어요.', ...(bad.length > refBad.length ? ['다른 불합격 항목은 기준 그림을 바꾼 뒤에 다시 검수해요.'] : []));
     else if (!facing.length && bad.length > handNamed.length + (guide ? 0 : handShared.length)) next.push(guide ? `${guide.file}의 요청서대로 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.` : '문제가 된 파츠의 그림을 다시 받아 parts 폴더에 덮어쓴 뒤 다시 실행하세요.');
@@ -574,7 +623,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   if (attachOpen.length && !o.noAsk) {
     beforeRig(qs);
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: qs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. attach의 unsure를 붙는 곳 이름으로 바꿔 주세요.' }, null, 1));
-    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(qs, answers), null, 1));
+    await writeFile(join(dir, 'answers.template.json'), JSON.stringify(template(qs), null, 1));
     const verdict = `소품을 어디에 붙일지 기준 그림으로 가리지 못해 리깅을 시작하지 않았어요. ${attachOpen.map(i => `${i.part}: ${i.why}`).join(' ')}`;
     const show = ['debug/reference.webp', 'debug/numbered.webp'];
     const report = { tool: 'madirig', version: await version(), status: 'needs_input', headline: '리깅하지 않음: 소품을 붙일 곳에 답이 필요함', name, verdict, input: inputOut, parts: partsOut, anatomy, fix_guide: null, show, attach: attachOpen, next: ['debug/reference.webp(기준 그림에서 찾은 파츠 자리)와 기준 그림을 보고, questions.json의 attach 질문에 답해 answers.json으로 저장한 뒤 --answers로 다시 실행하세요.', '소품 없이 리깅하려면 그 소품에 none이라고 적어 주세요.'] };
@@ -701,7 +750,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   qs.push(...lookQuestions(solved.rigs, answers));
   await writeFile(join(dir, 'attempts.jsonl'), solved.attempts.map(a => JSON.stringify(a)).join('\n') + '\n');
   await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: qs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요.' }, null, 1));
-  await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(qs, answers), null, 1));
+  await writeFile(join(dir, 'answers.template.json'), JSON.stringify(template(qs), null, 1));
   lap('output', t);
 
   // 수정 가이드.

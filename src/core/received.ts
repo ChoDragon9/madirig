@@ -45,12 +45,14 @@ export function sheetLines(i: SheetInput, about = ''): CheckLine[] {
   const L = RECEIVED_LIMITS, out: CheckLine[] = [], base = { about, show: NUMBERED };
 
   // 파츠 폴더에는 시트가 없지만, 파츠마다 받은 그림이 있다. 그 그림의 배경과 끝을 본다.
+  // 파츠 폴더의 번호 그림은 배경을 지우고 다시 여백을 둔 뒤라, 받은 그림의 배경과 끝이 보이지 않는다.
+  const asReceived = i.sheet ? '' : ' 처음 받은 파일도 함께 봐 주세요';
   const from = i.sheet ? [] : i.parts.flatMap(p => (p.received ? [{ name: p.name, ...p.received }] : []));
   const mixed = from.filter(p => p.uniform !== null && p.uniform < L.bgUniform.value);
   const u = from.reduce((v, p) => (p.uniform === null ? v : v === null ? p.uniform : Math.min(v, p.uniform)), i.uniform);
   out.push(checkLine({
     ...base, id: '가1', label: '배경이 한 가지 색인가', grade: 'warn', limits: L.bgUniform, pass: u === null || u >= L.bgUniform.value, ...(u === null ? {} : { value: u }), ...(mixed.length ? { where: mixed.map(p => p.name).join(', ') } : {}),
-    text: u === null ? '투명 배경이에요' : u >= L.bgUniform.value ? `테두리의 ${pct(u)}가 같은 색이에요` : `테두리의 ${pct(1 - u)}가 배경색과 달라요. 파츠가 뜯기거나 배경 조각이 붙었는지 번호 그림을 봐 주세요`,
+    text: u === null ? '투명 배경이에요' : u >= L.bgUniform.value ? `테두리의 ${pct(u)}가 같은 색이에요` : `테두리의 ${pct(1 - u)}가 배경색과 달라요. 파츠가 뜯기거나 배경 조각이 붙었는지 번호 그림을 봐 주세요.${asReceived}`,
   }));
 
   const gaps = i.sheet ? i.parts.map(p => ({ name: p.name, gap: edgeGap(p, i.size) })) : from.flatMap(p => (p.gap === null ? [] : [{ name: p.name, gap: p.gap }]));
@@ -59,7 +61,7 @@ export function sheetLines(i: SheetInput, about = ''): CheckLine[] {
   out.push(checkLine({
     ...base, id: '가2', label: '파츠가 시트 끝에 닿지 않는가', grade: 'warn', limits: L.edgeGap, pass: !near.length, ...(least === null ? {} : { value: least }),
     ...(near.length ? { where: near.map(g => g.name).join(', ') } : {}),
-    text: !gaps.length ? '파츠 폴더라 시트 끝이 없어요' : near.length ? `${edge}까지 빈칸이 ${L.edgeGap.value}px보다 좁아요 (${near.map(g => `${g.name} ${g.gap}px`).join(', ')}). 잘린 그림인지 봐 주세요` : `${edge}까지 가장 좁은 빈칸이 ${least}px이에요`,
+    text: !gaps.length ? '파츠 폴더라 시트 끝이 없어요' : near.length ? `${edge}까지 빈칸이 ${L.edgeGap.value}px보다 좁아요 (${near.map(g => `${g.name} ${g.gap}px`).join(', ')}). 잘린 그림인지 봐 주세요.${asReceived}` : `${edge}까지 가장 좁은 빈칸이 ${least}px이에요`,
   }));
 
   const total = i.size.w * i.size.h, big = i.sheet ? i.parts.map(p => ({ name: p.name, share: p.area / total })).sort((a, b) => b.share - a.share)[0] : undefined;

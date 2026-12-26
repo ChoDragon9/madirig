@@ -23,6 +23,8 @@ export type Layer = 1 | 0 | -1;
 export interface PairEvidence {
   /** 두 그림에서 같은 픽셀의 몫. */
   same: number;
+  /** 온몸의 색으로는 같은데 속의 무늬가 달라 같다고 하지 않았다 (무늬가 고운 같은 그림도 시트 크기에 따라 이렇게 재진다). */
+  alike?: boolean;
   /** 가려지지 않았다고 치고 저마다 찾은 점수. */
   scoreR: number; scoreL: number;
   /** 두 그림이 기준 그림의 같은 자리에 맞았는지. */
@@ -107,11 +109,14 @@ function inner(p: PartPiece, n: number): Uint8Array {
  * 2) 속: 3x3 칸의 범위는 1~2px 줄무늬의 두 색을 다 품어, 줄무늬가 한쪽에만 있거나 가로와 세로로 달라도 같다고 한다. 그래서 윤곽 안쪽은 한 칸보다 작은 어긋남만 봐주고,
  *    a의 색이 b의 범위에, b의 색이 a의 범위에 모두 들어야 같다고 친다. 견줄 속이 없는 가는 그림은 0 (같다고 하지 않는다).
  */
-export function sameImage(a: PartPiece, b: PartPiece): number {
+export function sameImage(a: PartPiece, b: PartPiece): number { return compareImages(a, b).same; }
+
+/** sameImage의 값과, 온몸만 견준 값. */
+function compareImages(a: PartPiece, b: PartPiece): { same: number; whole: number } {
   const A = a.image.data, B = b.image.data, W = b.box.w, H = b.box.h, w = a.box.w, h = a.box.h;
   const all = colourRange(b, b.mask, 1), inA = inner(a, INNER), inB = inner(b, INNER), ra = colourRange(a, inA, DRIFT), rb = colourRange(b, inB, DRIFT);
   const off = (D: PartPiece['image']['data'], p: number, r: { lo: Float32Array; hi: Float32Array }, q: number): number => { let s = 0; for (let c = 0; c < 3; c++) { const v = D[p * 4 + c]; s += Math.max(0, r.lo[q * 3 + c] - v, v - r.hi[q * 3 + c]); } return s; };
-  let best = 0;
+  let best = 0, wholeBest = 0;
   for (const sy of [-1, 0, 1]) for (const sx of [-1, 0, 1]) {
     const ox = Math.round((W - w) / 2) + sx, oy = Math.round((H - h) / 2) + sy;
     let same = 0, deep = 0, deepSame = 0;
@@ -123,9 +128,10 @@ export function sameImage(a: PartPiece, b: PartPiece): number {
       if (off(A, p, all, q) <= 48) same++;
       if (inA[p] && inB[q]) { deep++; if (off(A, p, rb, q) <= 48 && off(B, q, ra, p) <= 48) deepSame++; }
     }
-    best = Math.max(best, Math.min(same / Math.max(1, a.area, b.area), deep ? deepSame / deep : 0));
+    const whole = same / Math.max(1, a.area, b.area);
+    best = Math.max(best, Math.min(whole, deep ? deepSame / deep : 0)); wholeBest = Math.max(wholeBest, whole);
   }
-  return best;
+  return { same: best, whole: wholeBest };
 }
 
 /** 기준 그림에서 두 자리가 겹친 넓이 ÷ 작은 쪽 넓이. */
@@ -151,7 +157,8 @@ export function limbOrder(a: Analysis, ctx: RefContext, progress?: (m: string) =
   for (const kind of ['arm', 'leg'] as const) {
     const nR = `${kind}_R`, nL = `${kind}_L`, R = a.parts.get(nR), L = a.parts.get(nL), lR = a[kind].R, lL = a[kind].L;
     if (!R || !L || !lR || !lL || a.shared.has(nR) || a.shared.has(nL)) continue;
-    const e: PairEvidence = { same: sameImage(R.piece, L.piece), scoreR: 0, scoreL: 0, shared: false, torsoR: 0, torsoL: 0, between: 0 };
+    const { same, whole } = compareImages(R.piece, L.piece);
+    const e: PairEvidence = { same, ...(same < ORDER_SAME && whole >= ORDER_SAME ? { alike: true } : {}), scoreR: 0, scoreL: 0, shared: false, torsoR: 0, torsoL: 0, between: 0 };
     const pair: OrderPair = { kind, verdict: 'same', idR: R.named.id, idL: L.named.id, evidence: e };
     out.push(pair);
     if (e.same >= ORDER_SAME) continue;
