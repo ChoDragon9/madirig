@@ -802,7 +802,7 @@ export class Solver {
     const topOf = (n: string): number[] => { const x = built.xf.get(n), p = built.pieces.get(n); return x && p ? [xfApply(x, p.cx, p.box.y)[1]] : []; };
     const [crown] = topOf('head'), hx = built.xf.get('head');
     if (hx && a.head && crown !== undefined && (built.soles.R ?? built.soles.L) !== undefined) { out.height = -crown; out.head = xfApply(hx, ...a.head.chin)[1] - crown; }
-    out.drawn = ['head', 'torso', ...SIDES.flatMap(s => [`arm_${s}`, `hand_${s}`, `leg_${s}`])].map(n => (built.xf.get(n)?.s ?? 0).toFixed(2)).join(',');
+    out.drawn = SIDES.flatMap(s => [`arm_${s}`, `hand_${s}`]).map(n => ((built.xf.get(n)?.s ?? 0) / (built.xf.get('torso')?.s ?? 1)).toFixed(2)).join(',');
     // 한 장을 양쪽에 같이 쓰는 파츠는 한 번만 본다.
     for (const side of SIDES) {
       const hd = a.hand[side], hm = built.xf.get(`hand_${side}`), ll = a.leg[side], lm = built.xf.get(`leg_${side}`), lo = len(`arm_${side}_lo`), arm = len(`arm_${side}_up`) + lo, leg = len(`leg_${side}_up`) + len(`leg_${side}_lo`);

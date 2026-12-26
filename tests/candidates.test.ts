@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BEND_REACH, BendCost, Shape, bendMoves, costLess, nextSteps, pickDistinct, searchBend, separationPx, shortage, shownScore } from '../src/solve/candidates.js';
-import { CheckLine, Judged, Verdict, checkLine, judge } from '../src/core/verdict.js';
+import { CheckLine, Judged, Verdict, checkLine, judge, lookId } from '../src/core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../src/core/screen.js';
 import { PROBLEMS } from '../src/core/problems.js';
 import { Solver, SolvedRig, describeDiff, rigSeparation } from '../src/solve/solve.js';
@@ -79,12 +79,12 @@ test('다음에 할 일: 합격이 아니면 가이드가 있든지 할 일이 �
   assert.ok(nextSteps('fail', { errors: [], rejected: [], open: [], unjudged: [] }, false).length, '까닭을 모르는 불합격도 빈손으로 끝나지 않는다');
 });
 
-function solver(bendAt?: number): Solver {
+function solver(bendAt?: number, scaleSets: Record<string, Record<string, number>> = { sheet: {} }): Solver {
   const s = splitSheet(drawPuppetSheet({})), skin = findSkinReference(s.parts), feats = s.parts.map(p => measurePart(p, skin));
   const a = analyze(nameParts(feats).parts.map(n => ({ piece: s.parts.find(p => p.id === n.id)!, named: n, feats: feats.find(f => f.id === n.id)! })));
   // 두 팔의 팔꿈치 후보를 한 자리만 남긴다.
   if (bendAt !== undefined) for (const side of ['R', 'L'] as const) { const l = a.arm[side]!, t = l.profile.L * bendAt, [x, y] = profilePoint(l.profile, t); l.bend = [{ x, y, t, cue: '시험', prior: 0.5 }]; }
-  return new Solver({ analysis: a, skin, placements: [], scaleSets: { sheet: {} }, scaleNotes: { sheet: '그려진 배율' }, name: 't', maxRefine: 40, eye: { pending: 0, failed: [] } });
+  return new Solver({ analysis: a, skin, placements: [], scaleSets, scaleNotes: { sheet: '그려진 배율' }, name: 't', maxRefine: 40, eye: { pending: 0, failed: [] } });
 }
 const near1 = (r: SolvedRig): number => { const len = (n: string): number => r.built.rig.bones.find(b => b.name === n)!.len; return len('arm_R_up') / len('arm_R_lo'); };
 
@@ -94,6 +94,12 @@ test('팔꿈치 다시 시도: 잘못된 자리의 팔꿈치는 폭만 바꾸지
   assert.match(moves[0].note!, /옮기기 전 오류 0건, 경고 [1-9]/, '처음 자리는 걸린 자리였다');
   assert.match(top.choice.elbow.R!.cue, /재시도로 옮김/); assert.match(top.choice.elbow.L!.cue, /재시도로 옮김/);
   assert.ok(top.global.find(g => g.key === 'ratio')!.pass, `${near1(top)}`);
+});
+
+test('나16 손 크기의 질문: 머리의 배율만 다른 안에서는 같은 손을 또 묻지 않는다', () => {
+  const r = solver(undefined, { sheet: {}, reference: { head: 0.9 } }).solve(), ids = (s: string): string[] => r.rigs.filter(q => q.variant.scale === s).flatMap(q => q.lines.filter(l => l.id === '나16' && l.where === '손').map(l => lookId(l)));
+  assert.ok(ids('sheet').length && ids('reference').length, `두 배율의 안이 다 있어야 한다: ${r.rigs.map(q => q.variant.scale)}`);
+  assert.equal(new Set([...ids('sheet'), ...ids('reference')]).size, 1);
 });
 
 test('세 안: 기본 시트에서도 화면에서 1px 넘게 다른 안 셋이 나오고, 1안과 다른 점을 말로 적는다', () => {
