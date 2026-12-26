@@ -6,6 +6,7 @@ import { drawPuppetSheet } from './helpers/puppet.js';
 import { Rig, RigPlayer } from '../src/player/rig.js';
 import { BendResult, MESH_LIMITS, bendLines, drawnShare, flippedAt, measureBend, overlapMeter, pivotLine, pivotOffset, safeRange, sweep, thinTheory } from '../src/solve/meshcheck.js';
 import { cutRange } from '../src/solve/solve.js';
+import { nextSteps } from '../src/solve/candidates.js';
 import { restDifference, restLine } from '../src/solve/restcheck.js';
 import { CheckLine, judge } from '../src/core/verdict.js';
 import { checkRig } from '../src/cli/rigfile.js';
@@ -116,9 +117,12 @@ test('라2, 라6: 굽히면 점이 터무니없이 멀리 가는 리그는 멈�
     const lines = bendLines(kind, calm, far.limits.lo, '관절', ''), fold = lines.find(l => l.id === '라2')!, over = lines.find(l => l.id === '라6');
     for (const l of [fold, over]) if (l) { assert.equal(l.pass, false, `${kind} ${l.id}`); assert.match(l.unjudged!, /10도로 굽히면.*너무 멀리 퍼져요.*확인해 주세요/); }
     assert.equal(!!over, kind !== 'ankle'); assert.equal(judge([fold]).verdict, 'unjudged', kind);
+    // 할 일로 웨이트의 폭을 넓히라거나 없는 질문에 답하라고 하지 않는다.
+    const next = nextSteps('unjudged', judge(lines), false).join('\n'); assert.match(next, /다시 만드세요/); assert.doesNotMatch(next, /답하세요|섞이는 폭/);
   }
   // 접힌 것을 이미 찾았으면 판정 못 함으로 낮추지 않고 불합격이다.
-  assert.equal(judge(bendLines('elbow', { ...calm, folded: 2, foldHi: 5 }, far.limits.lo, '관절', '')).verdict, 'fail');
+  const folded = judge(bendLines('elbow', { ...calm, folded: 2, foldHi: 5 }, far.limits.lo, '관절', ''));
+  assert.equal(folded.verdict, 'fail'); assert.equal(folded.errors[0].code, 'MESH_FOLD');
   // 파일로 받은 리그도 같다 (check 명령). 온전한 리그에는 판정 못 함이 없다.
   assert.ok(checkRig(far, new Map([['limb', image]])).some(l => l.id === '라6' && l.unjudged));
   assert.deepEqual(checkRig(rig, new Map([['limb', image]])).filter(l => l.unjudged), []);

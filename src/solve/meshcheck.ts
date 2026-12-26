@@ -210,14 +210,15 @@ export function bendLines(kind: 'elbow' | 'knee' | 'ankle' | string, b: BendResu
   const early = kind === 'knee' ? L.overlap : L.overlapElbow, pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
   const firstFold = [b.foldLo, b.foldHi].filter((v): v is number => v !== null).sort((x, y) => Math.abs(x) - Math.abs(y))[0];
   // 잴 수 없는 자세가 있으면 겹치지 않는다거나 접히지 않는다고 하지 않는다. 겹침 줄이 없는 발목과 허리도 라2에서 알린다.
-  const lost = b.lostAt === undefined ? undefined : `${d(b.lostAt)}로 굽히면 점의 자리가 숫자로 나오지 않거나 너무 멀리 퍼져요. 리그의 점, 뼈, 웨이트에 터무니없이 큰 값이 있는지 확인해 주세요`;
+  // 고칠 곳은 웨이트의 폭이나 그림이 아니라 리그의 숫자라, 할 일도 그 문제 코드의 것을 적는다.
+  const lost = b.lostAt === undefined ? undefined : `${d(b.lostAt)}로 굽히면 점의 자리가 숫자로 나오지 않거나 너무 멀리 퍼져요. 리그의 점, 뼈, 웨이트에 터무니없이 큰 값이 있거나 키(bounds)가 0에 가까운지 확인해 주세요`;
   const lines = [
-    checkLine({ id: '라2', label: '뒤집힌 삼각형', grade: 'error', ...(lost && !b.folded ? { pass: false, unjudged: lost } : { pass: b.folded === 0 }), value: b.folded, limits: L.flip, where, about, code: 'MESH_FOLD', text: b.folded ? `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 안에서 ${d(firstFold)}부터 접히고, 가장 많을 때 ${b.folded}개가 뒤집혀요` : lost ? '재지 못함' : `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 전체에서 0개` }),
+    checkLine({ id: '라2', label: '뒤집힌 삼각형', grade: 'error', ...(lost && !b.folded ? { pass: false, unjudged: lost } : { pass: b.folded === 0 }), value: b.folded, limits: L.flip, where, about, code: lost && !b.folded ? 'RIG_DATA' : 'MESH_FOLD', text: b.folded ? `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 안에서 ${d(firstFold)}부터 접히고, 가장 많을 때 ${b.folded}개가 뒤집혀요` : lost ? '재지 못함' : `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 전체에서 0개` }),
     checkLine({ id: '라3', label: '굽힐 때 가늘어짐', grade: 'warn', pass: b.thin <= b.thinLimit + 0.001, value: Math.round(b.thin * 1e4) / 1e4, where, about, code: 'BEND_THIN', text: b.thinAngle ? `${d(b.thinAngle)}에서 ${pct(b.thin)} 가늘어져요 (도움 뼈가 있을 때의 이론값 ${pct(b.thinLimit)})` : '90도까지 굽히지 않는 관절' }),
     checkLine({ id: '라4', label: '삼각형이 늘고 눌림', grade: 'info', pass: true, value: Math.round(b.stretch * 100) / 100, where, about, text: `가장 많이 늘어난 곳 ${b.stretch.toFixed(2)}배, 가장 눌린 곳 ${b.squash.toFixed(2)}배 (기준 없음, 잰 값만)` }),
     checkLine({ id: '라9', label: '굽는 곳의 칸 수', grade: 'warn', pass: b.cells >= L.cells.value, value: b.cells, limits: L.cells, where, about, code: 'MESH_COARSE', text: `굽는 곳에 칸 ${b.cells}개 (임시 기준 ${L.cells.value}개 이상)` }),
   ];
-  if (kind !== 'ankle') lines.splice(3, 0, checkLine({ id: '라6', label: '스스로 겹침', grade: 'warn', ...(lost ? { pass: false, unjudged: lost } : { pass: b.overlapAt === null || b.overlapAt >= early.value }), value: b.overlapAt ?? undefined, limits: early, where, about, code: 'MESH_OVERLAP', text: lost ? '재지 못함' : b.overlapAt === null ? '쓰는 각도에서 겹치지 않아요' : `${b.overlapAt}도에서 겹치기 시작해요 (${kind === 'knee' ? '기준' : '임시 기준'} ${early.value}도)` }));
+  if (kind !== 'ankle') lines.splice(3, 0, checkLine({ id: '라6', label: '스스로 겹침', grade: 'warn', ...(lost ? { pass: false, unjudged: lost } : { pass: b.overlapAt === null || b.overlapAt >= early.value }), value: b.overlapAt ?? undefined, limits: early, where, about, code: lost ? 'RIG_DATA' : 'MESH_OVERLAP', text: lost ? '재지 못함' : b.overlapAt === null ? '쓰는 각도에서 겹치지 않아요' : `${b.overlapAt}도에서 겹치기 시작해요 (${kind === 'knee' ? '기준' : '임시 기준'} ${early.value}도)` }));
   return lines;
 }
 

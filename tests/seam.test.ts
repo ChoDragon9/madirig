@@ -69,7 +69,7 @@ test('다1 구멍: 부모 그림을 한 번만 만들고 각도마다 다시 재
 });
 
 /**
- * 창(관절 폭의 2.2배)을 다 덮는 부모에 관절에서 한쪽으로 뻗은 폭 30px 틈을 내고, 반지름 r인 둥근 자식을 관절에 얹는다. end가 창의 반(110px)보다 짧으면 막힌 구멍이다.
+ * 창(관절 폭의 2.2배)을 다 덮는 부모에 관절에서 한쪽으로 뻗은 폭 30px 틈을 내고, 반지름 r인 둥근 자식을 관절에 얹는다. end가 200px(시트의 끝)을 넘으면 정말 바깥으로 트인 틈이고, 창의 반(110px)보다 짧으면 막힌 구멍이다.
  * mouth를 주면 창 끝 가까이에서 틈이 그 1px 줄로 좁아진다. at은 관절을 재는 칸에서 조금씩 민 거리.
  */
 const slot = (dir: [number, number], end: number, o: { r?: number; mouth?: [number, number]; at?: number } = {}): { inp: ReturnType<typeof joint>['inp']; height: number } => {
@@ -77,11 +77,11 @@ const slot = (dir: [number, number], end: number, o: { r?: number; mouth?: [numb
   const gap = (x: number, y: number): boolean => { const t = x * dx + y * dy, s = x * Math.abs(dy) + y * Math.abs(dx); return t > 0 && t < end && (o.mouth && t >= 106 ? s >= o.mouth[0] && s < o.mouth[1] : Math.abs(s) < 15); };
   return { height: b.height, inp: { ...b.inp, parent: piece(400, 400, (x, y) => !gap(x - C, y - C)), child: piece(400, 400, (x, y) => (x - C) ** 2 + (y - C) ** 2 <= r * r), pick: { ...b.inp.pick, parent: at, child: at } } };
 };
-const WAYS: Array<[string, [number, number]]> = [['위', [0, -1]], ['아래', [0, 1]], ['왼쪽', [-1, 0]], ['오른쪽', [1, 0]]];
+const WAYS: Array<[string, [number, number]]> = [['위쪽', [0, -1]], ['아래쪽', [0, 1]], ['왼쪽', [-1, 0]], ['오른쪽', [1, 0]]];
 
 test('다1 구멍: 바깥으로 트인 틈은 위, 아래, 왼쪽, 오른쪽 어디로 트여도 구멍이 아니고, 같은 틈의 끝이 막혀 있으면 어느 쪽이든 구멍이라 불합격', () => {
   for (const [name, dir] of WAYS) {
-    const open = slot(dir, 190), shut = slot(dir, 100), gap = (s: typeof open): JointReport['items'][string] => inspectRigid(checkRigidJoint(s.inp), s.inp, s.height, [0], [0, 0]).items.gap;
+    const open = slot(dir, 210), shut = slot(dir, 100), gap = (s: typeof open): JointReport['items'][string] => inspectRigid(checkRigidJoint(s.inp), s.inp, s.height, [0], [0, 0]).items.gap;
     assert.equal(measureHoles(open.inp, [0], open.height).px, 0, `${name}으로 트인 틈`);
     assert.ok(gap(open).pass, `${name}: ${gap(open).text}`);
     const h = measureHoles(shut.inp, [0], shut.height);
@@ -93,14 +93,14 @@ test('다1 구멍: 바깥으로 트인 틈은 위, 아래, 왼쪽, 오른쪽 어
 test('다1 구멍: 트인 틈의 어귀가 재는 칸 하나만큼 좁아도 트인 것으로 본다. 틈의 맨 윗줄에 난 어귀도 같다', () => {
   // 왼쪽은 어귀가 틈의 맨 윗줄 한 칸일 때만 막힌 구멍으로 셌다. 칸이 어귀에 걸리는 자리는 관절을 조금씩 밀어 찾는다.
   for (const [name, dir] of WAYS) for (const mouth of [[-15, -14], [14, 15]] as Array<[number, number]>) for (const at of [0, 0.2, 0.4, 0.6]) {
-    const s = slot(dir, 190, { mouth, at });
+    const s = slot(dir, 210, { mouth, at });
     assert.equal(measureHoles(s.inp, [0], s.height).px, 0, `${name}, 어귀 ${mouth[0]}, 민 거리 ${at}`);
   }
 });
 
 test('다1 구멍: 바깥으로 트인 틈이라도 관절 원 안까지 파고들어 뒤가 비치면 어느 쪽이든 불합격', () => {
   for (const [name, dir] of WAYS) {
-    const s = slot(dir, 190, { r: 25 }), h = measureHoles(s.inp, [0], s.height);
+    const s = slot(dir, 210, { r: 25 }), h = measureHoles(s.inp, [0], s.height);
     assert.ok(h.px > 1, `${name}: ${h.px}`);
   }
 });
