@@ -216,7 +216,7 @@ static int coarse(int cl, int stride, const double *rots, int nr, const double *
       ax0 = max(ax0, floor((gx - Q->pinRadius) / f)); ax1 = min(ax1, ceil((gx + Q->pinRadius) / f));
       ay0 = max(ay0, floor((gy - Q->pinRadius) / f)); ay1 = min(ay1, ceil((gy + Q->pinRadius) / f));
     }
-    if (ax0 > ax1 || ay0 > ay1) continue;
+    if (!(ax0 <= ax1 && ay0 <= ay1)) continue; // 고정점을 모르면(NaN) 놓아 볼 자리도 없다.
     for (int ty = (int)ay0; ty <= (int)ay1; ty += stride) for (int tx = (int)ax0; tx <= (int)ax1; tx += stride) {
       const double limit = n >= KEEP ? worst : 1e9, c = tryAt(s, L, in, tx, ty, limit - pen[si]) + pen[si];
       if (n >= KEEP && c >= worst) continue;
