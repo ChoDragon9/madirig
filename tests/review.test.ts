@@ -493,6 +493,16 @@ test('고친 내용: 두 파일에 같은 이름의 테스트가 있어도 제 �
   assert.equal(stuck.code, 2); assert.deepEqual(stuck.block.map(b => [b.check, b.where]), [['고친 뒤에 끝나지 않는 테스트', 'tests/grade.test.ts']]);
 });
 
+test('고친 내용: 고치기 전 코드가 끝나지 않아 떨어진 테스트는 멈추던 버그를 고쳤다는 증명이다', async () => {
+  const wait = (body: string): Files => ({ 'src/core/wait.ts': `export async function wait(): Promise<number> {\n  ${body}\n  return 1;\n}\n` });
+  const proof = (more: string): Files => ({ 'tests/wait.test.ts': `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { wait } from '../src/core/wait.js';\ntest('기다리지 않는다', ${more}async () => { assert.equal(await wait(), 1); });\n` });
+  // 끝나지 않는 약속은 프로세스가 할 일이 없어 스스로 끝나고, 오래 멈춘 것은 테스트의 제 한도에 걸린다.
+  for (const [stuck, more] of [['await new Promise(() => {});', ''], ['await new Promise(done => { setTimeout(done, 3000); });', '{ timeout: 500 }, ']]) {
+    const r = await change(wait(stuck), { ...wait('await Promise.resolve();'), ...proof(more) }, ['against'], 60_000);
+    assert.deepEqual(r.proof.map(p => p.before), ['fails'], more); assert.equal(r.code, 0, said(r.block).join());
+  }
+});
+
 test('고친 내용: 받는 값의 기본값만 바꾼 함수도 증명하는 테스트가 부르지 않으면 적는다', async () => {
   const before = { 'src/core/many.ts': 'export function many(n: number, min = 7): boolean {\n  return n > min;\n}\n' }, after = { 'src/core/many.ts': before['src/core/many.ts'].replace('min = 7', 'min = 3') }, fix = { ...swap('src/core/grade.ts', '> 10', '> 20') };
   const proof = swap('tests/grade.test.ts', 'grade(0)', 'grade(15)')['tests/grade.test.ts'] as string;
