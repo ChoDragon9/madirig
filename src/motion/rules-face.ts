@@ -23,6 +23,7 @@ export const FACE_RULES = {
 const BLINK = '디즈니 연구소, Modeling and Animating Eye Blinks', RHUBARB = 'Rhubarb Lip Sync 설명서 (github.com/DanielSWolf/rhubarb-lip-sync)', ITU = 'ITU-R BT.1359-1의 허용 범위. 실사 방송 전체가 밀렸을 때의 값을 옮김';
 export const FACE_LIMITS = {
   eyeLeft: { rule: '표2', value: 1, unit: 'px', about: '감은 눈 둘레에 남은 뜬 눈의 두께 (경고만 낸다)', basis: '숨겨야 한다는 방식만 Live2D 안내서에서 따옴' },
+  eyeLike: { rule: '표2', value: 0.5, unit: '배', about: '뜬 눈이 있던 자리에서 감은 뒤에도 살색보다 뜬 눈의 색에 가까운 몫. 넘으면 묻기만 한다', basis: '절반이 넘으면 감은 눈보다 뜬 눈에 가깝다고 본 값' },
   pupilOut: { rule: '표3', value: 1, unit: 'px', about: '눈동자가 흰자와 눈 선 밖으로 나간 거리', basis: '흰자 모양으로 눈동자를 자르는 방식만 Live2D 안내서에서 따옴' },
   blinkLong: { rule: '표4', value: 0.367, unit: '초', about: '깜빡임 한 번의 길이. 이만큼 길면 알림', source: `${BLINK}: 30fps에서 7, 9프레임(233, 300ms)이 가장 자연스럽고 11프레임(367ms)부터 뚜렷이 낮아짐` },
   closeOpen: { rule: '표5', value: 1, unit: '배', about: '뜨는 시간에 견준 감는 시간', source: `${BLINK}: 빨리 감고 천천히 뜨는 쪽이 자연스러움. 반대로 권하는 실무 글도 있어 알림만` },

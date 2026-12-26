@@ -2,6 +2,7 @@
 import { RigClip } from '../player/clip.js';
 import { beyond, Box, CELLS, colorGap, ends, faceModel, FaceModel, FaceRole, faceSpans, Grid, gridOver, Layer, openings, paint, shiftOf, shownLayers, Span, stack, thickness } from './face-parts.js';
 import { FACES } from './library.js';
+import { pct } from './lines.js';
 import type { Lines } from './lines.js';
 import type { CheckContext, Probe } from './probe.js';
 import { MOTION_LIMITS as L, RuleId } from './rules.js';
@@ -13,6 +14,8 @@ const once = <T>(m: FaceModel, key: string, make: () => T): T => { let c = kept.
 const letter = (face: string): string => MOUTH.exec(face)?.[1] ?? '';
 const shut = (l: string): boolean => l === '' || l === 'A' || l === 'X';
 const ms = (s: number): string => `${Math.round(s * 1000)}ms`;
+/** 색 차이가 이보다 작으면 같은 그림의 색이 조금 달라진 것으로 본다 (임시). 이 값만으로 떨어뜨리지 않는다. */
+const SAME = 40;
 const called = (f: string): string => f || '기본 얼굴';
 
 export function checkFace(cx: CheckContext, p: Probe, out: Lines): void {
@@ -42,15 +45,19 @@ const at = (clip: RigClip, face: string): string => { const q = clip.face?.find(
 function checkClosed(m: FaceModel, shown: string[], out: Lines): void {
   if (!shown.includes('blink')) { out.note('표2', m.faces.has('blink') ? '재지 않음: 눈을 감지 않는 동작' : '재지 않음: 감은 눈(blink) 그림이 없음'); return; }
   const r = once(m, 'closed', () => closedEyes(m));
-  if (r.skip) out.note('표2', `재지 않음: ${r.skip}`); else if (r.wrong) out.put('표2', false, 'error', 1, r.wrong, [], 'blink');
+  if (r.skip) out.note('표2', `재지 않음: ${r.skip}`); else if (r.wrong) out.put('표2', false, 'error', 1, r.wrong, [], 'blink'); else if (r.near) out.put('표2', false, 'ask', 1, r.near, [], 'blink');
+  // 남은 두께는 뜬 눈 파츠만 세므로, 갈아 끼운 그림이 색만 바꾼 뜬 눈인지는 따로 묻는다. 출처가 없는 기준이라 떨어뜨리지 않는다.
+  else if (r.left! <= L.eyeLeft.value && r.like! > L.eyeLike.value) out.put('표2', false, 'ask', r.like!, `감은 눈 그림에서 뜬 눈이 있던 자리의 ${pct(r.like!, 0)}가 살색보다 뜬 눈의 색에 가까움. 눈이 정말 감겼는지 그림을 보고 답해 주세요`, ['eyeLike'], `blink ${r.likeAt}`);
   else out.put('표2', r.left! <= L.eyeLeft.value, 'warn', r.left!, `감은 눈 둘레에 뜬 눈이 ${r.left!.toFixed(1)}px 두께로 남음`, ['eyeLeft'], r.left! > L.eyeLeft.value ? `blink ${r.where}` : '');
 }
-function closedEyes(m: FaceModel): { skip?: string; wrong?: string; left?: number; where?: string } {
+function closedEyes(m: FaceModel): { skip?: string; wrong?: string; near?: string; left?: number; where?: string; /** 뜬 눈이 있던 칸 가운데 감은 뒤에도 살색보다 뜬 눈의 색에 가까운 몫 (눈마다 재어 큰 쪽). */ like?: number; likeAt?: string } {
   const closed = shownLayers(m, 'blink'), open = base(m, 'eye', 'white', 'pupil');
   if (!open.length) {
     // 머리를 통째로 그린 표정: 눈이 어디인지 모르므로, 뜬 얼굴과 똑같은 그림인지만 본다.
     const a = base(m, 'head')[0], b = closed.find(l => l.role === 'head' && l.face); if (!a || !b) return { skip: '눈을 따로 나눈 파츠(eye_open)가 없음' };
-    const g = gridOver([a.box!, b.box!], m.px), p = paint(a, g), q = paint(b, g); return p.every((c, i) => (c < 0) === (q[i] < 0) && (c < 0 || colorGap(c, q[i]) < 1)) ? { wrong: '감은 눈(blink) 그림이 기본 머리 그림과 똑같아 눈이 뜬 채임' } : { skip: '눈이 머리 그림에 함께 그려져 있어 남은 눈알을 가를 수 없음' };
+    const g = gridOver([a.box!, b.box!], m.px), p = paint(a, g), q = paint(b, g), alike = (gap: number): boolean => p.every((c, i) => (c < 0) === (q[i] < 0) && (c < 0 || colorGap(c, q[i]) < gap));
+    if (alike(1)) return { wrong: '감은 눈(blink) 그림이 기본 머리 그림과 똑같아 눈이 뜬 채임' };
+    return alike(SAME) ? { near: '감은 눈(blink) 그림이 기본 머리 그림과 색만 조금 다름. 눈이 정말 감겼는지 그림을 보고 답해 주세요' } : { skip: '눈이 머리 그림에 함께 그려져 있어 남은 눈알을 가를 수 없음' };
   }
   const lids = closed.filter(l => l.face === 'blink' && ['eye', 'white', 'pupil'].includes(l.role)), on = closed.filter(l => !l.face && open.includes(l)), g = gridOver(open.map(l => l.box!), m.px, 6), was = open.map(l => paint(l, g));
   const same = lids.find(l => { const o = open.find(q => q.slot === l.slot); if (!o) return false; const a = paint(l, g), b = was[open.indexOf(o)]; return a.every((c, i) => (c < 0) === (b[i] < 0) && (c < 0 || colorGap(c, b[i]) < 1)); });
@@ -60,12 +67,15 @@ function closedEyes(m: FaceModel): { skip?: string; wrong?: string; left?: numbe
   if (lit.length) return { wrong: `눈을 감은 동안에도 뜬 눈 그림이 켜져 있음: ${lit.map(l => l.name).join(', ')}` };
   // 눈 둘레의 살색. 뜬 눈 그림에 든 눈꺼풀의 살색은 남은 눈알로 세지 않는다.
   const all = stack(shownLayers(m, ''), g), now = stack(closed, g), eye = new Uint8Array(g.w * g.h); was.forEach(c => c.forEach((v, i) => { if (v >= 0) eye[i] = 1; }));
-  let best = { left: 0, where: '' };
+  let best = { left: 0, where: '', like: 0, likeAt: '' };
   for (const side of [...new Set(open.map(l => l.side))]) {
     const mine = new Uint8Array(g.w * g.h); open.forEach((l, k) => { if (l.side === side) was[k].forEach((v, i) => { if (v >= 0) mine[i] = 1; }); });
-    const skin = around(g, mine, eye, all.color), left = new Uint8Array(g.w * g.h);
-    for (let i = 0; i < left.length; i++) if (mine[i] && now.top[i] >= 0 && !lids.includes(closed[now.top[i]]) && colorGap(all.color[i], skin) > 60 && colorGap(now.color[i], all.color[i]) < 40) left[i] = 1;
-    const t = thickness(g, left); if (t > best.left) best = { left: t, where: side ? `${side.slice(1)} 눈` : '눈' };
+    const skin = around(g, mine, eye, all.color), left = new Uint8Array(g.w * g.h), name = side ? `${side.slice(1)} 눈` : '눈'; let ball = 0, still = 0;
+    for (let i = 0; i < left.length; i++) {
+      if (!mine[i] || colorGap(all.color[i], skin) <= 60) continue; ball++; if (now.top[i] < 0) continue;
+      const gap = colorGap(now.color[i], all.color[i]); if (gap < colorGap(now.color[i], skin)) still++; if (gap < SAME && !lids.includes(closed[now.top[i]])) left[i] = 1;
+    }
+    const t = thickness(g, left), like = ball ? still / ball : 0; if (t > best.left) best = { ...best, left: t, where: name }; if (like > best.like) best = { ...best, like, likeAt: name };
   }
   return best;
 }
@@ -176,6 +186,9 @@ function checkVoice(cx: CheckContext, m: FaceModel, clip: RigClip, spans: Span[]
     else {
       const d = pairs.map(([i, j]) => (b[j].f - a[i].f) / clip.fps).sort((x, y) => x - y), mid = (d[(d.length - 1) >> 1] + d[d.length >> 1]) / 2, late = mid > 0, off = Math.abs(mid) > L[late ? 'soundFirst' : 'mouthFirst'].value + 1e-6;
       out.put('표11', !off, 'warn', Math.abs(mid), `${Math.abs(mid) < 5e-4 ? '소리와 입이 함께 나옴' : `${late ? '소리가 입보다' : '입이 소리보다'} ${ms(Math.abs(mid))} 먼저 나옴`} (짝지은 ${pairs.length}곳의 가운데 값, 소리는 모두 ${a.length}곳)`, off ? [late ? 'soundFirst' : 'mouthFirst'] : ['soundFirst', 'mouthFirst'], off ? '대사 전체' : '');
+      // 가운데 값은 절반까지 어긋나도 그대로다. 출처의 값은 방송 전체가 밀렸을 때의 것이라, 소리 하나하나가 넘은 것은 떨어뜨리지 않고 묻는다.
+      const over = pairs.map(([i, j]) => ({ q: a[i], v: (b[j].f - a[i].f) / clip.fps })).filter(q => Math.abs(q.v) > L[q.v > 0 ? 'soundFirst' : 'mouthFirst'].value + 1e-6);
+      if (!off && over.length) { const w = over.reduce((x, y) => (Math.abs(y.v) > Math.abs(x.v) ? y : x)); out.put('표11', false, 'ask', Math.abs(w.v), `가운데 값은 맞지만 짝지은 ${pairs.length}곳 가운데 ${over.length}곳이 따로 어긋남. 가장 큰 곳은 ${w.v > 0 ? '소리가 입보다' : '입이 소리보다'} ${ms(Math.abs(w.v))} 먼저 나옴. 그 대목에서 입이 소리와 맞는지 보고 답해 주세요`, ['soundFirst', 'mouthFirst'], `${w.q.s} ${w.q.f}프레임`); }
     }
   }
   if (none || !talk) { out.note('표12', none || '재지 않음: 입 모양을 바꾸지 않는 동작'); return; }
