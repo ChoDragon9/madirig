@@ -1,7 +1,7 @@
 // 있어야 할 부위가 하나씩 있는지 세는 검사 (검사 기준표 가4). 값만 넣어 시험한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roster, REQUIRED_PARTS, NamedPart, Role, nameParts, extraParts, EXTRA_LIKE } from '../src/core/naming.js';
+import { roster, REQUIRED_PARTS, NamedPart, Role, nameParts, extraParts, hiddenHands, applyNameAnswers, EXTRA_LIKE } from '../src/core/naming.js';
 import { rosterItems, anatomyGate, anatomyLines, gateLookId } from '../src/core/anatomy.js';
 import type { PartFeatures } from '../src/core/measure.js';
 import { judge } from '../src/core/verdict.js';
@@ -148,4 +148,42 @@ test('가4 더 있는 부위: 이름 없는 조각이 이미 찾은 팔, 다리,
   for (const code of ['PART_EXTRA_UNSURE', 'PART_EXTRA']) { const d = explain(code); assert.ok(d && d.title && d.meaning && d.fix, code); }
   // 닮은 조각이 없으면 항목도 없다 (보통의 시트).
   assert.ok(!anatomyGate([], [], [], undefined, { extras: [] }).items.some(i => i.check === 'extra_part'));
+});
+
+test('나1 이름을 바꾼 손: 도구나 모델이 손으로 본 조각, 손 자리가 비었을 때 손만 한 조각은 손이 아닌 이름으로 지나가지 못한다. 진짜 소품은 묻지 않는다', () => {
+  const feat = (id: number, area: number, slender: number): PartFeatures => ({ id, area, slender } as unknown as PartFeatures);
+  const body = [part(1, 'head'), part(2, 'torso'), part(3, 'arm_R'), part(4, 'arm_L'), part(7, 'leg_R'), part(8, 'leg_L')];
+  const feats = [feat(1, 33000, 1), feat(2, 50000, 1.5), feat(3, 10000, 4), feat(4, 10000, 4), feat(5, 5900, 1.5), feat(6, 5900, 1.5), feat(7, 23000, 4), feat(8, 23000, 4), feat(11, 7000, 26), feat(12, 9000, 1.2), feat(13, 5000, 1.2)];
+  const raw = [...body, part(5, 'hand_R'), part(6, 'hand_L'), part(11, 'prop_11'), part(12, 'prop_12'), part(13, 'prop_13')];
+  const none = new Set<number>(), both = new Set([5, 6]);
+  const names = (o: Record<string, string>): NamedPart[] => applyNameAnswers({ parts: raw, missing: [], minConfidence: 1 }, o).parts;
+  const got = (o: Record<string, string>, checked = none, seen = none, r = raw): string[] => hiddenHands(feats, names(o), r, checked, seen).map(h => `${h.id}:${h.name}:${h.why}`);
+  // 맞는 예: 도구가 읽은 손이 손 이름 그대로다. 이름을 붙인 소품은 묻지 않는다.
+  assert.deepEqual(got({ '11': 'staff', '12': 'hat', '13': 'pouch' }), []);
+  // 틀린 예: 어떤 이름으로 바꿔도 잡는다 (소품, 머리카락, 다른 몸 부위, 잘못 쓴 손 이름).
+  for (const n of ['glove', 'hair_front', 'arm_L', 'hand_r']) assert.ok(got({ '6': n }).includes(`6:${n}:read`), n);
+  // 틀린 예: 진짜 손을 소품으로 돌리고, 좌우 구별이 없는 다른 조각을 손이라고 불러 자리를 채웠다.
+  assert.deepEqual(got({ '5': 'glove_a', '6': 'glove_b', '12': 'hand_R', '13': 'hand_L' }), ['5:glove_a:read', '6:glove_b:read']);
+  // 도구가 손으로 읽지 못한 손(장갑)도, 모델이 알아보거나 손 자리가 비었으면 잡는다. 길쭉한 막대와 큰 모자는 묻지 않는다.
+  assert.deepEqual(got({ '13': 'mitten' }, none, new Set([13])), ['13:mitten:model']);
+  const gloved = raw.map(p => (p.role === 'hand' ? part(p.id, `prop_${p.id}`) : p));
+  const g = applyNameAnswers({ parts: gloved, missing: [], minConfidence: 1 }, { '5': 'mitten_a', '6': 'mitten_b', '11': 'staff', '12': 'hat' }).parts.filter(p => p.id !== 13);
+  assert.deepEqual(hiddenHands(feats, g, gloved, none, none).map(h => `${h.id}:${h.why}`), ['5:size', '6:size']);
+  // 넓이의 경계는 작은 쪽 팔의 0.75배 (nameParts가 손을 고르는 값과 같다). 길쭉함은 3.5 미만.
+  const only = (f: PartFeatures): number => hiddenHands([...feats.filter(x => x.id < 5), f], [...body, part(13, 'x')], [...body, part(13, 'prop_13')], none, none).length;
+  assert.deepEqual([only(feat(13, 7500, 3.4)), only(feat(13, 7501, 3.4)), only(feat(13, 7500, 3.5))], [1, 0, 0]);
+  // 두 손 자리가 모두 좌우를 확인하는 손이면, 남는 조각은 손처럼 보여도 묻지 않는다 (잘못 읽은 이름을 고친 것).
+  assert.deepEqual(got({ '13': 'pouch' }, both, new Set([13])), []);
+
+  // 사전 검수: 답이 없으면 묻고, 사용자가 손이라고 하면 막고, 아니라고 하면 지나간다. 답 파일의 checks로는 지나가지 못한다.
+  const hidden = [{ id: 6, name: 'glove', why: 'read' as const }];
+  const gate = (human?: Record<string, 'right' | 'left' | 'none'>, checks?: Record<string, string>) => { const r = anatomyGate([], [], [], checks, { hiddenHands: hidden, human }); return [r.verdict, r.items[0].code]; };
+  assert.deepEqual(gate(), ['unknown', 'HAND_RENAMED']);
+  assert.deepEqual(gate(undefined, { hand_6_is: 'none', hand_6_by: 'human', '6': 'none' }), ['unknown', 'HAND_RENAMED']);
+  assert.deepEqual(gate({ 6: 'left' }), ['fail', 'HAND_MISNAMED']);
+  assert.deepEqual(gate({ 6: 'none' }), ['pass', undefined]);
+  // 같이 쓰는 손: 좌우가 있으면(윤곽을 재지 못한 것도) 모델이 맞는 쪽이라고 해도 불합격.
+  const shared = anatomyGate([{ name: 'hand_R', id: 5, side: 'R', sharedAs: 'hand_L', model: { side: 'right', score: 0.45, presence: 0.95, why: '' } }], [], [], undefined);
+  assert.deepEqual([shared.verdict, shared.items.find(i => i.verdict === 'fail')!.part, shared.items.find(i => i.verdict === 'fail')!.code], ['fail', 'hand_L', 'HAND_SHARED_TWO_SIDES']);
+  for (const code of ['HAND_RENAMED', 'HAND_MISNAMED', 'HAND_SHARED_TWO_SIDES']) { const d = explain(code); assert.ok(d && d.title && d.meaning && d.fix, code); }
 });

@@ -87,6 +87,49 @@ export function extraParts(feats: PartFeatures[], parts: NamedPart[]): ExtraPart
   return out;
 }
 
+/**
+ * 손 조각일 수 있는데 손이 아닌 이름이 붙은 조각. why는 의심한 까닭:
+ * read 도구가 처음에 손으로 읽음, model 손 인식 모델이 손으로 알아봄, size 손만 한 크기인데 손 자리가 확인되지 않음, human 사용자가 손이라고 함.
+ */
+export interface HiddenHand { id: number; name: string; why: 'read' | 'model' | 'size' | 'human' }
+
+/**
+ * 이름을 바꿔 손 검사를 빠져나간 손을 찾는다. 이름과 "손이 없다"는 말은 답 파일(또는 파일 이름)에서 오므로, 그것만 믿고 손 검사를 건너뛰지 않는다.
+ * raw는 답을 덮어쓰기 전에 도구가 읽은 이름이다. 여기서는 물을지만 정하고, 손이 아니라는 확인은 사용자가 --human-hand <번호>=none으로 한다.
+ * - checked: 좌우를 모델이나 사용자가 확인해야만 지나가는 손 조각. 두 손 자리가 모두 이런 조각이면 숨길 까닭이 없어 묻지 않는다 (남는 조각은 진짜 소품이거나 쓰지 않는 손이다).
+ * - seen: 손 인식 모델이 손으로 알아본 조각.
+ * 손 자리가 비었거나(없다고 적음, 반대쪽 것을 같이 씀) 도구도 모델도 손으로 읽지 않은 조각이 채우고 있으면, 장갑 낀 손처럼 살색이 아닌 손일 수 있어 손만 한 소품도 묻는다.
+ */
+export function hiddenHands(feats: PartFeatures[], parts: NamedPart[], raw: NamedPart[], checked: Set<number>, seen: Set<number>): HiddenHand[] {
+  const slots = ['hand_R', 'hand_L'].map(n => parts.find(p => p.name === n)?.id);
+  const filled = (ok: (id: number) => boolean): boolean => slots.every(id => id !== undefined && ok(id));
+  if (filled(id => checked.has(id))) return [];
+  const read = new Set(raw.filter(p => p.role === 'hand').map(p => p.id));
+  const bySize = !filled(id => checked.has(id) || read.has(id) || seen.has(id));
+  const limit = Math.max(handAreaLimit(feats, raw), handAreaLimit(feats, parts));
+  const out: HiddenHand[] = [];
+  for (const p of parts) {
+    if (p.role === 'hand') continue;
+    const f = feats.find(q => q.id === p.id), loose = mayHideHand(p);
+    if (read.has(p.id)) out.push({ id: p.id, name: p.name, why: 'read' });
+    else if (loose && seen.has(p.id)) out.push({ id: p.id, name: p.name, why: 'model' });
+    else if (loose && bySize && f && f.area <= limit && f.slender < HAND_SLENDER) out.push({ id: p.id, name: p.name, why: 'size' });
+  }
+  return out;
+}
+/** 손을 숨길 수 있는 이름: 소품과 머리카락은 없어도 되는 것이라 아무 조각에나 붙일 수 있다. 다른 몸 부위는 저마다 제 검사가 있다. */
+export const mayHideHand = (p: NamedPart): boolean => p.role === 'prop' || ((p.role === 'hair_front' || p.role === 'hair_back') && p.why === ANSWERED);
+/** 손으로 치는 넓이의 윗값: 작은 쪽 팔의 0.75배, 팔이 없으면 몸통의 0.2배에서 (nameParts가 손을 고르는 값과 같다. 출처 없는 임시 값). */
+function handAreaLimit(feats: PartFeatures[], parts: NamedPart[]): number {
+  const areas = (role: Role): number[] => parts.filter(p => p.role === role).map(p => feats.find(f => f.id === p.id)?.area ?? 0);
+  const arms = areas('arm');
+  return (arms.length ? Math.min(...arms) : (areas('torso')[0] ?? 0) * 0.2) * HAND_AREA;
+}
+/** 손의 넓이가 팔 넓이의 몇 배까지인지. 출처 없는 임시 값. */
+const HAND_AREA = 0.75;
+/** 답 파일이나 파일 이름으로 붙인 이름의 까닭. */
+const ANSWERED = '답 파일에서 지정';
+
 /** 손으로 치는 길쭉함(긴 쪽 ÷ 폭)의 윗값. 출처 없는 임시 값이고, 파츠 이름을 어림하는 데만 쓴다. */
 export const HAND_SLENDER = 3.5;
 
@@ -157,7 +200,7 @@ export function nameParts(feats: PartFeatures[]): NamingResult {
 
   // 손: 작고 살색이 많은 것. 손가락을 편 손은 손목 그루터기까지 재면 길쭉해서 (가히리 bonui의 손 2.86), 팔다리를 먼저 고른 뒤라 넉넉히 받는다.
   const armArea = armPair ? Math.min(armPair.a.area, armPair.b.area) : (torso?.area ?? 0) * 0.2;
-  const hands = free().filter(f => f.area <= armArea * 0.75 && f.skin >= 0.3 && f.slender < HAND_SLENDER).sort((a, b) => b.skin * b.area - a.skin * a.area).slice(0, 2)
+  const hands = free().filter(f => f.area <= armArea * HAND_AREA && f.skin >= 0.3 && f.slender < HAND_SLENDER).sort((a, b) => b.skin * b.area - a.skin * a.area).slice(0, 2)
     .sort((a, b) => a.cx - b.cx);
   if (hands.length === 2) {
     put(hands[0], 'hand', 0.8, '작고 살색이 많은 파츠, 시트에서 왼쪽이라 앞쪽(R)으로 봄', 'R');
@@ -200,8 +243,9 @@ const faceAndHands = (r: NamingResult): number => r.parts.filter(p => p.role ===
  * 살색을 고르면서 파츠를 재고 이름을 붙인다. 먼저 고른 색으로 머리와 두 손을 다 찾으면 그대로 쓰고, 못 찾으면 다른 후보 색 가운데 더 많이 찾는 것을 쓴다
  * (살이 창백하면 붉은 기가 있는 가죽옷이 먼저 골라진다). 답 파일이 머리를 가리켰으면 그 파츠가 살색으로 보이는 색을 먼저 친다:
  * 이름을 답으로 받아 리깅까지 가도 살색이 옷 색이면 손목 검사가 살을 옷으로 보고 지나친다.
+ * raw는 답을 덮어쓰기 전의 이름이다 (손을 다른 이름으로 바꿨는지 볼 때 쓴다).
  */
-export function readParts(pieces: PartPiece[], hints: Record<string, string> = {}): { skin: Lab | null; feats: PartFeatures[]; names: NamingResult } {
+export function readParts(pieces: PartPiece[], hints: Record<string, string> = {}): { skin: Lab | null; feats: PartFeatures[]; names: NamingResult; raw: NamingResult } {
   const headId = Number(Object.keys(hints).find(k => String(hints[k]).trim() === 'head') ?? NaN);
   const read = (skin: Lab | null) => {
     const feats = pieces.map(p => measurePart(p, skin)), names = nameParts(feats);
@@ -216,7 +260,7 @@ export function readParts(pieces: PartPiece[], hints: Record<string, string> = {
     const next = read(c);
     if (next.face > best.face || (next.face === best.face && next.found > best.found)) best = next;
   }
-  return { skin: best.skin, feats: best.feats, names: Object.keys(hints).length ? applyNameAnswers(best.names, hints) : best.names };
+  return { skin: best.skin, feats: best.feats, names: Object.keys(hints).length ? applyNameAnswers(best.names, hints) : best.names, raw: best.names };
 }
 
 function torsoScore(f: PartFeatures): number {
@@ -235,7 +279,7 @@ export function applyNameAnswers(result: NamingResult, answers: Record<string, s
     if (m) { p.role = m[1] as Role; p.side = m[2] as 'R' | 'L'; }
     else if (name === 'head' || name === 'torso' || name === 'hair_front' || name === 'hair_back') { p.role = name; p.side = undefined; }
     else { p.role = 'prop'; p.side = undefined; }
-    p.name = name; p.confidence = 1; p.why = '답 파일에서 지정';
+    p.name = name; p.confidence = 1; p.why = ANSWERED;
   }
   // 답으로 이름을 뺏긴 파츠는 소품으로 내린다.
   const seen = new Map<string, number>();

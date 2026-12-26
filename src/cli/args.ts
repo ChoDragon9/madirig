@@ -1,5 +1,6 @@
 // 명령줄 인자를 읽는다. 외부 라이브러리 없이.
 import { nearName } from '../motion/setup.js';
+import type { HumanHand } from '../core/anatomy.js';
 
 export interface Args {
   command: string;
@@ -43,15 +44,15 @@ export function need(options: Args['options'], key: string): number | undefined 
   if (!Number.isFinite(n)) throw new Error(`--${key}에는 숫자를 주세요${typeof v === 'string' ? ` (받은 값: ${v})` : ''}.`);
   return n;
 }
-/** --human-hand 8=left,9=right: 사용자가 직접 보고 확인한 손. 파츠 번호 → 그려진 손의 쪽. 잘못 쓰면 넘겨짚지 않고 알려 준다. */
-export function humanHands(options: Args['options']): Record<string, 'right' | 'left'> | undefined {
+/** --human-hand 8=left,9=right,11=none: 사용자가 직접 보고 확인한 손. 파츠 번호 → 그려진 손의 쪽, 손이 아니면 none. 잘못 쓰면 넘겨짚지 않고 알려 준다. */
+export function humanHands(options: Args['options']): Record<string, HumanHand> | undefined {
   const v = options['human-hand']; if (v === undefined) return undefined;
-  const got: Record<string, 'right' | 'left'> = {};
+  const got: Record<string, HumanHand> = {};
   for (const one of (typeof v === 'string' ? v : '').split(',')) {
-    const m = /^\s*(\d+)\s*=\s*(right|left)\s*$/.exec(one);
-    if (!m) throw new Error(`--human-hand에는 <파츠 번호>=right나 <파츠 번호>=left를 주세요. 예: --human-hand 8=left,9=right${typeof v === 'string' ? ` (받은 값: ${v})` : ''}.`);
-    const id = String(Number(m[1])), side = m[2] as 'right' | 'left';
-    if (got[id] && got[id] !== side) throw new Error(`--human-hand에 ${id}번 손을 right와 left로 두 번 적었어요. 하나만 남겨 주세요.`);
+    const m = /^\s*(\d+)\s*=\s*(right|left|none)\s*$/.exec(one);
+    if (!m) throw new Error(`--human-hand에는 <파츠 번호>=right나 <파츠 번호>=left, 손이 아닌 조각이면 <파츠 번호>=none을 주세요. 예: --human-hand 8=left,9=right${typeof v === 'string' ? ` (받은 값: ${v})` : ''}.`);
+    const id = String(Number(m[1])), side = m[2] as HumanHand;
+    if (got[id] && got[id] !== side) throw new Error(`--human-hand에 ${id}번 손을 ${got[id]}와 ${side}로 두 번 적었어요. 하나만 남겨 주세요.`);
     got[id] = side;
   }
   return got;

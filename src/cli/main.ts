@@ -33,13 +33,14 @@ export function log(msg: string): void {
 
 const HELP = `madirig <명령> [옵션]
 
-  run <파츠 이미지|폴더> --ref 기준그림 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--human-hand 번호=right|left,...]
+  run <파츠 이미지|폴더> --ref 기준그림 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--human-hand 번호=right|left|none,...]
       분리 → 이름 → 사전 검수 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 수정 가이드까지 한 번에
       기준 그림(조립된 전신 그림)은 꼭 있어야 한다. <이름>_ref.png가 입력 옆에 있으면 --ref 없이도 자동으로 쓴다
       리깅 전에 손 좌우(손 인식 모델), 팔꿈치 방향, 팔의 위아래, 발끝 방향, 보는 쪽, 파츠의 좌우(기준 그림과 견줌)를
       검수하고 정상이 아니면 리깅하지 않는다. 소품을 붙일 곳을 가리지 못하면 어림으로 붙이지 않고 묻는다
       --no-vision을 주면 손 인식 모델을 쓰지 않는다. 그러면 좌우가 있는 손은 모두 --human-hand가 있어야 리깅한다
-      --human-hand는 모델이 가리지 못한 손을 사용자가 debug/hands.webp로 직접 보고 확인한 쪽이다 (예: --human-hand 8=left,9=right)
+      --human-hand는 모델이 가리지 못한 손을 사용자가 debug/hands.webp로 직접 보고 확인한 쪽이다 (예: --human-hand 8=left,9=right). 손처럼 보이는데
+      손이 아닌 이름이 붙은 조각은 사용자가 손이 아니라고 확인하면 none (예: --human-hand 11=none)
       답 파일(--answers)에 적은 손 좌우만으로는 통과하지 않는다. 비서는 사용자가 정해 준 쪽만 이 옵션에 옮긴다
   animate <파츠 이미지|run 결과 폴더|rig.json> [--style 묶음] [--setup 설정.json] [--motions 파일,...] [--only 동작,...] [--out 폴더] [--height 640] [--candidate 1]
       리그에 동작을 입히고 검사해서 게임에 넣는 폴더(game/)와 확인용 페이지(demo.html)를 만든다. 이미지를 주면 run부터 한다

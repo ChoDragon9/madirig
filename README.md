@@ -99,7 +99,7 @@ node bin/madirig.js run <파츠 이미지> --ref <조립된 전신 그림> --out
 node bin/madirig.js run <파츠 이미지> --ref <전신 그림> --answers answers.json --human-hand 8=left,9=right
 ```
 
-번호는 `debug/hands.webp`에 적힌 파츠 번호, `right`와 `left`는 그려진 손의 쪽이에요. 시트를 바꾸면 다시 보고 줘야 해요. `--no-vision`을 주면 모델을 쓰지 않아서, 좌우가 있는 손은 모두 이 확인이 있어야 해요. 모델은 손목 방향을 두 가지로 넣어 보고, 판정이 서로 갈리면 정하지 않아요.
+번호는 `debug/hands.webp`에 적힌 파츠 번호, `right`와 `left`는 그려진 손의 쪽이에요. 손처럼 보이는 조각에 손이 아닌 이름이 붙어 있으면(`HAND_RENAMED`) 멈추고, 사용자가 보고 손이 아니라고 하면 `11=none`처럼 줘요. 좌우가 있는 손 한 장을 `same_as`로 두 팔에 같이 쓸 수는 없어요 (`HAND_SHARED_TWO_SIDES`). 시트를 바꾸면 다시 보고 줘야 해요. `--no-vision`을 주면 모델을 쓰지 않아서, 좌우가 있는 손은 모두 이 확인이 있어야 해요. 모델은 손목 방향을 두 가지로 넣어 보고, 판정이 서로 갈리면 정하지 않아요.
 
 손 그림 한 장만 가려 볼 수도 있어요.
 

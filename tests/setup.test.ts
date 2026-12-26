@@ -54,7 +54,8 @@ test('animate와 motion: 모르는 옵션, 숫자가 아닌 값, 폴더를 벗�
 test('--human-hand: 번호와 쪽을 읽고, 잘못 쓰면 넘겨짚지 않는다', async () => {
   const got = (...v: string[]): unknown => humanHands(parseArgs(['run', 'a.png', ...v]).options);
   assert.deepEqual(got('--human-hand', '8=left,9=right'), { 8: 'left', 9: 'right' }); assert.deepEqual(got('--human-hand=8=left'), { 8: 'left' }); assert.equal(got(), undefined);
-  for (const bad of ['8', '8=rigth', 'hand_R=right', '8=left,', '8:left']) assert.throws(() => got('--human-hand', bad), /--human-hand에는/, bad);
+  assert.deepEqual(got('--human-hand', '8=left,11=none'), { 8: 'left', 11: 'none' }); assert.throws(() => got('--human-hand', '8=left,8=none'), /두 번/);
+  for (const bad of ['8', '8=no', '8=rigth', 'hand_R=right', '8=left,', '8:left']) assert.throws(() => got('--human-hand', bad), /--human-hand에는/, bad);
   assert.throws(() => got('--human-hand'), /--human-hand에는/); assert.throws(() => got('--human-hand', '8=left,8=right'), /두 번/);
   for (const c of ['run', 'animate']) { const q = await cli(c, 'a.png', '--human-hand', '8=up'); assert.equal(q.code, 1); assert.match(String(q.json.error), /--human-hand에는/, c); }
 });

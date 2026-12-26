@@ -1,7 +1,8 @@
 // run 명령: 리깅하기 전의 해부학 검수와 있어야 할 부위.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LOOKS_OK } from './helpers/looks.js';
 import { EXIT } from '../src/cli/main.js';
@@ -282,4 +283,75 @@ test('눈으로 본 답과 이름 바꾸기: 답한 뒤 parts에서 두 팔의 �
   assert.ok(again.every(x => !armKeys.includes(x.id) && !x.answered && x.blocking), '두 팔의 질문 이름이 달라져 다시 묻는다');
   // 손목 질문은 처음부터 조각 번호로 물어서, 이름을 바꾸지 않은 손의 답은 그대로 쓰인다.
   assert.deepEqual((c.out.anatomy ?? []).map(i => i.code), ['DIRECTION_UNSURE', 'DIRECTION_UNSURE']);
+});
+
+/** 멈추지 않고 리깅까지 갔는지 (합격인지는 따지지 않는다). */
+const rigged = (code: number): boolean => !([EXIT.NEEDS_INPUT, EXIT.BLOCKED, EXIT.ERROR] as number[]).includes(code);
+/** 답 파일을 새 폴더에 쓴다. */
+const answerFile = async (a: Record<string, unknown>): Promise<string> => {
+  const f = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
+  await writeFile(f, JSON.stringify({ ...a, checks: { hair: 'ok', view: 'ok', place_hair_back: 'ok', ...(a.checks as Record<string, string> ?? {}) } }));
+  return f;
+};
+
+test('사람 확인: 좌우가 있는 손 한 장을 same_as로 양쪽 팔에 같이 쓰면, 사용자가 그 손을 확인했어도 리깅하지 않는다. 좌우 구별이 없는 손과 팔은 같이 쓸 수 있다', async () => {
+  // 틀린 예: 오른손 한 장을 왼팔에도 붙이라고 답 파일에만 적었다. 고치기 전에는 아무것도 묻지 않고 리깅했다.
+  const one = { thumbs: true, omit: ['hand_L' as const] }, same = await answerFile({ same_as: { hand_L: 'hand_R' } });
+  const id = stopped(await run(one, { answers: same })).parts.find(p => p.role === 'hand')!.id;
+  // 맞는 예: 엄지가 없어 좌우 구별이 없는 주먹은 같이 써도 된다. 팔도 전처럼 같이 쓴다.
+  const fist = await run({ omit: ['hand_L'] }, { answers: await answerFile({ same_as: { hand_L: 'hand_R' } }) });
+  assert.ok(rigged(fist.code), JSON.stringify(fist.out));
+  assert.ok(await exists(join(fist.dir, 'candidates')));
+  for (const [answer, code] of [['right', 'hand_L:HAND_SHARED_TWO_SIDES'], ['left', 'hand_R:HAND_WRONG_SIDE']] as const) {
+    // 합격한 결과가 있는 폴더에 다시 돌려, 옛 결과가 남지 않는지도 본다.
+    const bad = await run(one, { answers: same, humanHands: { [id]: answer } }, 'puppet', {}, fist.dir);
+    assert.equal(bad.code, EXIT.BLOCKED, `${answer}: ${JSON.stringify(bad.out)}`);
+    assert.ok(bad.out.anatomy!.some(i => `${i.part}:${i.code}` === code), JSON.stringify(bad.out.anatomy));
+    assert.ok(!(await exists(join(bad.dir, 'candidates'))));
+  }
+  const arm = await run({ omit: ['arm_L'] }, { answers: await answerFile({ same_as: { arm_L: 'arm_R' } }) });
+  assert.ok(rigged(arm.code), JSON.stringify(arm.out));
+});
+
+test('사람 확인: 손 조각을 소품이나 머리카락 이름으로 바꾸고 손이 없다고 적어도, 사용자가 손이 아니라고 확인하기 전에는 리깅하지 않는다', async () => {
+  const hands = stopped(await run({ thumbs: true })).parts.filter(p => p.role === 'hand');
+  const [a, b] = hands.map(h => h.id);
+  const absent = { hand_R: '손이 없음', hand_L: '손이 없음' };
+  const attach = { glove_a: 'none', glove_b: 'none' };
+  // 틀린 예: 고치기 전에는 손 검사를 하나도 하지 않고 합격(0)이 나왔다.
+  const renamed = await answerFile({ parts: { [a]: 'glove_a', [b]: 'glove_b' }, absent, attach });
+  const r = await run({ thumbs: true }, { answers: renamed });
+  assert.equal(r.code, EXIT.NEEDS_INPUT, JSON.stringify(r.out));
+  assert.ok(!(await exists(join(r.dir, 'candidates'))));
+  assert.deepEqual(r.out.anatomy!.filter(i => i.code === 'HAND_RENAMED').map(i => i.id), [a, b]);
+  assert.ok(stopped(r).next.some(n => n.includes(`--human-hand ${a}=`) && n.includes('none')), JSON.stringify(stopped(r).next));
+  assert.ok(await exists(join(r.dir, 'debug', 'hands.webp')), '사용자에게 보여 줄 그림이 있다');
+  // 답 파일에 사람의 확인을 흉내 내 적어도 소용없다.
+  const faked = await answerFile({ parts: { [a]: 'glove_a', [b]: 'glove_b' }, absent, attach, checks: { [`hand_${a}_is`]: 'none', [`hand_${b}_is`]: 'none', [`hand_${a}_by`]: 'human' } });
+  assert.equal((await run({ thumbs: true }, { answers: faked })).code, EXIT.NEEDS_INPUT);
+  // 한 손만 숨겨도, 머리카락 이름을 붙여도 마찬가지다.
+  const half = await run({ thumbs: true, omit: ['hair_front'] }, { answers: await answerFile({ parts: { [stopped(await run({ thumbs: true, omit: ['hair_front'] })).parts.find(p => p.name === 'hand_L')!.id]: 'hair_front' }, absent: { hand_L: '손이 없음' } }) });
+  assert.equal(half.code, EXIT.NEEDS_INPUT);
+  assert.ok(half.out.anatomy!.some(i => i.part === 'hair_front' && i.code === 'HAND_RENAMED'), JSON.stringify(half.out.anatomy));
+  // 사용자가 손이라고 하면 막고, 이름을 고치라고 한다. 요청서는 내지 않는다.
+  const said = await run({ thumbs: true }, { answers: renamed, humanHands: { [a]: 'right', [b]: 'none' } });
+  assert.equal(said.code, EXIT.BLOCKED);
+  assert.deepEqual(said.out.anatomy!.map(i => `${i.id}:${i.code}`), [`${a}:HAND_MISNAMED`]);
+  assert.equal(stopped(said).fix_guide, null);
+  assert.ok(stopped(said).next.some(n => /hand_R/.test(n)));
+  // 맞는 예: 사용자가 둘 다 손이 아니라고 확인하면 리깅하고, 그 확인이 보고서에 남는다.
+  const ok = await run({ thumbs: true }, { answers: renamed, humanHands: { [a]: 'none', [b]: 'none' } });
+  assert.equal(ok.code, EXIT.OK, JSON.stringify(ok.out));
+  assert.equal(ok.report!.anatomy.items.filter(i => i.check === 'hand_named' && i.verdict === 'pass' && i.measured.source === 'human').length, 2);
+  // 손이라고 이름 붙인 조각에 손이 아니라고 적으면 넘겨짚지 않는다.
+  await assert.rejects(run({ thumbs: true }, { humanHands: { [a]: 'none' } }), /손이 아니면/);
+});
+
+test('사람 확인: 손을 따로 그리지 않은 시트와 진짜 소품은 손인지 묻지 않고 리깅한다', async () => {
+  const none = await run({ prop: true, omit: ['hand_R', 'hand_L'] }, { answers: await answerFile({ parts: { '9': 'stick' }, absent: { hand_R: '망토에 가림', hand_L: '망토에 가림' }, attach: { stick: 'torso' } }) });
+  assert.ok(rigged(none.code), JSON.stringify(none.out));
+  assert.ok(none.report!.anatomy.items.every(i => i.check !== 'hand_named'));
+  const both = await runSeen({ prop: true, hat: true });
+  assert.ok(rigged(both.code), JSON.stringify(both.out));
+  assert.ok(both.report!.anatomy.items.every(i => i.check !== 'hand_named'));
 });
