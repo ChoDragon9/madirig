@@ -359,17 +359,17 @@ test('안내 글: 고치는 법이 없는 오류, 우리말이 아닌 오류, �
   assert.deepEqual(faults({ kind: 'error', name: 'Error', text: 'eslint failed badly', start: 1, end: 1, mixed: false, plain: true }, true), [], '도구 안쪽의 글은 우리말을 따지지 않는다');
 });
 
-test('고친 내용: 떨어지던 테스트가 지나가지 않는 고침은 알리고, 지나가면 알리지 않는다. 고친 뒤에도 떨어지면 막는다', async () => {
+test('고친 내용: 떨어지던 테스트가 지나가지 않는 고침은 AI가 볼 것에 적고, 지나가면 적지 않는다. 고친 뒤에도 떨어지면 막는다', async () => {
   const two = { 'src/core/grade.ts': `${base('src/core/grade.ts').replace('> 10', '> 20')}export function rank(n: number): string {\n  return n > 7 ? '위' : '아래';\n}\n` };
-  const proof = swap('tests/grade.test.ts', 'grade(0)', 'grade(15)')['tests/grade.test.ts'] as string, check = '증명하는 테스트가 지나가지 않는 변경';
+  const proof = swap('tests/grade.test.ts', 'grade(0)', 'grade(15)')['tests/grade.test.ts'] as string;
   const half = await run(['against'], { ...two, 'tests/grade.test.ts': proof });
-  assert.equal(half.code, 0); const lost = half.note.filter(n => n.check === check); assert.equal(lost.length, 1); assert.equal(lost[0].where, 'src/core/grade.ts:5'); assert.match(lost[0].text, /^rank:/);
+  assert.deepEqual([half.code, half.unproved], [0, [{ where: 'src/core/grade.ts:5', names: ['rank'] }]]); assert.match(forAi(half)[0], /rank: 바뀌었는데 .*지나가지 않는 함수/);
   const whole = await run(['against'], { ...two, 'tests/grade.test.ts': `${proof.replace('{ grade }', '{ grade, rank }')}\ntest('등급', () => { assert.equal(rank(9), '위'); });\n` });
-  assert.deepEqual(whole.note.filter(n => n.check === check), []);
+  assert.deepEqual(whole.unproved, []);
   // 있던 코드를 새 함수로 빼면, 새로 생긴 것은 함수의 머리뿐이다.
   const long = 'export function far(n: number): string {\n  if (n > 90) {\n    return "먼 곳";\n  }\n  return "가까운 곳";\n}\n', dir = await repo({ 'README.md': '# y\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, { 'src/core/far.ts': long }); await commit(dir, '거리');
   await git(dir, 'checkout', '-qb', 'cut'); await put(dir, { 'src/core/far.ts': long.replace('n: number)', 'n: number, _why = "")'), ...swap('src/core/grade.ts', '> 10', '> 20'), 'tests/grade.test.ts': proof }); await commit(dir, '빼냄');
-  assert.deepEqual((await review(dir, 'main', { only: ['against'] })).note.filter(n => n.check === check), []);
+  assert.deepEqual((await review(dir, 'main', { only: ['against'] })).unproved, []);
   const wrong = await run(['against'], { ...swap('src/core/grade.ts', '> 10', '> 20'), ...swap('tests/grade.test.ts', 'grade(0), false', 'grade(15), null') });
   assert.equal(wrong.code, 2); assert.match(said(wrong.block).join(), /고친 뒤에도 떨어지는 테스트 .*0점은 떨어진다/);
 });

@@ -17,7 +17,7 @@ export interface NewLimit { where: string; text: string; was?: number; source: L
 /** 합격을 가르는 코드 가운데 바뀐 함수와, 그것이 내는 문제 코드. */
 export interface Judge { where: string; name: string; codes: string[] }
 /** AI에게 보일 것. 모두 이번에 바뀐 것만이다. */
-export interface Seen { said: Said[]; limits: NewLimit[]; judges: Judge[]; expects: Array<{ file: string; name: string }>; asks: string[] }
+export interface Seen { said: Said[]; limits: NewLimit[]; judges: Judge[]; expects: Array<{ file: string; name: string }>; asks: string[]; /** 증명한 테스트가 지나가지 않는, 바뀐 함수. 함수로 빼기만 한 정리도 여기에 들어서 알림이 아니라 AI가 볼 것에 적는다. */ unproved: Array<{ where: string; names: string[] }> }
 export interface Part extends Partial<Seen> { block?: Finding[]; note?: Finding[]; proof?: Proof[] }
 export interface Proof { file: string; name: string; before: 'fails' | 'passes' | 'cannot_load' | 'not_run'; why?: string }
 export interface Review extends Seen { diff: Diff; block: Finding[]; note: Finding[]; proof: Proof[]; drawn?: Compared | 'same_code'; seconds: Record<string, number>; code: number }
@@ -116,15 +116,15 @@ async function reach(cx: Cx, changed: string[], picked: Array<{ file: string; te
   return withWorktree(cx.root, cx.diff.head, async dir => {
     await tool(cx.root, 'typescript/bin/tsc', ['-p', dir], dir); // 타입 오류는 types가 알린다
     const cover = startCover(dir), { NODE_TEST_CONTEXT: _, ...env } = { ...process.env, ...cover.env } as NodeJS.ProcessEnv;
-    const ran = await runTests(dir, runs, cx.limit, ['--test-reporter=tap'], env), hits = readLcov(cover.finish(true)), check = '증명하는 테스트가 지나가지 않는 변경';
+    const ran = await runTests(dir, runs, cx.limit, ['--test-reporter=tap'], env), hits = readLcov(cover.finish(true)), check = '재지 못한 테스트 범위';
     if (ran.some(r => r.code === null)) return { note: [{ check, where: 'tests/', text: `${minutes(cx)}분 안에 다 돌지 못해, 새 테스트가 바뀐 곳을 지나가는지 재지 못했어요.` }] };
-    const note: Finding[] = [], block = ran.flatMap(r => [...r.out.matchAll(/^not ok \d+ - (.+)$/gm)].map(m => ({ r, m }))).map(({ r, m }) => ({ check: '고친 뒤에도 떨어지는 테스트', where: r.file, text: `"${m[1]}"이 고친 코드에서 떨어져요.` }));
+    const unproved: Seen['unproved'] = [], block = ran.flatMap(r => [...r.out.matchAll(/^not ok \d+ - (.+)$/gm)].map(m => ({ r, m }))).map(({ r, m }) => ({ check: '고친 뒤에도 떨어지는 테스트', where: r.file, text: `"${m[1]}"이 고친 코드에서 떨어져요.` }));
     for (const f of cx.diff.files.filter(x => !x.gone && mine.includes(x.path))) {
       const text = await cx.head(f.path), code = runnable(text), hit = hits.get(f.path);
       const lost = blocks(text).filter(b => { const lines = [...f.added.keys()].filter(l => l >= b.body && l <= b.end && code.has(l)); return lines.length && !lines.some(l => hit?.get(l)); });
-      if (lost.length) note.push({ check, where: `${f.path}:${lost[0].start}`, text: `${lost.map(b => b.name).join(', ')}: 고치기 전에 떨어지던 테스트가 이곳을 지나가지 않아요. 이 고침을 확인하는 테스트를 넣거나, 동작을 안 바꾸는 정리면 넘기세요.` });
+      if (lost.length) unproved.push({ where: `${f.path}:${lost[0].start}`, names: lost.map(b => b.name) });
     }
-    return { block, note };
+    return { block, unproved };
   });
 }
 
@@ -146,7 +146,7 @@ export async function against(cx: Cx): Promise<Part> {
     if (changed.length && await testsChanged(cx) && !proof.some(p => p.before === 'fails' || p.before === 'cannot_load')) block.push({ check, where: 'tests/', text: lost.length ? `돌리지 못해 증명이 안 돼요: ${lost.length}개를 고치기 전 코드에서 돌리지 못했고, 떨어진 테스트는 없어요. ${minutes(cx)}분 안에 끝나고 이름을 글자로 적은 테스트로 고침을 확인하세요.` : proof.length ? `새로 쓰거나 고친 테스트 ${proof.length}개가 고치기 전 코드에서도 모두 통과해요. 고치기 전에 떨어지는 테스트를 하나는 넣으세요 (동작을 안 바꾸는 정리라면 커밋 글에 적고 사람이 넘기세요).` : '바뀐 줄에 걸친 test()가 하나도 없어요. 이 고침을 확인하는 테스트를 넣으세요.' });
     return { block, note, proof };
   }), after = await reach(cx, changed, picked, old.proof);
-  return { ...old, block: [...old.block, ...after.block ?? []], note: [...old.note, ...after.note ?? []] };
+  return { ...old, unproved: after.unproved, block: [...old.block, ...after.block ?? []], note: [...old.note, ...after.note ?? []] };
 }
 
 // ── 차이만 읽는 검사
@@ -381,14 +381,14 @@ export async function review(at_: string, base: string, more: { lcov?: string; o
   const at = (rev: string, path: string): Promise<string | null> => { const k = `${rev}:${path}`; if (!seen.has(k)) seen.set(k, fileAt(root, rev, path)); return seen.get(k)!; };
   // 4분: 검수 전체를 5분쯤에 마치려는 임시 한도. 넘긴 테스트는 돌리지 못했다고 적고 증명으로 치지 않는다.
   const cx: Cx = { root, diff, limit: more.limit ?? 240_000, base: p => at(diff.base, p), head: async p => await at(diff.head, p) ?? '' };
-const res: Review = { diff, block: [], note: [], proof: [], said: [], limits: [], judges: [], expects: [], asks: [], seconds: {}, code: 0 }, { lcov, only, drawn } = more;
+const res: Review = { diff, block: [], note: [], proof: [], said: [], limits: [], judges: [], expects: [], asks: [], unproved: [], seconds: {}, code: 0 }, { lcov, only, drawn } = more;
   const checks = Object.entries(lcov ? { coverage: (c: Cx) => uncovered(c, lcov) } : CHECKS).filter(([n]) => !only || only.includes(n));
   const parts = await Promise.all(checks.map(async ([name, check]): Promise<Part> => {
     const t0 = Date.now();
     // 돌지 못한 검사를 통과로 치지 않는다.
     try { return await check(cx); } catch (e) { return { block: [{ check: '돌리지 못한 검사', where: name, text: (e as Error).message }] }; } finally { res.seconds[name] = Math.round((Date.now() - t0) / 100) / 10; }
   }));
-  for (const p of parts) { res.block.push(...p.block ?? []); res.note.push(...p.note ?? []); res.proof.push(...p.proof ?? []); res.said.push(...p.said ?? []); res.limits.push(...p.limits ?? []); res.judges.push(...p.judges ?? []); res.expects.push(...p.expects ?? []); }
+  for (const p of parts) { res.block.push(...p.block ?? []); res.note.push(...p.note ?? []); res.proof.push(...p.proof ?? []); res.said.push(...p.said ?? []); res.limits.push(...p.limits ?? []); res.judges.push(...p.judges ?? []); res.expects.push(...p.expects ?? []); res.unproved.push(...p.unproved ?? []); }
   res.asks = (await git(root, 'log', '--no-merges', '--format=%s', `${diff.base}..${diff.head}`)).split('\n').filter(Boolean);
   if (drawn && !lcov) {
     const t0 = Date.now(), moves = (await codeFiles(cx, /^(src|bin)\//)).length || diff.files.some(f => /^((models|native)\/|package-lock\.json$)/.test(f.path));
@@ -418,10 +418,11 @@ const BEFORE = { fails: '고치기 전에 떨어짐 (좋음)', passes: '고치�
 /** AI가 볼 것. 이번에 바뀐 것만, 바뀐 것이 있는 항목만 적는다. */
 export function forAi(r: Review): string[] {
   const got: string[] = [], add = (title: string, lines: string[]): void => { if (lines.length) got.push(`${got.length + 1}. ${title}\n${lines.map(l => `   - ${l}`).join('\n')}`); };
-  const shown = r.proof.filter(p => p.before !== 'passes'), idle = r.proof.filter(p => p.before === 'passes' && !r.expects.some(e => e.file === p.file && e.name === p.name));
-  if (r.proof.length || r.expects.length) add('**새 테스트가 요구와 맞는가.** 요구는 커밋 글이에요. 테스트가 그 요구를 확인하는지, 기대값이 맞는지 봐요.', [
-    ...r.asks.map(a => `요구: ${a}`), ...shown.map(p => `\`${p.file}\` ${p.name}${p.before === 'cannot_load' ? ' (새로 생긴 것을 불러 고치기 전에는 돌 수 없음)' : p.before === 'not_run' ? ' (돌리지 못함)' : ''}`),
-    ...r.expects.map(e => `\`${e.file}\` ${e.name} (**있던 테스트의 기대값을 고침**: 느슨해지지 않았는지)`), ...idle.map(p => `\`${p.file}\` ${p.name} (고치기 전에도 통과: 맞는 입력을 지키는 테스트인지)`)]);
+  const news = r.proof.filter(p => !r.expects.some(e => e.file === p.file && e.name === p.name)), shown = news.filter(p => p.before !== 'passes'), idle = news.filter(p => p.before === 'passes');
+  if (r.proof.length || r.expects.length || r.unproved.length) add('**새 테스트가 요구와 맞는가.** 요구는 커밋 글이에요. 테스트가 그 요구를 확인하는지, 기대값이 맞는지 봐요.', [
+    ...r.asks.map(a => `요구: ${a}`), ...shown.map(p => `\`${p.file}\` ${p.name}${p.before === 'cannot_load' ? ' (전에는 없던 것을 부름)' : p.before === 'not_run' ? ' (돌리지 못함)' : ''}`),
+    ...r.expects.map(e => `\`${e.file}\` ${e.name} (**있던 테스트의 기대값을 고침**: 느슨해지지 않았는지)`), ...idle.map(p => `\`${p.file}\` ${p.name} (고치기 전에도 통과: 맞는 입력을 지키는 테스트인지)`),
+    ...r.unproved.map(u => `\`${u.where}\` ${u.names.join(', ')}: 바뀌었는데 고치기 전에 떨어지던 테스트가 지나가지 않는 함수. 동작을 안 바꾸는 정리인지, 테스트가 빠진 고침인지`)]);
   add('**바뀐 안내 글이 뜻이 통하는가.**', r.said.map(s => `\`${s.where}\` ${s.was === undefined ? '' : `앞: "${brief(s.was, 200)}" → `}"${brief(s.now, 200)}"`));
   if (typeof r.drawn === 'object') add('**달라진 결과가 맞는 변화인가** (기계가 그린 그림, 앞 → 뒤).', changes(r.drawn));
   add('**바뀐 합격 검사가 알맞은가.** 기준값이 맞는지, 이 고침 때문에 틀린 그림이 피해 합격하는 길이 새로 생겼는지. 여기 적은 함수와 값만 봐요.', [...r.judges.map(j => `\`${j.where}\` ${j.name}${j.codes.length ? `: ${j.codes.join(', ')}` : ''}`),
