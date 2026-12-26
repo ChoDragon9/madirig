@@ -154,3 +154,8 @@ test('나9 끝까지: 두 팔이 바뀐 시트라고 답하면 리깅하지 않�
   assert.match(rep.next[0], /이름을 맞바꿔/);
   await assert.rejects(access(join(r.dir, 'candidates')));
 });
+
+test('나9 질문: 온몸의 색은 같은데 속의 무늬만 다르게 재진 쌍은, 같은 그림이면 ok라고 답하라고 적는다', () => {
+  const ask = (alike?: boolean): string => anatomyGate([], [], [], undefined, { about: 'x', order: [{ ...pair('leg', 'unknown'), evidence: ev({ same: 0.8, ...(alike ? { alike } : {}) }) }] }).items[0].ask!;
+  assert.match(ask(true), /같은 그림이면.*ok/); assert.doesNotMatch(ask(), /같은 그림이면/);
+});

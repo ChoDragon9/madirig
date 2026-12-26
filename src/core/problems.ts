@@ -16,6 +16,7 @@ export const PROBLEMS: Record<string, ProblemDoc> = {
   TOO_FEW_PARTS: { kind: 'input', title: '파츠 수가 너무 적음', meaning: '분리된 조각이 4개 미만이에요.', fix: '파츠가 서로 떨어져 있는지 확인하세요.' },
   NAMES_UNSURE: { kind: 'input', title: '파츠 이름을 확신하지 못함', meaning: '어느 조각이 무엇인지 계산만으로는 확신이 낮아요.', fix: 'debug/numbered.webp를 보고 answers.json의 parts에 번호별 이름을 적어 다시 실행하세요.' },
   ROLE_MISSING: { kind: 'input', title: '꼭 필요한 파츠가 없음', meaning: '머리, 몸통, 팔, 손, 다리 가운데 못 찾은 것이 있어요.', fix: 'answers.json에서 해당 번호에 이름을 지정하세요. 정말 없는 파츠면 그 관절은 만들지 않아요.' },
+  PARTS_ANSWER_STALE: { kind: 'input', title: '파츠 폴더의 이름 답이 지금 파일들의 것이 아님', meaning: '파츠 폴더의 번호는 파일 이름 차례라, 파일 이름이 바뀌면 같은 번호가 다른 그림을 가리켜요. answers.json의 parts_about이 없거나 지금 파일들과 달라 parts를 쓰지 않았어요.', fix: 'answers.template.json의 parts를 고치고 parts_about은 그대로 두어 다시 실행하세요. 바꿀 것이 없으면 parts를 {}로 비우세요.' },
   PROP_UNNAMED: { kind: 'input', title: '이름 없는 소품', meaning: '몸 파츠가 아닌 조각이 있어요. 이름과 붙는 곳을 모르면 리그에서 빠져요.', fix: 'answers.json의 parts에 이름을, attach에 붙는 곳(head, hand_R, 다른 소품 이름)을 적으세요.' },
   PROP_UNPLACED: { kind: 'input', title: '붙이지 못한 파츠', meaning: '소켓이 없는 파츠(머리카락, 모자, 소품)를 기준 그림에서 찾지 못했거나, 어디에 붙는지 가리지 못했어요. 이 파츠는 리그에서 빠져 있어요.', fix: 'answers.json의 attach에 붙는 곳을 적으세요. 이 소품 없이 리깅하려면 none이라고 적으세요. 기준 그림에서 찾지 못한 소품은 붙는 곳을 적어도 놓을 수 없으니, 지금 준 기준 그림을 그 소품이 또렷이 보이는 그림으로 바꾸거나 none이라고 적으세요.' },
   PROP_DROPPED: { kind: 'info', title: '답에 따라 뺀 소품', meaning: 'answers.json의 attach에 none이라고 적은 소품이라 리그에 넣지 않았어요.', fix: '넣으려면 attach에서 none을 붙는 곳 이름으로 바꾸세요.' },

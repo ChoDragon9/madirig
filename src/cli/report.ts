@@ -30,6 +30,8 @@ export interface Question {
 export interface Answers {
   /** 파츠 번호 → 이름. */
   parts?: Record<string, string>;
+  /** 파츠 폴더 입력에서 parts로 이름을 바꿀 때: parts의 번호가 가리키는 파일들의 지문 (answers.template.json에 적혀 있다). */
+  parts_about?: string;
   /** 소품 이름 → 붙는 곳 (head, hand_R, hand_L, torso, 다른 소품 이름). */
   attach?: Record<string, string>;
   /** 눈 확인 질문 id → 답. */

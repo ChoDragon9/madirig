@@ -759,7 +759,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
       // 하나라도 알 수 없으면 멈추고 묻고, 어긋나 보이거나 두 팔이 다 앞인 것뿐이면 리깅은 하되 답이 있어야 합격한다 (임시 기준이라 불합격은 내지 않는다).
       // 질문은 어느 조각이 R이고 L인지에 묶는다: 이름을 서로 바꾸면 질문 이름도 바뀌어 다시 본다.
       look(base, stop ? 'ask' : 'warn', limbsWhere(pairs), [GATE_LIMITS.orderMargin, GATE_LIMITS.orderScore, GATE_LIMITS.orderShared, GATE_LIMITS.orderSame], {
-        ask: `이름에 R이 붙은 팔다리가 화면에서 가까운(앞쪽) 팔다리가 맞나요? ${what} debug/numbered.webp의 조각과 기준 그림(debug/reference.webp의 왼쪽)을 견줘 보고, ${doubt.map(p => `${p.idR}번이 가까운 ${word[p.kind]}, ${p.idL}번이 먼 ${word[p.kind]}`).join(', ')}인 것이 맞으면 ok, 하나라도 서로 바뀌었으면 problem.`,
+        ask: `이름에 R이 붙은 팔다리가 화면에서 가까운(앞쪽) 팔다리가 맞나요? ${what} debug/numbered.webp의 조각과 기준 그림(debug/reference.webp의 왼쪽)을 견줘 보고, ${doubt.map(p => `${p.idR}번이 가까운 ${word[p.kind]}, ${p.idL}번이 먼 ${word[p.kind]}`).join(', ')}인 것이 맞으면 ok, 하나라도 서로 바뀌었으면 problem.${doubt.some(p => p.evidence.alike) ? ' 두 그림이 무늬까지 같은 그림이면 이름이 바뀌어도 리그가 같으니 ok라고 답하세요.' : ''}`,
         openCode: swapped ? 'LIMB_ORDER_REVIEW' : 'LIMB_ORDER_UNSURE', open: `${what} 그림을 보고 답해야 ${stop ? '리깅해요' : '합격해요'}.`,
         ok: `${what} 그림을 보고 R이 가까운 쪽이 맞다고 답했어요.`,
         problemCode: 'LIMB_SWAPPED', problem: `그림을 보고 가까운 팔다리와 먼 팔다리의 그림이 서로 바뀌었다고 답했어요. answers.json의 parts에서 바뀐 쌍의 이름을 서로 바꿔 다시 실행하세요 (${fix}). 그림을 다시 받을 일은 아니에요.`,

@@ -4,6 +4,8 @@ import { join, basename, extname, dirname, resolve } from 'node:path';
 import { Raster, newRaster, blit } from '../core/raster.js';
 import { SplitResult, PartPiece, ReceivedAs, splitSheet, SplitOptions } from '../core/split.js';
 import { readRaster, resizeRaster, rasterHash } from './image.js';
+import { fingerprint } from '../core/verdict.js';
+import { measurePart } from '../core/measure.js';
 import { readFile } from 'node:fs/promises';
 
 export interface LoadedInput {
@@ -23,13 +25,28 @@ export interface LoadedInput {
   replaced?: string[];
   /** 그 파츠마다 지운 배경색 (가10). */
   replacedKeys?: Record<string, [number, number, number]>;
+  /** 폴더 입력에서 번호마다 읽은 파일과, 손대기 전 그림의 지문. */
+  files?: Record<string, { path: string; hash: string }>;
+  /** 앞선 실행에서 사용자가 --human-hand로 확인한 손 (그림의 지문 → 쪽). 확인을 대신하지 않고, 어긋난 말을 잡는 데만 쓴다. */
+  confirmed?: Map<string, 'right' | 'left'>;
+  /** 앞선 실행이 답 파일의 parts를 파일 이름에 옮겨 적은 기록. */
+  applied?: AppliedNames;
 }
+
+/** from은 그 답의 parts_about, to는 옮겨 적은 뒤의 폴더, parts는 그때 적었던 답. */
+export interface AppliedNames { from: string; to: string; parts: Record<string, string> }
+
+/** 파츠 폴더의 지문: 파일 이름과 그림의 짝. 번호는 이름 차례라, 이 지문이 다르면 같은 번호가 다른 그림일 수 있다. */
+export const partsAbout = (pairs: Array<[name: string, hash: string]>): string => fingerprint(pairs.map(([n, h]) => `${n}:${h}`).sort().join(','));
 
 /**
  * parts.json에 적는, 받은 그림에서 잰 것. parts 폴더의 그림은 배경을 지우고 다시 적은 것이라, 적어 두지 않으면 다시 돌릴 때 배경과 잘린 끝이 통과로 바뀐다.
  * 그 그림의 지문(hash)에 묶는다: 파일을 다른 그림으로 덮어쓰면 옛 값은 쓰지 않고 새로 잰다.
  */
 export const receivedRecord = (p: PartPiece): { received?: ReceivedAs & { hash: string } } => (p.received ? { received: { ...p.received, hash: rasterHash(p.image) } } : {});
+
+/** 다시 그린 팔다리의 길이 ÷ 폭이 이 배를 넘으면 일부러 길게 그린 것으로 본다. 출처 없는 임시 값이고, 맞추는 배율만 정한다 (합격을 정하지 않는다). */
+const LONGER = 1.08;
 
 async function exists(p: string): Promise<boolean> { try { await access(p); return true; } catch { return false; } }
 
@@ -60,21 +77,29 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   let x = gap, y = gap, rowH = 0, sheetW = 0;
   const maxRow = 2400;
   // 앞선 실행이 남긴 parts.json이 있으면, 다시 받은 그림(단색 배경)을 원래 파츠 크기에 맞춘다.
-  const known = new Map<string, { w: number; h: number }>();
+  const known = new Map<string, { w: number; h: number; length?: number; width?: number }>();
   const measured: Array<ReceivedAs & { name: string; hash: string }> = [];
-  let ours = false, sheetKey: [number, number, number] | null = null;
+  let ours = false, sheetKey: [number, number, number] | null = null, applied: AppliedNames | undefined;
+  const confirmed = new Map<string, 'right' | 'left'>(), both = new Set<string>(), read: Record<string, { path: string; hash: string }> = {};
   try {
-    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; parts?: Array<{ name: string; box: { w: number; h: number }; received?: ReceivedAs & { hash: string } }> } | null;
+    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; applied?: AppliedNames; parts?: Array<{ name: string; box: { w: number; h: number }; length?: number; width?: number; received?: ReceivedAs & { hash: string }; confirmed?: { side: string; hash: string } }> } | null;
     // 다른 도구의 parts.json일 수 있다: 파츠마다 이름과 box가 적힌 것만 madirig가 적은 것으로 본다.
     ours = Array.isArray(meta?.parts) && meta.parts.length > 0 && meta.parts.every(p => typeof p?.name === 'string' && Number.isFinite(p.box?.w) && Number.isFinite(p.box?.h));
     if (ours) {
-      for (const p of meta!.parts!) { if (p.received) measured.push({ ...p.received, name: p.name }); known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2 }); }
+      for (const p of meta!.parts!) {
+        if (p.received) measured.push({ ...p.received, name: p.name });
+        const c = p.confirmed; if (c && (c.side === 'right' || c.side === 'left')) { if ((confirmed.get(c.hash) ?? c.side) !== c.side) both.add(c.hash); confirmed.set(c.hash, c.side); }
+        known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2, length: p.length, width: p.width });
+      }
+      for (const h of both) confirmed.delete(h); // 두 손이 똑같은 그림이면 어느 쪽이든 같아서 가릴 것이 없다.
+      const a = meta!.applied; if (a && typeof a.from === 'string' && typeof a.to === 'string' && a.parts) applied = a;
       sheetKey = meta!.key ?? null;
     }
   } catch { /* 없으면 그대로 */ }
   const replaced: string[] = [], replacedKeys: Record<string, [number, number, number]> = {}, warnings: SplitResult['warnings'] = [];
   for (const f of files) {
     let r = await readRaster(join(dir, f));
+    const asRead = rasterHash(r);
     // 투명한 곳이 없는 그림은 단색 배경으로 보고 배경을 지운 뒤 가장 큰 조각을 쓴다.
     let opaque = true, received: ReceivedAs | undefined;
     for (let p = 3; p < r.data.length; p += 4 * 97) if (r.data[p] < 250) { opaque = false; break; }
@@ -88,7 +113,12 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       const want = known.get(basename(f, extname(f)));
       if (want) {
         // 테두리 상자의 대각선 길이가 같아지게 맞춘다 (AI가 그린 그림은 크기가 제각각이다).
-        const k = Math.hypot(want.w, want.h) / Math.hypot(big.box.w - pad * 2, big.box.h - pad * 2);
+        let k = Math.hypot(want.w, want.h) / Math.hypot(big.box.w - pad * 2, big.box.h - pad * 2);
+        // 팔다리를 요청서대로 같은 폭에 더 길게 그려 오면, 대각선을 맞추면 옛 길이로 도로 줄어든다. 더 길쭉해졌으면 폭을 맞춘다.
+        if (/^(arm|leg)_[RL]$/.test(basename(f, extname(f))) && want.length && want.width) {
+          const now = measurePart(big, null);
+          if (now.length / Math.max(1, now.maxWidth) > (want.length / want.width) * LONGER) k = want.width / Math.max(1, now.maxWidth);
+        }
         if (Math.abs(k - 1) > 0.03) r = await resizeRaster(r, Math.max(8, Math.round(r.w * k)), Math.max(8, Math.round(r.h * k)));
       }
       replaced.push(basename(f, extname(f)));
@@ -121,6 +151,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
     const id = parts.length + 1;
     parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0, ...(received ? { received } : {}) });
     nameHints[String(id)] = basename(f, extname(f));
+    read[String(id)] = { path: join(dir, f), hash: asRead };
     placed.push({ img, x, y });
     x += w + gap; rowH = Math.max(rowH, h); sheetW = Math.max(sheetW, x);
   }
@@ -132,5 +163,5 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   // 결과 폴더의 parts 폴더를 그대로 넣었으면 캐릭터 이름은 그 위 폴더 이름.
   const full = resolve(dir);
   const name = basename(full) === 'parts' ? basename(dirname(full)) : basename(full);
-  return { kind: 'folder', sheet, split, nameHints, name, autoRef, hashPath: join(dir, files[0]), replaced, replacedKeys };
+  return { kind: 'folder', sheet, split, nameHints, name, autoRef, hashPath: join(dir, files[0]), replaced, replacedKeys, files: read, confirmed, applied };
 }
