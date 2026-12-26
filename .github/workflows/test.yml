@@ -32,3 +32,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test -- --shard=${{ matrix.shard }}/3
+
+  # 검수에서 기계가 할 몫을 새로 올린 커밋에만 돌린다. 테스트와 동시에 돌아 기다리는 시간은 늘지 않는다.
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: npm run review
+        env:
+          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          # 새 가지를 처음 올렸거나 이력을 고쳐 앞선 커밋이 없으면 main과 견준다.
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=origin/main
+          npm run review -- "$BASE"
+      - if: always()
+        run: cat out/review.md >> "$GITHUB_STEP_SUMMARY" || true

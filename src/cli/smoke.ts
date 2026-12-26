@@ -13,7 +13,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** crashed: 결과를 내지 못함. no_reference: 견줄 기준 그림이 없어 돌리지 않음. 나머지는 run의 상태 그대로. */
 export interface SmokeRow { name: string; code: number | null; status: string; reason?: string; codes: string[]; unseen: number; seconds: number; out: string; error?: string }
-export interface SmokeOptions { dir: string; refs?: string; out?: string; expect?: string; only?: string[]; jobs?: number; noVision?: boolean; maxRefine?: number }
+export interface SmokeOptions { dir: string; refs?: string; out?: string; expect?: string; only?: string[]; jobs?: number; noVision?: boolean; maxRefine?: number; /** 이 저장소 폴더의 빌드로 돌린다 (고치기 전 코드와 견줄 때). 없으면 지금 코드. */ root?: string }
 export interface SmokeResult { status: 'ok' | 'problem'; out: string; summary: string; checked: number; rows: SmokeRow[]; problems: string[]; changed: string[]; note: string }
 type Sheet = { name: string; sheet: string; ref: string | null };
 
@@ -33,9 +33,9 @@ export async function findSheets(dir: string, refs = dir): Promise<Sheet[]> {
 }
 
 type Line = { status?: string; reason?: string; error?: string; anatomy?: Array<{ part: string; code?: string }>; problems?: string[] };
-async function madirig(args: string[]): Promise<{ code: number | null; line: Line | null; err: string }> {
+async function madirig(args: string[], root = ROOT): Promise<{ code: number | null; line: Line | null; err: string }> {
   return new Promise(done => {
-    execFile(process.execPath, [join(ROOT, 'bin', 'madirig.js'), ...args], { maxBuffer: 1 << 26 }, (e, stdout, stderr) => {
+    execFile(process.execPath, [join(root, 'bin', 'madirig.js'), ...args], { maxBuffer: 1 << 26 }, (e, stdout, stderr) => {
       let line: Line | null = null; try { line = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Line; } catch { /* 결과 줄이 없다 */ }
       done({ code: e ? (typeof e.code === 'number' ? e.code : null) : 0, line, err: stderr.trim().split('\n').slice(-3).join(' ') });
     });
@@ -47,12 +47,12 @@ async function one(s: Sheet, o: SmokeOptions, out: string): Promise<SmokeRow> {
   if (!s.ref) return { ...row, error: `${basename(s.name)}_ref.png가 없거나 여럿이에요` };
   await mkdir(dir, { recursive: true });
   const ans = join(out, `${s.name}.answers.json`), args = ['run', s.sheet, '--ref', s.ref, '--out', dir, '--no-ask', '--no-preview', ...(o.noVision ? ['--no-vision'] : []), ...(o.maxRefine !== undefined ? ['--max-refine', String(o.maxRefine)] : [])];
-  let r = await madirig(args);
+  let r = await madirig(args, o.root);
   // 그림을 보고 답할 질문에서만 멈췄으면, 보지 않은 채 ok로 채워 리깅까지 돌려 본다. 도구가 도는지 보려는 것이라 이 결과는 합격이 아니다.
   if (r.code === 3 && r.line?.reason === 'ANATOMY_CHECK_NEEDED') {
     const qs = (JSON.parse(await readFile(join(dir, 'questions.json'), 'utf8')) as { questions: Question[] }).questions.filter(q => q.id.startsWith('look_') && !q.answered);
     row.unseen = qs.length;
-    if (qs.length) { await writeFile(ans, JSON.stringify({ checks: Object.fromEntries(qs.map(q => [q.id, 'ok'])) }, null, 1)); r = await madirig([...args, '--answers', ans]); }
+    if (qs.length) { await writeFile(ans, JSON.stringify({ checks: Object.fromEntries(qs.map(q => [q.id, 'ok'])) }, null, 1)); r = await madirig([...args, '--answers', ans], o.root); }
   }
   row.code = r.code; row.seconds = Math.round((Date.now() - t0) / 100) / 10;
   row.codes = [...new Set([...(r.line?.anatomy ?? []).map(i => `${i.part}:${i.code ?? ''}`), ...(r.line?.problems ?? [])])].sort();
@@ -63,7 +63,7 @@ async function one(s: Sheet, o: SmokeOptions, out: string): Promise<SmokeRow> {
 }
 
 /** 견줄 때 보는 것. 시간과 폴더는 돌릴 때마다 다르다. */
-const mark = (r: SmokeRow): string => JSON.stringify([r.status, r.reason ?? null, r.codes]);
+export const mark = (r: SmokeRow): string => JSON.stringify([r.status, r.reason ?? null, r.codes]);
 const BAD = new Set(['crashed', 'no_reference', 'blocked', 'below', 'fail', 'error', 'unknown']);
 
 export async function smoke(o: SmokeOptions, log: (m: string) => void = () => {}): Promise<SmokeResult> {

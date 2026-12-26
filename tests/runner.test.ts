@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,4 +40,19 @@ test('실행기: 떨어진 테스트, 읽히지 않는 파일, 빈 폴더, 틀�
   assert.equal((await runner([empty])).code, 2);
   assert.equal((await runner([empty, empty])).code, 2);
   for (const a of ['--shard=0/3', '--shard=4/3', '--only']) assert.equal((await runner([empty, a])).code, 2, a);
+});
+
+test('실행기: --coverage는 테스트를 한 번만 돌리면서 지나간 줄을 .ts의 줄로 남기고, 떨어진 테스트는 그대로 실패로 끝난다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'madirig-runner-')), lcov = join(dir, 'out', 'lcov.info');
+  const source = "interface A { x: number }\nexport const big = (a: A): string =>\n  a.x > 1\n    ? 'big'\n    : 'small';\nexport function pick(a: A): number {\n  if (a.x > 1)\n    return 1;\n  switch (a.x) {\n    case 1:\n      return 3;\n    default: return 2;\n  }\n}\n";
+  // 아무것도 하지 않는 dist/의 파일 대신 표시를 넣은 사본을 읽는지도 함께 본다.
+  await mkdir(join(dir, 'src')); await mkdir(join(dir, 'dist', 'src'), { recursive: true }); await writeFile(join(dir, 'package.json'), '{"type":"commonjs"}'); await writeFile(join(dir, 'src', 'pick.ts'), source); await writeFile(join(dir, 'src', 'never.ts'), 'export const x = 1;\n'); await writeFile(join(dir, 'dist', 'src', 'pick.js'), 'export const pick = 0, big = 0;\n');
+  await writeFile(join(dir, 'a.test.js'), "const { test } = require('node:test'); test('줄', async () => { const m = await import('./dist/src/pick.js'); require('node:assert').deepEqual([m.pick({ x: 0 }), m.big({ x: 2 })], [2, 'big']); });\n");
+  const run = (...more: string[]): Promise<{ code: number; out: string }> => new Promise(done => { const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; execFile(process.execPath, [RUNNER, dir, ...more], { env, cwd: dir }, (e, stdout, stderr) => done({ code: e ? Number(e.code) : 0, out: stdout + stderr })); });
+  const r = await run(`--coverage=${lcov}`); assert.equal(r.code, 0, r.out); assert.equal(r.out.match(/✔ 줄/g)?.length, 1, r.out);
+  const got = Object.fromEntries([...(await readFile(lcov, 'utf8')).matchAll(/^DA:(\d+),(\d+)$/gm)].map(m => [m[1], m[2]]));
+  assert.match(await readFile(lcov, 'utf8'), /^SF:src\/pick\.ts\n/); assert.doesNotMatch(await readFile(lcov, 'utf8'), /never/, '부르지 않은 파일은 적지 않는다');
+  assert.deepEqual([4, 5, 7, 8, 9, 11, 12].map(l => got[l]), ['1', '0', '1', '0', '1', '0', '1'], JSON.stringify(got)); assert.equal(got[1], undefined, '타입 줄은 세지 않는다');
+  await writeFile(join(dir, 'b.test.js'), file('떨어짐', "throw new Error('no')")); assert.equal((await run(`--coverage=${lcov}`)).code, 1);
+  assert.equal((await run('--coverage')).code, 2);
 });
