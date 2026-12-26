@@ -3,21 +3,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type BodySize, type HandSize, HAND_CAP, HAND_LOOK, HUMAN, LIMB_LOOK, PROPORTION_WEIGHT, UNMEASURED_SHARE, bodySizeChecks, handSizeCheck, handTimes, limbSizeChecks, withProportion } from '../src/solve/bodysize.js';
 import { type GlobalItem, RUN_NEEDS } from '../src/solve/solve.js';
-import { checkLine, judge } from '../src/core/verdict.js';
+import { checkLine, judge, lookId } from '../src/core/verdict.js';
 
 const verdict = (gs: GlobalItem[]): string => judge(gs.map(g => ({ ...checkLine({ id: g.id!, label: g.label, grade: g.grade!, pass: g.pass, text: g.value, about: '', ...(g.where ? { where: g.where } : {}), ...(g.limits ? { limits: g.limits } : {}) }), ...(g.provisional ? { provisional: true as const } : {}) }))).verdict;
 
-/** 키 1000인 몸. heads등신이고, 팔다리는 머리를 뺀 키에 어른의 비율로 붙는다. hand는 어른 손의 몇 배인지(키, 팔, 아래팔에 고르게 견준 값). */
+/** 키 1000인 몸. heads등신이고, 팔다리는 머리를 뺀 키에 어른의 비율로 붙는다. hand는 어른 손의 몇 배인지(키와 팔에 고르게 견준 값). */
 function body(o: { heads?: number; hand?: number; hands?: Array<Partial<HandSize>>; model?: boolean; arm?: number; leg?: number; foot?: number } = {}): BodySize {
   const height = 1000, head = height / (o.heads ?? 7), rest = (height - head) / (1 - HUMAN.head), arm = rest * HUMAN.arm, forearm = rest * HUMAN.forearm;
-  const unit = HUMAN.hand * height / handTimes(HUMAN.hand * height, { arm, forearm }, height)!, len = unit * (o.hand ?? 1), one = (side: 'R' | 'L', p: Partial<HandSize> = {}): HandSize => ({ side, ...(o.model === false ? {} : { length: len }), outline: len, width: len * HUMAN.handWidth / HUMAN.hand, arm, forearm, ...p });
+  const unit = HUMAN.hand * height / handTimes(HUMAN.hand * height, { arm }, height)!, len = unit * (o.hand ?? 1), one = (side: 'R' | 'L', p: Partial<HandSize> = {}): HandSize => ({ side, ...(o.model === false ? {} : { length: len }), outline: len, width: len * HUMAN.handWidth / HUMAN.hand, arm, forearm, ...p });
   return { height, head, hands: [one('R', o.hands?.[0]), one('L', o.hands?.[1])], arms: [{ side: 'R', len: arm * (o.arm ?? 1) }, { side: 'L', len: arm }], legs: [{ side: 'R', len: rest * HUMAN.leg * (o.leg ?? 1) }, { side: 'L', len: rest * HUMAN.leg }], feet: [{ side: 'R', len: height * HUMAN.foot * (o.foot ?? 1) }, { side: 'L', len: 60 }] };
 }
 const joints = 97;
 
 test('나16 맞는 예: 어른 몸, 2등신과 4등신 몸, 주먹과 비스듬한 손은 모두 통과하고 점수가 깎이지 않는다', () => {
   for (const heads of [2, 2.9, 4, 6, 7.5]) {
-    const gs = bodySizeChecks(body({ heads })); assert.ok(gs.every(g => g.pass), `${heads}등신: ${JSON.stringify(gs.filter(g => !g.pass))}`); assert.equal(verdict(gs), 'pass'); assert.equal(withProportion(joints, gs), joints);
+    const gs = bodySizeChecks(body({ heads })); assert.ok(gs.every(g => g.pass), `${heads}등신: ${JSON.stringify(gs.filter(g => !g.pass))}`); assert.equal(verdict(gs), 'pass'); assert.ok(gs.every(g => g.share === 100)); assert.ok(withProportion(joints, gs) >= joints);
   }
   const h = body().hands[0];
   // 주먹: 모델은 마디를 이어 재서 그대로이고 윤곽만 짧다. 비스듬한 손: 모델은 짧게 재고 윤곽은 그대로다.
@@ -100,6 +100,12 @@ test('나16 팔, 다리, 발의 경계', () => {
 test('비율의 점수 몫: 40%이고, 여러 부위의 평균이 아니라 가장 어긋난 부위 하나로 매긴다', () => {
   assert.equal(PROPORTION_WEIGHT, 0.4);
   assert.equal(withProportion(100, [{ share: 100 }, { share: 100 }, { share: 0 }]), 60); assert.equal(withProportion(100, [{ share: 100 }]), 100); assert.equal(withProportion(80, [{}]), 80);
+});
+
+test('나16 손 크기의 답: 관절 자리만 다른 안에서는 같은 질문이고, 손의 배율이나 판정이 달라지면 다시 묻는다', () => {
+  const id = (o: Parameters<typeof body>[0], drawn: string): string => { const g = handSizeCheck({ ...body(o), drawn })!; return lookId(checkLine({ id: g.id!, label: g.label, grade: g.grade!, pass: g.pass, text: g.value, where: g.where, same: g.same, about: '그림' })); };
+  assert.equal(id({ hand: 1.4 }, '1.00'), id({ hand: 1.45 }, '1.00'));
+  assert.notEqual(id({ hand: 1.4 }, '1.00'), id({ hand: 1.4 }, '1.10')); assert.notEqual(id({ hand: 1.4 }, '1.00'), id({ hand: 0.5 }, '1.00'));
 });
 
 test('나16은 run의 판정에 꼭 있어야 하는 검사다', () => { assert.ok((RUN_NEEDS as readonly string[]).includes('나16')); });

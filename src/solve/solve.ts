@@ -102,6 +102,8 @@ export interface GlobalItem {
   where?: string;
   /** 비율 점수 (0..100). 있으면 -4점 대신 종합 점수의 비율 몫(bodysize.ts)에 들어간다. */
   share?: number;
+  /** 질문 이름을 묶을 값 (verdict.ts의 same). */
+  same?: string;
   /** 다시 받을 파츠와, 지금 그림의 몇 배로 받아야 하는지. */
   redraw?: Array<{ part: string; times: number }>;
 }
@@ -613,7 +615,7 @@ export class Solver {
     for (const g of r.global) {
       out.push({ ...checkLine({
         id: g.id ?? g.key, label: g.label, grade: g.grade ?? (g.kind === 'fail' ? 'error' : 'info'), pass: g.pass, text: `${g.value}. ${g.detail}`,
-        ...(g.code ? { code: g.code } : {}), ...(g.limits ? { limits: g.limits } : {}), ...(g.unjudged ? { unjudged: g.unjudged } : {}), ...(g.settledAt ? { settledAt: g.settledAt } : {}), ...(g.where ? { where: g.where } : {}), about: seal, show: 'poses.webp',
+        ...(g.code ? { code: g.code } : {}), ...(g.limits ? { limits: g.limits } : {}), ...(g.unjudged ? { unjudged: g.unjudged } : {}), ...(g.settledAt ? { settledAt: g.settledAt } : {}), ...(g.where ? { where: g.where } : {}), ...(g.same ? { same: g.same } : {}), about: seal, show: 'poses.webp',
       }), ...(g.provisional ? { provisional: true as const } : {}) });
     }
     return out;
@@ -788,12 +790,13 @@ export class Solver {
     return ({ key: 'hands', label: '두 손의 크기', value: `손목 폭이 ${d.toFixed(2)}배 차이 (${r > l ? '앞쪽' : '뒤쪽'} 손이 큼)`, pass: false, kind: 'fail', id: '가9', grade: 'ask', code: 'REVIEW_NEEDED', detail: '한 사람의 두 손은 같은 크기예요. 한 손만 크거나 작게 그려진 것은 아닌지 보고 답해 주세요. 원근이나 손 모양 때문이면 ok예요.' });
   }
 
-  /** 나13, 나16에 넣을 크기들 (리그 좌표). 무기나 모자는 키에 넣지 않는다. */
+  /** 나13, 나16에 넣을 크기들 (리그 좌표). 정수리는 머리 파츠의 꼭대기다: 무기, 모자, 앞머리는 키에 넣지 않는다 (사람의 키도 머리카락을 빼고 잰다). */
   private bodySize(built: Built): BodySize {
     const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [] };
     const topOf = (n: string): number[] => { const x = built.xf.get(n), p = built.pieces.get(n); return x && p ? [xfApply(x, p.cx, p.box.y)[1]] : []; };
-    const crown = Math.min(...topOf('head'), ...topOf('hair_front')), hx = built.xf.get('head');
-    if (hx && a.head && built.soles.R !== undefined || hx && a.head && built.soles.L !== undefined) { out.height = -crown; out.head = xfApply(hx!, ...a.head!.chin)[1] - crown; }
+    const [crown] = topOf('head'), hx = built.xf.get('head');
+    if (hx && a.head && crown !== undefined && (built.soles.R ?? built.soles.L) !== undefined) { out.height = -crown; out.head = xfApply(hx, ...a.head.chin)[1] - crown; }
+    out.drawn = ['head', 'torso', ...SIDES.flatMap(s => [`arm_${s}`, `hand_${s}`, `leg_${s}`])].map(n => (built.xf.get(n)?.s ?? 0).toFixed(2)).join(',');
     // 한 장을 양쪽에 같이 쓰는 파츠는 한 번만 본다.
     for (const side of SIDES) {
       const hd = a.hand[side], hm = built.xf.get(`hand_${side}`), ll = a.leg[side], lm = built.xf.get(`leg_${side}`), lo = len(`arm_${side}_lo`), arm = len(`arm_${side}_up`) + lo, leg = len(`leg_${side}_up`) + len(`leg_${side}_lo`);

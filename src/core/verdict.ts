@@ -50,6 +50,8 @@ export interface CheckLine {
   unseen?: true;
   /** 이 줄이 무엇을 두고 한 말인지 가르는 값 (고른 관절 자리, 그림의 지문). 바뀌면 앞서 한 답은 쓰지 않는다. */
   about?: string;
+  /** 질문 이름을 잰 글(text) 대신 이 값에 묶는다: 글의 숫자는 안마다 조금씩 달라도 보고 답할 것은 같을 때 (나16의 손). */
+  same?: string;
 }
 
 /** 검사 결과 한 줄을 만든다. 기준에 출처가 없으면 오류를 경고로 내린다. */
@@ -74,7 +76,7 @@ export function fingerprint(s: string): string {
 
 /** 보고 답하는 질문의 이름. 잰 값이나 본 그림이 바뀌면 이름도 바뀌어서, 옛 답으로 새 리그를 통과시키지 못한다. */
 export function lookId(l: CheckLine): string {
-  return `look_${l.id}${l.where ? `_${l.where.replace(/[^\w가-힣]+/g, '-')}` : ''}_${fingerprint([l.id, l.where ?? '', l.text, l.about ?? ''].join('|')).slice(0, 8)}`;
+  return `look_${l.id}${l.where ? `_${l.where.replace(/[^\w가-힣]+/g, '-')}` : ''}_${fingerprint([l.id, l.where ?? '', l.same ?? l.text, l.about ?? ''].join('|')).slice(0, 8)}`;
 }
 
 /** 답: 괜찮음, 문제 있음, 모르겠음. */
