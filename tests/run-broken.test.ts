@@ -29,7 +29,7 @@ test('망가뜨린 입력: 팔 위쪽 끝을 자르면 합격하지 못하고 �
   assert.equal(r.code, EXIT.REVIEW);
   assert.ok(r.report!.candidates[0].checks.some(l => l.id === '나11' && l.grade === 'warn' && !l.pass));
   // 몸 비율 검사(나10~나14)는 모두 임시 기준이라고 적혀 나온다.
-  for (const [id, grade] of [['나10', 'warn'], ['나11', 'warn'], ['나12', 'info'], ['나13', 'info'], ['나14', 'info']]) {
+  for (const [id, grade] of [['나10', 'warn'], ['나11', 'warn'], ['나12', 'info'], ['나13', 'warn'], ['나14', 'info']]) {
     const l = r.report!.candidates[0].checks.find(c => c.id === id);
     assert.ok(l && l.grade === grade && l.provisional, `${id}: ${JSON.stringify(l)}`);
   }

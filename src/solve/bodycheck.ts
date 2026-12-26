@@ -1,4 +1,4 @@
-// 나10~나14: 몸 전체의 비율을 보는 검사. 값만 받아 판정하므로 그림 없이 시험할 수 있다. 파일 입출력 없음.
+// 나10~나14: 몸 전체의 비율을 보는 검사 (손, 팔다리의 크기를 보는 나16은 bodysize.ts). 값만 받아 판정하므로 그림 없이 시험할 수 있다. 파일 입출력 없음.
 import type { Limit } from '../core/verdict.js';
 import type { GlobalItem } from './solve.js';
 
@@ -20,6 +20,15 @@ export const HEADS_LIMITS: { min: Limit; max: Limit } = {
 /** 나14: 기준 그림과 닮음. */
 export const LIKE_LIMIT: Limit = { value: 0.8, unit: '닮음 (0..1)', about: '기준 그림에서 찾은 파츠 중심과 리그의 파츠 중심이 가까운 정도' };
 
+/** 점수가 줄어드는 자리: 여기까지 100점(full), 보고 답할 선에서 50점(look), 여기부터 0점(zero). 모두 임시다: 점수만 정하고 합격은 정하지 않는다. */
+export interface Curve { full: number; look: number; zero: number }
+/** 점수: 안쪽(full)이면 100, 보고 답할 선(look)에서 50, 끝(zero)에서 0. 사이는 고르게 줄어든다. */
+export function shareOf(v: number, low: Curve | null, high: Curve | null): number {
+  const side = (d: number, look: number, zero: number): number => (d <= 0 ? 100 : d <= look ? 100 - 50 * d / look : Math.max(0, 50 - 50 * (d - look) / (zero - look)));
+  const a = low ? side(low.full - v, low.full - low.look, low.full - low.zero) : 100, b = high ? side(v - high.full, high.look - high.full, high.zero - high.full) : 100;
+  return Math.min(a, b);
+}
+
 const pct = (v: number): string => `${+(v * 100).toFixed(1)}%`;
 
 /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. 잴 것이 없으면 null. */
@@ -28,7 +37,7 @@ export function ratioCheck(limbs: Array<{ label: string; up: number; lo: number 
   const { min, max } = RATIO_LIMITS, rs = limbs.map(l => ({ label: l.label, r: l.up / l.lo }));
   return {
     key: 'ratio', label: '길이 비율 (위:아래)', value: rs.map(x => `${x.label} ${x.r.toFixed(2)}`).join(', '), pass: rs.every(x => x.r >= min.value && x.r <= max.value),
-    kind: 'fail', id: '나10', grade: 'warn', limits: [min, max], code: 'LENGTH_RATIO', detail: `위팔:아래팔과 허벅지:정강이 모두 임시 기준 ${min.value}~${max.value} 안이어야 해요.`,
+    kind: 'fail', id: '나10', grade: 'warn', share: Math.min(...rs.map(x => shareOf(x.r, { full: min.value, look: 0.55, zero: 0.35 }, { full: max.value, look: 1.8, zero: 2.8 }))), limits: [min, max], code: 'LENGTH_RATIO', detail: `위팔:아래팔과 허벅지:정강이 모두 임시 기준 ${min.value}~${max.value} 안이어야 해요.`,
   };
 }
 
@@ -39,7 +48,7 @@ export function symmetryCheck(pairs: Array<{ label: string; r: number; l: number
   const art = over.filter(p => (p.drawn ?? 0) > 0.03 && p.d < (p.drawn ?? 0) + 0.04).map(p => p.label);
   return {
     key: 'symmetry', label: '좌우 뼈 길이 차', value: ds.map(p => `${p.label} ${(p.d * 100).toFixed(1)}%`).join(', '), pass: !over.length,
-    kind: 'fail', id: '나11', grade: 'warn', limits: [SYMMETRY_LIMIT], code: 'ASYMMETRY', over: over.map(p => p.label),
+    kind: 'fail', id: '나11', grade: 'warn', limits: [SYMMETRY_LIMIT], code: 'ASYMMETRY', share: shareOf(Math.max(...ds.map(p => p.d)), null, { full: SYMMETRY_LIMIT.value, look: 0.25, zero: 0.5 }), over: over.map(p => p.label),
     detail: `임시 기준은 ${pct(SYMMETRY_LIMIT.value)} 이하예요.${art.length ? ` ${art.join(', ')}의 차이는 파츠 그림의 길이가 좌우로 달라서 생겼어요. 3/4 옆모습의 먼 쪽이라 짧게 그린 것이면 괜찮아요.` : ''}`,
   };
 }
@@ -85,12 +94,14 @@ export function feetCheck(soleR: number, soleL: number, legLen: number): GlobalI
   };
 }
 
-/** 나13: 등신. */
+/** 나13: 등신. 정수리에서 바닥까지를 정수리에서 턱 밑까지로 나눈 값. */
 export function headsCheck(height: number, headLen: number): GlobalItem {
-  const { min, max } = HEADS_LIMITS, n = height / headLen;
+  const { min, max } = HEADS_LIMITS, n = height / headLen, pass = n >= min.value && n <= max.value;
   return {
-    key: 'proportion', label: '몸 비율', value: `${n.toFixed(1)}등신`, pass: n >= min.value && n <= max.value,
-    kind: 'info', id: '나13', limits: [min, max], detail: `키를 머리 길이로 나눈 값이에요. ${min.value}~${max.value}등신을 벗어나면 머리나 다리를 잘못 잡았을 수 있어요 (${max.value}는 임시 기준). 그림체에 따라 달라서 알림만 해요.`,
+    key: 'proportion', label: '몸 비율 (등신)', where: '머리', value: `${n.toFixed(1)}등신`, pass,
+    kind: 'fail', id: '나13', grade: 'warn', limits: [min, max], code: 'PROPORTION_ODD', share: shareOf(n, { full: 1.7, look: min.value, zero: 1 }, { full: 8.5, look: max.value, zero: 12 }),
+    redraw: pass ? [] : [{ part: 'head', times: n / (n < min.value ? 1.7 : 8.5) }],
+    detail: `키를 머리 길이로 나눈 값이에요. 기준은 ${min.value}~${max.value}등신이에요 (${max.value}는 임시 기준).${pass ? '' : ` 머리가 몸에 견줘 너무 ${n < min.value ? '크거나' : '작거나'}, 머리나 다리를 잘못 잡았을 수 있어요.`}`,
   };
 }
 

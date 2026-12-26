@@ -13,7 +13,8 @@ import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, s
 import { restLine } from './restcheck.js';
 import { contactLines } from './contact.js';
 import { SheetKey, acrossLines, fringeLines } from './edgeline.js';
-import { LIKE_LIMIT, evenAnkles, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
+import { LIKE_LIMIT, evenAnkles, feetCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
+import { type BodySize, bodySizeChecks, withProportion } from './bodysize.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx, toScreenPx } from '../core/screen.js';
@@ -97,6 +98,12 @@ export interface GlobalItem {
   unjudged?: string;
   /** 이 항목을 푸는 곳이 따로 있으면 그곳 (verdict.ts의 settledAt). */
   settledAt?: string;
+  /** 어느 부위를 두고 한 말인지 (나13, 나16). */
+  where?: string;
+  /** 비율 점수 (0..100). 있으면 -4점 대신 종합 점수의 비율 몫(bodysize.ts)에 들어간다. */
+  share?: number;
+  /** 다시 받을 파츠와, 지금 그림의 몇 배로 받아야 하는지. */
+  redraw?: Array<{ part: string; times: number }>;
 }
 
 export interface SolvedRig {
@@ -152,6 +159,8 @@ export interface SolveOptions {
   joinedProps?: Record<string, boolean>;
   /** 기준 그림에서 찾은 파츠의 배율 (몸통을 1로 보고)과 맞춤 점수. 손 크기를 정할 때 쓴다. */
   refScales?: Record<string, { score: number; scale: number }>;
+  /** 손 인식 모델이 찾은 손의 길이 (손목에서 가운뎃손가락 끝, 시트 px). 못 알아본 손은 없다. */
+  handLengths?: Record<string, number>;
   /** 기준 그림에서 재서 이미 정한 배율의 파츠 (가9). 손목 폭에 맞춘다고 다시 바꾸지 않는다. */
   fixedScales?: string[];
   /** 보고 답한 것 (answers.json의 checks). */
@@ -215,7 +224,7 @@ const BLENDS = { elbow: [0.55, 0.62, 0.7, 0.78, 0.85, 0.92, 1, 1.15, 1.3], knee:
 const BEND_WANT: Record<string, [number, number]> = { elbow: [-125, 5], knee: [-5, 125] };
 
 /** run의 판정에 꼭 있어야 하는 검사 (기준표의 번호). 다4, 다5, 다7은 목이나 손목이 있을 때만 있다. */
-export const RUN_NEEDS = ['가1', '가2', '가3', '가5', '가7', '가8', '가9', '다1', '다2', '다3', '다6', '다9', '라2', '라3', '라4', '라6', '라7', '라8', '라9', '마1', '마2', '차9'] as const;
+export const RUN_NEEDS = ['가1', '가2', '가3', '가5', '가7', '가8', '가9', '나16', '다1', '다2', '다3', '다6', '다9', '라2', '라3', '라4', '라6', '라7', '라8', '라9', '마1', '마2', '차9'] as const;
 
 /** 고른 관절 자리. */
 export function pickOf(c: RigChoice, joint: string): JointPick | undefined {
@@ -575,7 +584,8 @@ export class Solver {
     const global = this.globalChecks(built, choice);
     const wsum = joints.reduce((s, j) => s + (j.kind === 'rigid' ? 1 : 0.6), 0) || 1;
     let score = joints.reduce((s, j) => s + j.score * (j.kind === 'rigid' ? 1 : 0.6), 0) / wsum;
-    for (const g of global) if (!g.pass && g.kind === 'fail') score -= 4;
+    score = withProportion(score, global);
+    for (const g of global) if (!g.pass && g.kind === 'fail' && g.share === undefined) score -= 4;
     const r: SolvedRig = { variant: v, choice, built, joints, global, score: 0, raw: Math.max(0, Math.round(score * 10) / 10), lines: [], judged: judge([]), verdict: 'pass', pass: true, checked, summary: '', diff: '' };
     r.lines = this.allLines(r, lines);
     this.rejudge(r);
@@ -603,7 +613,7 @@ export class Solver {
     for (const g of r.global) {
       out.push({ ...checkLine({
         id: g.id ?? g.key, label: g.label, grade: g.grade ?? (g.kind === 'fail' ? 'error' : 'info'), pass: g.pass, text: `${g.value}. ${g.detail}`,
-        ...(g.code ? { code: g.code } : {}), ...(g.limits ? { limits: g.limits } : {}), ...(g.unjudged ? { unjudged: g.unjudged } : {}), ...(g.settledAt ? { settledAt: g.settledAt } : {}), about: seal, show: 'poses.webp',
+        ...(g.code ? { code: g.code } : {}), ...(g.limits ? { limits: g.limits } : {}), ...(g.unjudged ? { unjudged: g.unjudged } : {}), ...(g.settledAt ? { settledAt: g.settledAt } : {}), ...(g.where ? { where: g.where } : {}), about: seal, show: 'poses.webp',
       }), ...(g.provisional ? { provisional: true as const } : {}) });
     }
     return out;
@@ -716,7 +726,7 @@ export class Solver {
 
   /** 리그 전체를 보는 검사들. 하나에 함수 하나씩이다. 자기 검사만 고치면 된다. 해당이 없으면 null을 준다. */
   private globalChecks(built: Built, choice: RigChoice): GlobalItem[] {
-    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.proportion(built), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
+    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), ...bodySizeChecks(this.bodySize(built)), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. only를 주면 팔이나 다리만 본다. */
@@ -778,10 +788,29 @@ export class Solver {
     return ({ key: 'hands', label: '두 손의 크기', value: `손목 폭이 ${d.toFixed(2)}배 차이 (${r > l ? '앞쪽' : '뒤쪽'} 손이 큼)`, pass: false, kind: 'fail', id: '가9', grade: 'ask', code: 'REVIEW_NEEDED', detail: '한 사람의 두 손은 같은 크기예요. 한 손만 크거나 작게 그려진 것은 아닌지 보고 답해 주세요. 원근이나 손 모양 때문이면 ok예요.' });
   }
 
-  /** 나13: 몸 비율. */
-  private proportion(built: Built): GlobalItem | null {
-    const headL = lenOf(built.rig)('head');
-    return headL ? headsCheck(-built.rig.bounds.y0, headL) : null;
+  /** 나13, 나16에 넣을 크기들 (리그 좌표). 무기나 모자는 키에 넣지 않는다. */
+  private bodySize(built: Built): BodySize {
+    const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [] };
+    const topOf = (n: string): number[] => { const x = built.xf.get(n), p = built.pieces.get(n); return x && p ? [xfApply(x, p.cx, p.box.y)[1]] : []; };
+    const crown = Math.min(...topOf('head'), ...topOf('hair_front')), hx = built.xf.get('head');
+    if (hx && a.head && built.soles.R !== undefined || hx && a.head && built.soles.L !== undefined) { out.height = -crown; out.head = xfApply(hx!, ...a.head!.chin)[1] - crown; }
+    // 한 장을 양쪽에 같이 쓰는 파츠는 한 번만 본다.
+    for (const side of SIDES) {
+      const hd = a.hand[side], hm = built.xf.get(`hand_${side}`), ll = a.leg[side], lm = built.xf.get(`leg_${side}`), lo = len(`arm_${side}_lo`), arm = len(`arm_${side}_up`) + lo, leg = len(`leg_${side}_up`) + len(`leg_${side}_lo`);
+      if (arm && !a.shared.has(`arm_${side}`)) out.arms.push({ side, len: arm });
+      if (leg && !a.shared.has(`leg_${side}`)) out.legs.push({ side, len: leg });
+      if (ll?.foot && lm && !a.shared.has(`leg_${side}`)) out.feet.push({ side, len: ll.foot.length * lm.s });
+      if (!hd || !hm || a.shared.has(`hand_${side}`)) continue;
+      const px = this.opt.handLengths?.[`hand_${side}`], ref = this.refHand(side, hm.s);
+      out.hands.push({ side, ...(px ? { length: px * hm.s } : {}), outline: hd.length * hm.s, width: hd.width * hm.s, ...(arm ? { arm } : {}), ...(lo ? { forearm: lo } : {}), ...(ref === null ? {} : { ref }) });
+    }
+    return out;
+  }
+
+  /** 기준 그림에서 또렷이 찾은 손이 지금 리그의 손의 몇 배인지 (몸통이 1). 못 찾았으면 null. */
+  private refHand(side: Side, now: number): number | null {
+    const m = this.opt.refScales ?? {}, h = m[`hand_${side}`], t = m.torso;
+    return h && t && h.score >= HAND_REF_SCORE && t.score >= HAND_REF_SCORE ? h.scale / t.scale / now : null;
   }
 
   /** 나14: 기준 그림에서 찾은 파츠 중심과의 거리. */

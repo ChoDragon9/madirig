@@ -291,7 +291,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 손 좌우: 두 손이 서로 반대로만 붙어 있으면 이름이 바뀐 것이라 바꿔 붙인다 (그림 문제가 아니다).
   const handLm = new Map<number, HandLandmarks>(names.parts.filter(p => p.role === 'hand').map(p => [p.id, handLandmarks(split.parts.find(q => q.id === p.id)!, { flip: wristFlipped(p.id) })]));
   /** 손 인식 모델이 찾은 손끝 방향 (나15). 모델을 돌리지 않은 손은 없다. */
-  const handPoint = new Map<number, { dir: [number, number] | null; presence: number }>();
+  const handPoint = new Map<number, { dir: [number, number] | null; presence: number; length: number }>();
   // 손 인식 모델로 오른손인지 왼손인지 가린다 (윤곽이 좌우 대칭인 손은 건너뛴다).
   const handModel = new Map<number, HandModelVerdict>();
   if (!o.noVision) for (const [id, lm0] of [...handLm]) {
@@ -301,7 +301,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     let dirForSide = lm.dir;
     try {
       const td = Date.now(), pt = handDirection(img);
-      handPoint.set(id, { dir: pt.dir, presence: pt.presence });
+      handPoint.set(id, { dir: pt.dir, presence: pt.presence, length: pt.length });
       const dot = pt.dir ? pt.dir[0] * lm.dir[0] + pt.dir[1] * lm.dir[1] : 1;
       const clash = !!pt.dir && pt.presence >= HAND_SEEN && Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI > HAND_REVERSED;
       // 둘이 반대면, 좌우를 가릴 때는 모델이 찾은 방향으로 세운다 (손목 방향을 반대로 넣으면 반대쪽 손으로 판정되는 손이 있다).
@@ -694,7 +694,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     ...layerLines(place.layerConflicts, about),
   ];
   const solver = new Solver({
-    received,
+    received, handLengths: Object.fromEntries(names.parts.flatMap(p => { const m = handPoint.get(p.id); return m && m.presence >= HAND_SEEN && m.length > 0 ? [[p.name, m.length]] : []; })),
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: input.kind === 'folder' ? about : await sha256File(input.hashPath).catch(() => ''), // 폴더의 hashPath는 첫 파일 하나뿐이다
     namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen,

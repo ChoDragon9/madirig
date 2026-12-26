@@ -43,7 +43,7 @@ export async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, 
   try {
     const once = (): Promise<number> => cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, ...extra });
     code = await once();
-    if (looks && code === 5 && await seeScale(dir, extra.answers!)) code = await once();
+    if (looks && code === 5 && await seeScale(dir, extra.answers!, looks)) code = await once();
   }
   finally { process.stdout.write = write; process.stderr.write = err; }
   const report = await exists(join(dir, 'report.json')) ? JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')) as RunReport : null;

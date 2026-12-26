@@ -41,6 +41,8 @@ export interface HeadLandmarks {
   /** 목 그루터기 길이. 0이면 턱에서 바로 잘린 머리. */
   stubLength: number;
   top: [number, number];
+  /** 턱 밑: 목 그루터기가 시작되는 자리. */
+  chin: [number, number];
 }
 
 export interface TorsoLandmarks {
@@ -66,6 +68,8 @@ export interface HandLandmarks {
   wrist: Candidate[];
   wristWidth: number;
   stubLength: number;
+  /** 그루터기를 뺀 손의 길이와 가장 넓은 폭 (윤곽). */
+  length: number; width: number;
   /** 손목에서 손끝을 향하는 단위 벡터. */
   dir: [number, number];
   grip: [number, number];
@@ -292,7 +296,7 @@ export function headLandmarks(part: PartPiece): HeadLandmarks {
     cand(p, stubBottom - len * 0.3, '목 아래쪽', 0.6),
     cand(p, stubBottom - len * 0.85, '목 위쪽(턱 밑)', 0.6),
   ];
-  return { profile: p, neck, neckWidth, stubLength: len, top: profilePoint(p, 0) };
+  return { profile: p, neck, neckWidth, stubLength: len, top: profilePoint(p, 0), chin: profilePoint(p, stubTop) };
 }
 
 function median(a: Float32Array, from: number, to: number): number {
@@ -430,8 +434,9 @@ export function handLandmarks(part: PartPiece, opts: { flip?: boolean } = {}): H
     { ...cand(p, at(wristWidth * 0.9), '손목 그루터기, 더 안쪽', 0.6) },
     { ...cand(p, at(wristWidth * 0.3), '손목 그루터기, 끝 가까이', 0.55) },
   ];
+  let width = 0; for (let d = stub; d < L; d++) width = Math.max(width, p.wid[at(d)]);
   const sgn = wristEnd === 0 ? 1 : -1;
   const dir: [number, number] = [p.ux * sgn, p.uy * sgn];
   const grip = profilePoint(p, at(stub + (L - stub) * 0.5));
-  return { profile: p, wristEnd, wrist, wristWidth, stubLength: stub, dir, grip, confidence };
+  return { profile: p, wristEnd, wrist, wristWidth, stubLength: stub, length: L - stub, width, dir, grip, confidence };
 }

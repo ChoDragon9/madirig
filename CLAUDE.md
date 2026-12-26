@@ -102,6 +102,7 @@ npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js�
 | 그림이 든 한 파일 묶음과 한눈에 보기 (`bundle`, `overview` 명령, `src/cli/resultdir.ts`, `src/io/reportpage.ts`, `markdown.ts`, `src/render/overview.ts`) | `tests/bundle.test.ts` |
 | 계속 시도와 안 고르기: 굽는 관절 옮기기, 점수 묶기, 서로 다른 안, 모자란 까닭, 다음에 할 일 (`src/solve/candidates.ts`) | `tests/candidates.test.ts` |
 | 몸 비율: 위아래 뼈, 좌우 길이, 발 높이, 등신, 기준 그림과 닮음의 기준값 (`src/solve/bodycheck.ts`) | `tests/bodycheck.test.ts` (값만 넣는 시험) |
+| 몸에 견준 손, 팔, 다리, 발의 크기 (나16)와 비율의 점수 몫 (`src/solve/bodysize.ts`) | `tests/bodysize.test.ts` (값만 넣는 시험), 끝까지 돌리는 것은 `tests/run-proportion*.test.ts`. 손 크기에 답하지 않고 돌리려면 `LOOKS_OK`에서 `나16`을 빼요 |
 | 받은 그림 검사: 배경, 시트 끝, 큰 조각, 이름, 앞뒤 순서, 파츠 배율 (`src/core/received.ts`) | `tests/received.test.ts` |
 | 답을 본 그림에 묶기: 앞뒤 머리, 시점, 자리, 옮긴 자리(`nudge`)의 질문 이름 (`src/cli/run.ts`), 다시 받은 파츠의 배경과 잘린 끝 (`src/io/input.ts`, `parts.json`의 `received`), 파츠 폴더의 답과 파일 이름, `nudge` 값 살피기 | `tests/answers*.test.ts`: 옮긴 자리는 `answers-nudge`, 바꾼 이름은 `answers-rename`, 다시 쓰는 파츠 폴더는 `answers-folder`, 다시 받은 파츠는 `answers-received`, 그 밖은 `answers` |
 | 가장자리에 남은 배경색(가10), 관절을 가로지르는 선(다8) (`src/solve/edgeline.ts`) | `tests/edgeline.test.ts` |
@@ -124,7 +125,7 @@ npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js�
 - `run`을 끝까지 돌리는 테스트는 하나에 수십 초라 `run*.test.ts` 여러 파일에 나눠 뒀어요 (파일끼리는 동시에, 한 파일 안에서는 차례로 돌아요). 새 테스트는 주제에 맞는 파일에 두고 한 파일에 몰지 않아요. 맞는 파일이 없거나 이미 길면 `run-<주제>.test.ts`를 새로 만들어요.
   - 리깅 전 검수: `run-gate`(손), `run-gate-arm`(팔꿈치), `run-gate-wrist`(손목), `run-gate-parts`(있어야 할 부위), `run-gate-look`(보고 한 답), `run-human`, `run-human-shared`(사용자 확인)
   - 방향과 파츠: `run-direction`, `run-facing`(보는 쪽, 팔의 위아래), `run-props`(소품), `run-received`(다시 받은 파츠), `run-names`, `run-names-torso`, `run-names-hands`(이름과 두 손의 크기)
-  - 크기와 망가뜨린 입력: `run-scale`, `run-scale-hand`, `run-scale-head`(파츠 배율), `run-hands`, `run-hands-sleeve`(손 크기), `run-size`, `run-size-mirror`(시트 크기), `run-broken`(망가뜨린 입력)
+  - 크기와 망가뜨린 입력: `run-scale`, `run-scale-hand`, `run-scale-head`(파츠 배율), `run-hands`, `run-hands-sleeve`(손 크기), `run-proportion`, `run-proportion-ref`(몸에 견준 손 크기), `run-size`, `run-size-mirror`(시트 크기), `run-broken`(망가뜨린 입력)
   - 그 밖: `run-ask`(묻고 이어 가기, 옛 결과), `run-same`(같은 입력이면 같은 결과), `run-preview`(미리보기), `run`
 - 테스트 이름은 지켜야 할 동작을 한국어 한 문장으로 적어요. 예: `'해부학 사전 검수: 팔꿈치가 거꾸로 꺾인 팔은 리깅하지 않고, 앞으로 굽은 팔은 통과한다'`
 

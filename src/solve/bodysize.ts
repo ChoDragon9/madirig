@@ -1,0 +1,159 @@
+// 나16: 손, 팔, 다리, 발, 머리의 크기를 키와 서로에 견주는 검사. 값만 받아 판정하므로 그림 없이 시험할 수 있다. 파일 입출력 없음.
+//
+// 기준 그림과 견주는 검사(가9)는 시트와 기준 그림이 함께 틀리거나 기준 그림의 손이 가려지면 아무 말도 못 한다. 여기서는 그 캐릭터 제 몸에 견준다.
+// 어른의 비율을 그대로 쓰면 짧은 몸이 다 걸리므로 두 가지로 푼다.
+// - 손은 키, 팔, 아래팔 셋에 견준 값의 가운데(기하 평균)를 본다. 애니 캐릭터 180명을 잰 표에서 손은 머리가 크든 작든 키의 8~12%였다.
+// - 팔과 다리는 키가 아니라 머리를 뺀 키에 견준다. 머리가 큰 만큼 짧아진 것은 문제가 아니다.
+import type { Limit } from '../core/verdict.js';
+import { iGa } from '../core/ko.js';
+import { type Curve, headsCheck, shareOf } from './bodycheck.js';
+import type { GlobalItem } from './solve.js';
+
+type Side = 'R' | 'L';
+/** 어른의 몸. 키를 1로 본 길이. 팔은 어깨에서 손목, 다리는 고관절에서 발목까지. */
+export const HUMAN = { hand: 0.108, handWidth: 0.0615, arm: 0.332, forearm: 0.146, leg: 0.491, head: 0.13, foot: 0.152 } as const;
+const ADULT = '어른: 위팔 0.186, 아래팔 0.146, 허벅지와 정강이 0.491, 발 0.152 (Winter의 표, 기준표 [11]). 손 0.108 (PMC9171874 남자 200명, PMC9225906 중국 성인 0.11)';
+const TOONS = '미국과 일본 극장 애니 캐릭터 180명을 잰 표 (Symmetry 2020, 12(8), 1261, 표 3)';
+
+/**
+ * 손 길이 ÷ 키가 이보다 크면 오류. 같은 표의 묶음별 평균에 표준편차 2배를 더한 값 (2배는 WHO 성장 표준이 정상과 비정상을 가르는 선).
+ * 3등신보다 작은 몸은 머리가 가장 큰 묶음(미국 아이 캐릭터, 2.2등신: 0.118 ± 0.048), 나머지는 손이 가장 큰 묶음(미국 남자 캐릭터: 0.124 ± 0.036)을 쓴다.
+ */
+const cap = (value: number, who: string): Limit => ({ value, unit: '키 대비', about: `손 길이의 위 한계 (${who})`, source: `${TOONS}의 평균 + 표준편차 2배. 2배는 WHO 성장 표준의 비정상 기준` });
+export const HAND_CAP = { chibi: cap(0.214, '3등신보다 작은 몸'), other: cap(0.196, '3등신부터') };
+export const CHIBI_HEADS = 3;
+
+const GAHIRI = '가히리 17벌의 1안: 맞는 13벌은 0.73~1.17배, 손이 큰 3벌은 1.22~1.54배, 일부러 크게 그린 1벌은 1.25~1.38배';
+/** 손이 어른의 몇 배인지. 이 밖이면 그림을 보고 답하게 한다. */
+export const HAND_LOOK: { min: Limit; max: Limit; chibiMax: Limit } = {
+  min: { value: 0.65, unit: '어른의 배수', about: '손 크기의 아래 한계', basis: GAHIRI },
+  max: { value: 1.2, unit: '어른의 배수', about: '손 크기의 위 한계', basis: `${GAHIRI}. 맞는 그림과 큰 그림의 사이가 좁다. ${TOONS}에서 키에 견준 묶음별 평균은 0.74~1.15배` },
+  chibiMax: { value: 1.3, unit: '어른의 배수', about: '손 크기의 위 한계 (3등신보다 작은 몸)', basis: `${TOONS}에서 2.2등신 묶음의 평균이 1.09배라 1.2에 그만큼 곱함. 3등신보다 작은 실제 그림으로는 재 보지 못함` },
+};
+const LIMBS = `${ADULT}. 머리를 뺀 키에 견주면 팔 0.38, 다리 0.56. 가히리 17벌은 팔 0.23~0.39, 다리 0.36~0.62`;
+/** 팔과 다리 ÷ (키 - 머리), 발 ÷ 키. */
+export const LIMB_LOOK: Record<'arm' | 'leg' | 'foot', { min: Limit; max: Limit }> = {
+  arm: { min: { value: 0.25, unit: '머리를 뺀 키 대비', about: '팔 길이의 아래 한계', basis: LIMBS }, max: { value: 0.54, unit: '머리를 뺀 키 대비', about: '팔 길이의 위 한계', basis: LIMBS } },
+  leg: { min: { value: 0.33, unit: '머리를 뺀 키 대비', about: '다리 길이의 아래 한계', basis: LIMBS }, max: { value: 0.79, unit: '머리를 뺀 키 대비', about: '다리 길이의 위 한계', basis: LIMBS } },
+  foot: { min: { value: 0.05, unit: '키 대비', about: '발 길이의 아래 한계', basis: ADULT }, max: { value: 0.21, unit: '키 대비', about: '발 길이의 위 한계', basis: `${ADULT}. 가히리 17벌은 0.12~0.19` } },
+};
+/** 윤곽으로 잰 손은 주먹이면 편 손의 이 배로 짧게 재진다 (길이 0.6배, 폭 그대로: 넓이의 제곱근 0.77배). */
+export const FIST = 0.77;
+/** 윤곽으로 잰 크기가 모델로 잰 크기의 이 배를 넘고 위 한계도 넘으면 모델의 길이를 믿지 않고 묻는다 (임시. 가히리 34손에서는 가장 커야 1.07배). 비스듬한 큰 손이나 장갑을 모델이 짧게 재는 경우다. */
+export const DISAGREE = 1.25;
+
+export interface HandSize {
+  side: Side;
+  /** 손 인식 모델이 찾은 손목에서 가운뎃손가락 끝까지 (마디를 이은 길이). 못 알아봤으면 없다. */
+  length?: number;
+  /** 윤곽에서 잰 길이(손목 그루터기를 뺀)와 가장 넓은 폭. */
+  outline: number; width: number;
+  arm?: number; forearm?: number;
+  /** 기준 그림의 손 ÷ 지금 손 (몸 크기를 맞춘 뒤). 찾지 못했으면 없다. */
+  ref?: number;
+}
+export interface BodySize {
+  /** 정수리에서 바닥까지. 머리나 다리가 없으면 없다. */
+  height?: number;
+  /** 정수리에서 턱 밑까지. */
+  head?: number;
+  hands: HandSize[];
+  arms: Array<{ side: Side; len: number }>;
+  legs: Array<{ side: Side; len: number }>;
+  feet: Array<{ side: Side; len: number }>;
+}
+
+/** 손 길이 하나를 어른의 손과 견준 배수: 키, 팔, 아래팔에 견준 값의 기하 평균. 견줄 것이 없으면 null. */
+export function handTimes(len: number, h: Pick<HandSize, 'arm' | 'forearm'>, height?: number): number | null {
+  const by = [[height, 1], [h.arm, HUMAN.arm], [h.forearm, HUMAN.forearm]].flatMap(([own, adult]) => (own ? [(len / own) / (HUMAN.hand / adult!)] : []));
+  return by.length ? by.reduce((s, v) => s * v, 1) ** (1 / by.length) : null;
+}
+
+/** 종합 점수에서 비율이 차지하는 몫 (임시). 여러 부위 가운데 가장 어긋난 것 하나의 점수를 쓴다: 평균을 내면 손 하나가 이상한 것이 묻힌다. */
+export const PROPORTION_WEIGHT = 0.4;
+/** 재지 못한 비율이 받을 수 있는 가장 높은 점수. 모르는 것에 만점을 주지 않는다. */
+export const UNMEASURED_SHARE = 75;
+/** 관절 점수와 비율 점수를 합친다. */
+export function withProportion(joints: number, items: ReadonlyArray<Pick<GlobalItem, 'share'>>): number {
+  const s = items.flatMap(i => (i.share === undefined ? [] : [i.share]));
+  return s.length ? joints * (1 - PROPORTION_WEIGHT) + Math.min(...s) * PROPORTION_WEIGHT : joints;
+}
+
+const pct = (v: number): string => `${(v * 100).toFixed(1)}%`, x2 = (v: number): string => `${v.toFixed(2)}배`;
+const SIDE: Record<Side, string> = { R: '앞쪽', L: '뒤쪽' };
+
+interface HandRead { h: HandSize; /** 어른의 몇 배로 볼지. */ times: number; /** 모델로 잰 값. */ sure: boolean; big: boolean; small: boolean; over: boolean; vague: boolean }
+function readHand(h: HandSize, b: BodySize, chibi: boolean): HandRead | null {
+  const est = Math.sqrt(Math.max(0, h.outline) / HUMAN.hand * h.width / HUMAN.handWidth) * HUMAN.hand, byShape = handTimes(est, h, b.height), byModel = h.length ? handTimes(h.length, h, b.height) : null;
+  if (byShape === null) return null;
+  const max = chibi ? HAND_LOOK.chibiMax.value : HAND_LOOK.max.value, min = HAND_LOOK.min.value;
+  // 굽힌 손가락과 비스듬한 손은 실제보다 짧게 재질 뿐 길게 재지지 않는다. 그래서 작다는 판정은 윤곽으로 재도 작을 때만 한다.
+  const times = byModel === null ? byShape : byModel >= 1 ? byModel : Math.min(1, Math.max(byModel, byShape)), split = byModel !== null && byShape > max && byShape > byModel * DISAGREE;
+  const over = !!h.length && !!b.height && h.length / b.height > (chibi ? HAND_CAP.chibi : HAND_CAP.other).value;
+  const big = over || times > max, small = times < (byModel === null ? min * FIST : min);
+  // 모델이 못 알아본 손은 주먹인지 편 손인지 모른다. 주먹이어도 크지 않고 편 손이어도 작지 않을 때만 잰 것으로 친다.
+  return { h, times, sure: byModel !== null && !split, big, small, over, vague: !big && !small && (split || byModel === null && (times / FIST > max || times < min)) };
+}
+
+/** 나16의 손: 어른과 견준 크기. 손이 없거나 견줄 것이 없으면 null. */
+export function handSizeCheck(b: BodySize): GlobalItem | null {
+  const heads = b.height && b.head ? b.height / b.head : undefined, chibi = heads !== undefined && heads < CHIBI_HEADS;
+  const rs = b.hands.flatMap(h => readHand(h, b, chibi) ?? []);
+  if (!rs.length) return b.hands.length ? unmeasured('손', '키도 팔 길이도 알 수 없어 손 크기를 견줄 것이 없어요.') : null;
+  const max = chibi ? HAND_LOOK.chibiMax : HAND_LOOK.max, min = HAND_LOOK.min, share = (r: HandRead): number => Math.min(r.sure ? 100 : UNMEASURED_SHARE, shareOf(r.times, { full: 0.75, look: min.value, zero: 0.35 }, { full: max.value - 0.05, look: max.value, zero: max.value + 0.6 }));
+  const bad = rs.filter(r => r.big || r.small), vague = rs.filter(r => r.vague), over = rs.some(r => r.over), worst = Math.min(...rs.map(share));
+  const say = (r: HandRead): string => {
+    const len = r.h.length, own = len ? [b.height ? `키의 ${pct(len / b.height)}` : '', r.h.arm ? `팔의 ${pct(len / r.h.arm)}` : '', r.h.forearm ? `아래팔의 ${pct(len / r.h.forearm)}` : ''].filter(Boolean).join(', ') : '윤곽으로 어림';
+    return `${SIDE[r.h.side]} 손 어른의 ${x2(r.times)} (${own})`;
+  };
+  const base = { key: 'handsize', label: '손 크기 (몸 비율)', where: '손', value: rs.map(say).join(', '), kind: 'fail' as const, id: '나16', share: worst };
+  const std = `어른은 손목에서 가운뎃손가락 끝까지가 키의 ${pct(HUMAN.hand)}, 팔의 ${pct(HUMAN.hand / HUMAN.arm)}, 아래팔의 ${pct(HUMAN.hand / HUMAN.forearm)}예요.`;
+  if (bad.length) {
+    const like = bad.every(r => r.h.ref !== undefined && Math.abs(r.h.ref - 1) <= 0.11), fix = bad.map(r => `${SIDE[r.h.side]} 손은 지금의 약 ${x2(1 / r.times)}`).join(', ');
+    return {
+      ...base, pass: false, grade: over ? 'error' : 'warn', code: 'PROPORTION_ODD', limits: over ? [chibi ? HAND_CAP.chibi : HAND_CAP.other] : bad.some(r => r.big) ? [max] : [min],
+      redraw: bad.map(r => ({ part: `hand_${r.h.side}`, times: 1 / r.times })),
+      detail: `${std} ${over ? `손 길이가 키의 ${pct((chibi ? HAND_CAP.chibi : HAND_CAP.other).value)}를 넘으면 불합격이에요.` : `임시 기준은 어른의 ${min.value}~${max.value}배예요.`} ${bad[0].big ? '손이 몸에 견줘 너무 커요' : '손이 몸에 견줘 너무 작아요'}. 고치려면 ${fix} 크기로 다시 받으세요.${like ? ' 기준 그림의 손도 같은 크기예요. 일부러 이렇게 그린 캐릭터인지 봐 주세요.' : ''}`,
+    };
+  }
+  if (vague.length) return { ...base, pass: false, grade: 'ask', provisional: true, code: 'PROPORTION_UNMEASURED', detail: `${std} 손 인식 모델이 ${vague.length === rs.length ? '손을' : `${vague.map(r => SIDE[r.h.side]).join(', ')} 손을`} 알아보지 못했거나 윤곽과 다르게 재서, 주먹인지 편 손인지에 따라 크기가 달라져요. 손이 얼굴이나 팔에 견줘 너무 크거나 작지 않은지 보고 답해 주세요.` };
+  return { ...base, pass: true, grade: 'warn', limits: [min, max], detail: `${std} 임시 기준은 어른의 ${min.value}~${max.value}배예요.` };
+}
+
+const unmeasured = (where: string, detail: string): GlobalItem => ({ key: 'bodysize', label: '몸 비율', where, value: '재지 못함', pass: false, kind: 'fail', id: '나16', grade: 'ask', provisional: true, code: 'PROPORTION_UNMEASURED', share: UNMEASURED_SHARE, detail: `${detail} 그림을 보고 답해 주세요.` });
+
+/** 나16의 팔, 다리, 발. */
+export function limbSizeChecks(b: BodySize): GlobalItem[] {
+  if (!b.height || !b.head) return b.arms.length || b.legs.length ? [unmeasured('팔다리', '머리나 다리가 없어 키를 알 수 없고, 팔다리 길이를 견줄 것이 없어요.')] : [];
+  const h = b.height, body = h - b.head;
+  const one = (kind: 'arm' | 'leg', ko: string, list: BodySize['arms'], curve: { low: Curve; high: Curve }, adult: number): GlobalItem[] => {
+    if (!list.length) return [];
+    const { min, max } = LIMB_LOOK[kind], rs = list.map(l => ({ side: l.side, v: l.len / body })), bad = rs.filter(r => r.v < min.value || r.v > max.value);
+    return [{
+      key: `${kind}size`, label: `${ko} 길이 (몸 비율)`, where: ko, value: rs.map(r => `${SIDE[r.side]} ${pct(r.v)}`).join(', '), pass: !bad.length, kind: 'fail', id: '나16', grade: 'warn', limits: [min, max], code: 'PROPORTION_ODD',
+      share: Math.min(...rs.map(r => shareOf(r.v, curve.low, curve.high))), redraw: bad.map(r => ({ part: `${kind}_${r.side}`, times: (r.v < min.value ? min.value * 1.2 : max.value / 1.2) / r.v })),
+      detail: `머리를 뺀 키에 견준 길이예요. 어른은 ${pct(adult)}, 임시 기준은 ${pct(min.value)}~${pct(max.value)}예요.${bad.length ? ` ${bad.map(r => `${SIDE[r.side]} ${iGa(ko)} 너무 ${r.v < min.value ? '짧아요' : '길어요'}`).join(', ')}. 관절 자리를 잘못 잡은 것인지, 그림이 그런 것인지 봐 주세요.` : ''}`,
+    }];
+  };
+  const out = [
+    ...one('arm', '팔', b.arms, { low: { full: 0.28, look: 0.25, zero: 0.12 }, high: { full: 0.46, look: 0.54, zero: 0.85 } }, HUMAN.arm / (1 - HUMAN.head)),
+    ...one('leg', '다리', b.legs, { low: { full: 0.36, look: 0.33, zero: 0.18 }, high: { full: 0.68, look: 0.79, zero: 1 } }, HUMAN.leg / (1 - HUMAN.head)),
+  ];
+  if (b.feet.length) {
+    // 앞을 보는 발은 짧게 그려진다. 그래서 두 발 가운데 긴 쪽만 본다.
+    const { min, max } = LIMB_LOOK.foot, f = b.feet.reduce((x, y) => (y.len > x.len ? y : x)), v = f.len / h, pass = v >= min.value && v <= max.value;
+    out.push({
+      key: 'footsize', label: '발 길이 (몸 비율)', where: '발', value: `${SIDE[f.side]} ${pct(v)}`, pass, kind: 'fail', id: '나16', grade: 'warn', limits: [min, max], code: 'PROPORTION_ODD', share: shareOf(v, { full: 0.06, look: 0.05, zero: 0.02 }, { full: 0.19, look: 0.21, zero: 0.32 }),
+      redraw: pass ? [] : [{ part: `leg_${f.side}`, times: (v < min.value ? min.value * 1.2 : max.value / 1.2) / v }],
+      detail: `두 발 가운데 긴 쪽을 키에 견준 길이예요. 어른은 ${pct(HUMAN.foot)}, 임시 기준은 ${pct(min.value)}~${pct(max.value)}예요.${pass ? '' : ` 발이 너무 ${v < min.value ? '작아요' : '커요'}.`}`,
+    });
+  }
+  return out;
+}
+
+/** 나13과 나16 모두. */
+export function bodySizeChecks(b: BodySize): GlobalItem[] {
+  const head = b.height && b.head ? [headsCheck(b.height, b.head)] : [], hand = handSizeCheck(b);
+  return [...head, ...(hand ? [hand] : []), ...limbSizeChecks(b)];
+}
+

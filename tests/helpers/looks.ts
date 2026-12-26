@@ -24,6 +24,8 @@ export const LOOKS_OK: Looks = {
   // 기준 그림에서 못 찾은 파츠(인형의 뒷머리는 거의 가려져 있다), 손 그림이 온전한지, 부위가 섞이지 않았는지, 기준 그림 자체가 맞는지.
   // 기준 그림에 틀려 보이는 곳이 있을 때의 질문(가13:ref_wrong)은 넣지 않는다: 그 질문이 뜻밖에 나오면 테스트가 멈춰야 한다.
   '가6:match': 'ok', '가11:hands': 'ok', '가12:parts': 'ok', '가13:ref': 'ok',
+  // 손 크기(나16)는 잰 값에 묶인 질문이라 seeScale()이 답한다. 손 크기를 시험하는 테스트는 이 줄을 빼고 돌린다.
+  '나16': 'ok',
 };
 
 /** 시트와 기준 그림 파일에서 질문 이름을 만든다 (run이 만드는 이름과 같다). */
@@ -34,7 +36,7 @@ export async function lookNames(looks: Looks, sheet: string, refPath: string | n
   const ids = Array.from({ length: 24 }, (_, i) => i + 1);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(looks)) {
-    const [table, where] = k.split(':');
+    const [table, where] = k.split(':'); if (!where) continue;
     if (where === 'limbs') {
       // 인형 시트에서는 R과 L이 늘 이웃한 번호이고, 두 팔이 두 다리보다 앞 번호다.
       const pair = (r: number): { idR: number; idL: number } => ({ idR: r, idL: r + 1 });
@@ -52,15 +54,17 @@ export async function lookNames(looks: Looks, sheet: string, refPath: string | n
 
 /**
  * 인형은 주먹의 손목이 팔보다 가늘어서 madirig가 손을 1.35배로 키우고, 파츠 배율(가9)을 보고 답하라고 한다.
- * 결과에 남은 것이 그 질문과 눈 확인(차9)뿐이면, 가9 질문에만 "괜찮다"고 답을 더하고 true를 준다 (그러면 한 번 더 돌린다).
- * 다른 것이 하나라도 남아 있으면 건드리지 않는다. 가9 질문은 잰 값에 묶여 있어서 돌리기 전에는 이름을 알 수 없다.
+ * 그 주먹은 손 인식 모델이 알아보지 못하고 키운 뒤에는 어른의 1.5배라서, 손 크기(나16)도 보고 답하라고 한다.
+ * 결과에 남은 것이 두 질문과 눈 확인(차9)뿐이면, 두 질문에만 "괜찮다"고 답을 더하고 true를 준다 (그러면 한 번 더 돌린다).
+ * looks에 나16이 없으면 손 크기에는 답하지 않는다. 다른 것이 하나라도 남아 있으면 건드리지 않는다. 두 질문은 잰 값에 묶여 있어서 돌리기 전에는 이름을 알 수 없다.
  */
-export async function seeScale(dir: string, answers: string): Promise<boolean> {
-  type Lines = Array<{ id: string; look?: { id: string; state: string } }>;
+export async function seeScale(dir: string, answers: string, looks: Looks = LOOKS_OK): Promise<boolean> {
+  type Lines = Array<{ id: string; where?: string; look?: { id: string; state: string } }>;
+  const size = (l: Lines[number]): boolean => l.id === '나16' && l.where === '손';
   const report = await readFile(join(dir, 'report.json'), 'utf8').then(s => JSON.parse(s) as { candidates?: Array<{ checks: Lines }> }).catch(() => null);
   const open = (v: Lines): Lines => v.filter(l => l.look?.state === 'open');
-  if (!report?.candidates?.length || !open(report.candidates[0].checks).every(l => l.id === '가9' || l.id === '차9')) return false;
-  const ids = report.candidates.flatMap(c => open(c.checks)).filter(l => l.id === '가9').map(l => l.look!.id);
+  if (!report?.candidates?.length || !open(report.candidates[0].checks).every(l => l.id === '가9' || l.id === '차9' || size(l))) return false;
+  const ids = report.candidates.flatMap(c => open(c.checks)).filter(l => l.id === '가9' || looks['나16'] === 'ok' && size(l)).map(l => l.look!.id);
   if (!ids.length) return false;
   const given = JSON.parse(await readFile(answers, 'utf8')) as { checks?: Record<string, string> };
   await writeFile(answers, JSON.stringify({ ...given, checks: { ...(given.checks ?? {}), ...Object.fromEntries(ids.map(i => [i, 'ok'])) } }));

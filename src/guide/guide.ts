@@ -136,11 +136,13 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     g.codes.add(lim.code); g.lims.push(lim); groups.set(k, g);
   }
   const asym = !!solved && solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
+  // 몸에 견줘 크기가 이상한 부위(나13, 나16): 불합격이거나, 보고 문제가 있다고 답한 것만 다시 받는다.
+  const odd = !solved ? [] : [...solved.rigs[0].judged.errors, ...solved.rigs[0].judged.rejected].flatMap(l => solved.rigs[0].global.filter(g => g.id === l.id && g.where === l.where && !g.pass).flatMap(g => (g.redraw ?? []).map(r => ({ ...r, why: `${g.value}. ${g.detail}` }))));
   const fails = a.anatomyFails ?? [];
   // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
   const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
   const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'HAND_BROKEN' || f.code === 'PART_MIXED') && f.id > 0) || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD' || (f.code === 'LEG_BENT_FORWARD' && f.blocking)) && !mirroredParts.has(f.part)));
-  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length && !bends.length) return null;
+  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !odd.length && !a.handWrong.length && !bends.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
   await mkdir(join(gdir, '지금'), { recursive: true });
@@ -283,6 +285,26 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
         ].join('\n'),
       });
     }
+  }
+
+  for (const o of odd) {
+    const now = await putPart('지금', o.part), to = o.times < 1 ? '작게' : '크게', k = o.times.toFixed(2);
+    if (!now) continue;
+    items.push({
+      n: items.length + 1, part: o.part, other: 'torso', joint: '', code: 'PROPORTION_ODD', title: `몸에 견줘 너무 ${o.times < 1 ? '커요' : '작아요'} (지금의 약 ${k}배가 맞아요)`,
+      where: `${partKo(o.part)} 파츠(\`${o.part}\`)${o.part.startsWith('leg_') ? '. 발만 이상하면 발만 바꿔도 돼요' : ' 전체'}.`,
+      why: `${o.why} 이 도구는 기준 그림도 같은 크기로 틀렸을 수 있어서 파츠를 몰래 줄이거나 키우지 않아요.`,
+      files: [now, refRel].filter((x): x is string => !!x), save: `${o.part}.png`,
+      prompt: [
+        `첨부한 ${o.part}.png는 지금 쓰는 ${partKo(o.part)} 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,
+        `${o.part}.png와 같은 그림체, 같은 색, 같은 외곽선 굵기, 같은 각도로 이 파츠 하나만 다시 그려 주세요.`,
+        '',
+        '고칠 곳은 크기 하나입니다.',
+        `- 전체 크기를 지금의 약 ${k}배로 ${to} 그려 주세요. 외곽선 굵기는 그대로 둡니다.`,
+        `- 모양, 방향, 색, 무늬는 ${o.part}.png 그대로 두세요.`,
+        '', outSpec,
+      ].join('\n'),
+    });
   }
 
   // 그리는 순서를 한 장으로 못 맞추는 파츠.

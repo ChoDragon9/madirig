@@ -1,7 +1,7 @@
 // 나10~나14: 몸 비율 검사. 기준표의 틀린 예와 맞는 예, 그리고 경계를 값만 넣어 시험한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FEET_LIMIT, HEADS_LIMITS, LIKE_LIMIT, RATIO_LIMITS, SYMMETRY_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck, shortLimbs, evenAnkles } from '../src/solve/bodycheck.js';
+import { FEET_LIMIT, HEADS_LIMITS, LIKE_LIMIT, RATIO_LIMITS, SYMMETRY_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck, shortLimbs, evenAnkles, shareOf } from '../src/solve/bodycheck.js';
 import { LIKE_ASK, type GlobalItem } from '../src/solve/solve.js';
 import { checkLine, isProvisional, judge } from '../src/core/verdict.js';
 
@@ -54,11 +54,22 @@ test('나12 두 발 높이: 한 발이 다리 길이의 10% 위에 있으면 알
   assert.equal(feetCheck(-6, 0, 300).pass, true); assert.equal(feetCheck(-7, 0, 300).pass, false);
 });
 
-test('나13 등신: 머리카락까지 머리로 재서 1.2등신이 된 것은 알리고, 1.6등신 마스코트는 넘긴다', () => {
+test('나13 등신: 머리카락까지 머리로 재서 1.2등신이 된 것은 경고하고 머리를 몇 배로 다시 받을지 적고, 1.6등신 마스코트는 넘긴다', () => {
   const bad = headsCheck(480, 400);
-  assert.equal(bad.pass, false); assert.equal(bad.kind, 'info'); assert.equal(bad.value, '1.2등신');
+  assert.equal(bad.pass, false); assert.equal(bad.grade, 'warn'); assert.equal(bad.code, 'PROPORTION_ODD'); assert.equal(bad.value, '1.2등신'); assert.equal(worst(bad), 'review');
+  assert.equal(bad.redraw![0].part, 'head'); assert.ok(bad.redraw![0].times < 1); assert.ok(headsCheck(1000, 100).redraw![0].times > 1); assert.deepEqual(headsCheck(480, 300).redraw, []);
   assert.equal(headsCheck(480, 300).pass, true);
   assert.deepEqual([149, 150, 900, 901].map(h => headsCheck(h, 100).pass), [false, true, true, false]);
+});
+
+test('비율 점수: 기준 안쪽은 100점, 보고 답할 선에서 50점, 그 밖은 0점까지 줄어든다', () => {
+  const low = { full: 0.7, look: 0.5, zero: 0.3 }, high = { full: 1.1, look: 1.3, zero: 1.7 };
+  assert.deepEqual([0.7, 1, 1.1].map(v => shareOf(v, low, high)), [100, 100, 100]);
+  for (const [v, want] of [[0.5, 50], [1.3, 50], [1.2, 75], [1.5, 25], [1.7, 0], [3, 0], [0.3, 0], [0, 0]]) assert.ok(Math.abs(shareOf(v, low, high) - want) < 0.01, `${v}: ${shareOf(v, low, high)}`);
+  // 기준을 넘은 뼈 비율, 좌우 차, 등신은 만점을 받지 못하고, 안쪽은 만점이다.
+  assert.ok(ratioCheck([{ label: '팔 R', up: 260, lo: 40 }])!.share! < 50); assert.equal(ratioCheck([{ label: '팔 R', up: 100, lo: 100 }])!.share, 100);
+  assert.ok(symmetryCheck([{ label: '위팔', r: 100, l: 60 }])!.share! < 50); assert.equal(symmetryCheck([{ label: '위팔', r: 100, l: 95 }])!.share, 100);
+  assert.ok(headsCheck(120, 100).share! < 50); assert.equal(headsCheck(600, 100).share, 100);
 });
 
 test('나14 닮음: 팔이 골반에 붙은 리그는 기준 아래, 팔 자세만 다른 기준 그림은 기준 위다', () => {

@@ -81,6 +81,8 @@ export const PROBLEMS: Record<string, ProblemDoc> = {
   RIG_DATA: { kind: 'rig', title: '리그 파일의 숫자나 이름이 깨짐', meaning: '숫자가 아닌 값, 같은 이름, 없는 것을 가리키는 이름, 없는 그림 파일이 있어요.', fix: '알려 준 곳을 고치거나 madirig run으로 다시 만드세요.' },
   RANGE_UNCHECKED: { kind: 'rig', title: '검사하지 않은 각도를 씀', meaning: '리그가 허용하는 각도 가운데 이음매와 메시를 검사하지 않은 각도가 있어요.', fix: 'limits를 meta.checked 안으로 줄이거나 madirig run으로 다시 만드세요.' },
   REST_MOVED: { kind: 'rig', title: '가만히 있어도 그림이 다름', meaning: '움직이지 않은 리그가 파츠를 그냥 놓은 그림과 달라요. 정점이나 뼈가 옮겨진 채 저장된 거예요.', fix: 'rig.json을 고친 곳을 되돌리거나 madirig run으로 다시 만드세요.' },
+  PROPORTION_ODD: { kind: 'parts', title: '몸에 견줘 크기가 이상한 부위', meaning: '손, 머리, 팔, 다리, 발 가운데 하나가 그 캐릭터의 키와 다른 부위에 견줘 사람이나 애니 캐릭터에서 보기 드문 크기예요 (검사 기준표 나13, 나16). 기준 그림이 같은 크기여도 알려요. 손 길이가 키의 19.6%(3등신보다 작으면 21.4%)를 넘으면 불합격이고, 나머지는 임시 기준이라 그림을 보고 답해야 합격이에요.', fix: 'candidates/1/poses.webp와 기준 그림을 견줘 보세요. 일부러 그렇게 그린 캐릭터면 questions.json의 질문에 ok, 이상하면 problem이라고 답하세요. problem이면 수정 가이드에 몇 배로 다시 받을지 나와요.' },
+  PROPORTION_UNMEASURED: { kind: 'input', title: '몸 비율을 재지 못함', meaning: '손 인식 모델이 손을 알아보지 못했거나(장갑, 뭉툭한 손, --no-vision) 머리나 다리가 없어서, 크기가 몸에 맞는지 계산으로 알 수 없어요 (검사 기준표 나16).', fix: 'candidates/1/poses.webp에서 손이 얼굴과 팔에 견줘 너무 크거나 작지 않은지 보고, questions.json의 질문에 ok 또는 problem이라고 답하세요.' },
   LENGTH_RATIO: { kind: 'rig', title: '뼈 길이 비율이 범위 밖', meaning: '위팔과 아래팔, 허벅지와 정강이의 길이 비율이 사람형 범위를 벗어났어요.', fix: '팔꿈치나 무릎 후보를 바꾸세요.' },
   ASYMMETRY: { kind: 'rig', title: '좌우 뼈 길이가 다름', meaning: '왼쪽과 오른쪽 같은 뼈의 길이 차가 커요.', fix: '좌우 관절 후보를 같은 비율로 맞추세요. 3/4 옆모습 그림은 먼 쪽 다리가 짧게 그려져 있을 수 있어요.' },
   FEET_NOT_LEVEL: { kind: 'info', title: '두 발 높이가 다름', meaning: '기본 자세에서 두 발바닥의 높이가 달라요. 3/4 옆모습 그림에서는 먼 쪽 발이 높게 그려지는 것이 보통이에요.', fix: '옆에서 보는 게임이면 "발 높이 맞춤" 안을 고르세요.' },

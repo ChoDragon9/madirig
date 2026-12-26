@@ -179,6 +179,29 @@ test('손끝 방향: 네 방향으로 돌려 넣고, 모델이 손으로 가장 
   assert.ok(handDirection(blank, fake).presence < 0.5);
 });
 
+test('손 길이: 손목에서 가운뎃손가락 끝까지 마디를 이어 재서, 손가락을 굽히거나 앞으로 뻗어도 짧아지지 않는다', () => {
+  // 손목이 왼쪽, 손끝이 오른쪽인 길이 112px의 막대. 가짜 모델은 그려진 것의 아래 끝을 손목, 위 끝을 손끝이라고 답한다.
+  const S = 224, img = newRaster(140, 60, [0, 0, 0, 0]);
+  strokeLine(img, 25, 30, 115, 30, 22, [240, 200, 170, 255]); fillCircle(img, 110, 30, 8, [0, 200, 0, 255]);
+  /** at: 점 0, 9, 10, 11, 12의 자리 (손목 0, 손끝 1)와 깊이 (막대 길이의 배). */
+  const fake = (at: Array<[number, number]>): Parameters<typeof handDirection>[1] => ({
+    inputShape: [1, S, S, 3],
+    run(x: Float32Array): Float32Array[] {
+      let y0 = S, y1 = -1, gy = 0, n = 0;
+      for (let y = 0; y < S; y++) for (let k = 0; k < S; k++) { const o = (y * S + k) * 3; if (Math.abs(x[o] - 128 / 255) > 0.1) { y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1); } if (x[o + 1] > 0.7 && x[o] < 0.2) { gy += y; n++; } }
+      const lms = new Float32Array(63), h = y1 - y0;
+      [0, 9, 10, 11, 12].forEach((p, i) => { lms[p * 3] = S / 2; lms[p * 3 + 1] = y1 - h * at[i][0]; lms[p * 3 + 2] = h * at[i][1]; });
+      return [lms, new Float32Array([n > 0 && gy / n < S * 0.45 ? 0.97 : 0.03]), new Float32Array([0.5])];
+    },
+  }) as unknown as Parameters<typeof handDirection>[1];
+  const len = (at: Array<[number, number]>): number => handDirection(img, fake(at)).length;
+  const open = len([[0, 0], [0.5, 0], [0.7, 0], [0.85, 0], [1, 0]]);
+  assert.ok(Math.abs(open - 112) < 4, `편 손 ${open}`);
+  const bent = len([[0, 0], [0.5, 0], [0.7, 0], [0.55, 0], [0.4, 0]]), front = len([[0, 0], [0.5, 0], [0.5, 0.2], [0.5, 0.35], [0.5, 0.5]]);
+  assert.ok(Math.abs(bent - open) < 2, `굽힌 손 ${bent}`); assert.ok(Math.abs(front - open) < 2, `앞으로 뻗은 손가락 ${front}`);
+  assert.equal(handDirection(newRaster(20, 20, [0, 0, 0, 0]), fake([[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]])).length, 0);
+});
+
 test('손끝 방향: 진짜 모델도 손이 아닌 그림은 손으로 알아보지 못한다', () => {
   const img = newRaster(120, 60, [0, 0, 0, 0]);
   strokeLine(img, 15, 30, 105, 30, 22, [60, 120, 200, 255]);

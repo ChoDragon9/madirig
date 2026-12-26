@@ -45,22 +45,29 @@ export function loadHandModel(path = modelPath()): TfliteModel {
   return cached;
 }
 
-/**
- * 손 그림을 손목이 아래, 손가락이 위로 가게 돌리고 S×S 정사각에 얹는다. 값은 0에서 1.
- * dir은 손목에서 손끝으로 가는 방향 (그림 좌표). mirror면 좌우를 뒤집는다.
- */
-export function prepareHand(img: Raster, dir: [number, number], S: number, fill: number, bg: number, mirror: boolean): Float32Array {
-  const n = Math.hypot(dir[0], dir[1]) || 1, c = -dir[1] / n, s = -dir[0] / n;
-  // 돌린 좌표 (u, v) = (c x - s y, s x + c y). 불투명한 화소의 범위를 잰다.
+interface TurnedBox { u0: number; u1: number; v0: number; v1: number }
+/** 손목이 아래로 가게 돌린 좌표 (u, v) = (c x - s y, s x + c y)에서 불투명한 화소의 범위. 그려진 것이 없으면 null. */
+function turnedBox(img: Raster, c: number, s: number): TurnedBox | null {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
     if (img.data[(y * img.w + x) * 4 + 3] <= 40) continue;
     const u = c * (x + 0.5) - s * (y + 0.5), v = s * (x + 0.5) + c * (y + 0.5);
     if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
   }
-  const out = new Float32Array(S * S * 3).fill(bg / 255);
-  if (!isFinite(u0)) return out;
-  const k = S * fill / Math.max(u1 - u0, v1 - v0, 1);
+  return isFinite(u0) ? { u0, u1, v0, v1 } : null;
+}
+const turnOf = (dir: [number, number]): [number, number] => { const n = Math.hypot(dir[0], dir[1]) || 1; return [-dir[1] / n, -dir[0] / n]; };
+/** 손 그림의 1px이 모델에 넣는 그림에서 몇 px인지. */
+const fitOf = (b: TurnedBox, S: number, fill: number): number => S * fill / Math.max(b.u1 - b.u0, b.v1 - b.v0, 1);
+
+/**
+ * 손 그림을 손목이 아래, 손가락이 위로 가게 돌리고 S×S 정사각에 얹는다. 값은 0에서 1.
+ * dir은 손목에서 손끝으로 가는 방향 (그림 좌표). mirror면 좌우를 뒤집는다.
+ */
+export function prepareHand(img: Raster, dir: [number, number], S: number, fill: number, bg: number, mirror: boolean): Float32Array {
+  const [c, s] = turnOf(dir), box = turnedBox(img, c, s), out = new Float32Array(S * S * 3).fill(bg / 255);
+  if (!box) return out;
+  const { u0, u1, v0, v1 } = box, k = fitOf(box, S, fill);
   const offX = (S - (u1 - u0) * k) / 2, offY = (S - (v1 - v0) * k) / 2;
   const sub = Math.max(1, Math.min(4, Math.ceil(1 / k)));
   const d = img.data, W = img.w, H = img.h;
@@ -103,8 +110,23 @@ export interface HandDirectionResult {
   dir: [number, number] | null;
   /** 가장 잘 알아본 방향에서의 "손으로 알아본 정도" (0에서 1). */
   presence: number;
+  /** 손목에서 가운뎃손가락 끝까지의 길이 (그림 px). 마디마다 이은 길이라 손가락을 굽혀도 편 손과 비슷하다. 비스듬한 손은 짧게 재질 수 있다 (나16). */
+  length: number;
   /** 넣어 본 네 방향(위, 오른쪽, 아래, 왼쪽을 위로 세운 그림)마다의 알아본 정도. */
   tried: number[];
+}
+
+/** 손목(점 0)에서 가운뎃손가락 뿌리(9), 두 마디(10, 11), 끝(12)까지 이은 길이 (그림 px). 모델이 주는 깊이까지 넣어 앞뒤로 굽은 손가락도 이어 잰다. */
+const MIDDLE = [0, 9, 10, 11, 12];
+function handLength(img: Raster, dir: [number, number], model: TfliteModel): number {
+  const S = model.inputShape[1], [c, s] = turnOf(dir), box = turnedBox(img, c, s), fills = [0.78, 0.92];
+  if (!box) return 0;
+  let sum = 0;
+  for (const fill of fills) {
+    const p = model.run(prepareHand(img, dir, S, fill, 128, false)).find(o => o.length === 63)!;
+    for (let i = 1; i < MIDDLE.length; i++) { const a = MIDDLE[i - 1] * 3, b = MIDDLE[i] * 3; sum += Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]) / fitOf(box, S, fill) / fills.length; }
+  }
+  return +sum.toFixed(1);
 }
 
 /**
@@ -114,7 +136,7 @@ export interface HandDirectionResult {
 export function handDirection(img: Raster, model = loadHandModel()): HandDirectionResult {
   const S = model.inputShape[1];
   const ups: Array<[number, number]> = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-  let best: HandDirectionResult = { dir: null, presence: 0, tried: [] };
+  let best: HandDirectionResult = { dir: null, presence: 0, length: 0, tried: [] };
   const tried: number[] = [];
   for (const up of ups) {
     let presence = 0, du = 0, dv = 0;
@@ -129,9 +151,9 @@ export function handDirection(img: Raster, model = loadHandModel()): HandDirecti
     if (presence <= best.presence) continue;
     // prepareHand는 (x, y)를 (u, v) = (c x - s y, s x + c y)로 돌린다. 되돌리면 x = c u + s v, y = -s u + c v.
     const c = -up[1], s = -up[0], x = c * du + s * dv, y = -s * du + c * dv, n = Math.hypot(x, y);
-    best = { dir: n > 1e-6 ? [x / n, y / n] : null, presence, tried };
+    best = { dir: n > 1e-6 ? [x / n, y / n] : null, presence, length: 0, tried };
   }
-  return { ...best, presence: +best.presence.toFixed(3), tried };
+  return { ...best, length: best.dir ? handLength(img, best.dir, model) : 0, presence: +best.presence.toFixed(3), tried };
 }
 
 /**
