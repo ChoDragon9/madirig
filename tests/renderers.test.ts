@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { dressed, motion, thrust } from './helpers/rigged.js';
 import { packCharacter } from '../src/motion/pack.js';
@@ -91,7 +92,7 @@ test('무대: WebGL은 있는데 셰이더가 안 되는 기기에서도 2D로 �
 test('재생기 한 파일: 외부를 부르지 않고, import와 <script> 두 가지로 쓸 수 있고, 정점이 같다', async () => {
   const ch = await character(), b = await bundlePlayer('9.9'), dir = await mkdtemp(join(tmpdir(), 'madirig-player-'));
   assert.ok(!/\bimport\s*[({'"]|\brequire\(|https?:\/\//.test(b.esm)); assert.match(b.esm, /^\/\/ madirig 재생기 9\.9/);
-  await writeFile(join(dir, 'p.mjs'), b.esm); const M = await import(join(dir, 'p.mjs')) as { Character: typeof Character };
+  await writeFile(join(dir, 'p.mjs'), b.esm); const M = await import(pathToFileURL(join(dir, 'p.mjs')).href) as { Character: typeof Character };
   const a = ch.actor().seek('attack_1', 8), c = new M.Character(ch.data).actor().seek('attack_1', 8); assert.deepEqual(Array.from(c.positions), Array.from(a.positions));
   const box = vm.createContext({ Float32Array, Float64Array, Uint32Array, Uint16Array, Int16Array, console }); vm.runInContext(b.classic, box); assert.deepEqual(Object.keys((box as { Madirig: object }).Madirig).sort(), Object.keys(M).sort());
   assert.deepEqual(flatten("import { a } from './b.js';\n// 주석\nexport const x = 1;\nexport function y() {}\n").names, ['x', 'y']);
