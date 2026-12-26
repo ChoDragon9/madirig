@@ -7,7 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { compareRows, pictureDiff } from '../tools/compare.js';
-import { git } from '../tools/git.js';
+import { behaviour, korean, readLimits, readTests } from '../tools/code.js';
+import { instrument, lineHits } from '../tools/cover.js';
+import { ciBase, git } from '../tools/git.js';
 import { ranges, review, split, toMarkdown, type Finding, type Review } from '../tools/review.js';
 import { smoke, type SmokeRow } from '../src/cli/smoke.js';
 
@@ -167,4 +169,141 @@ test('앞뒤 비교: 실제 그림 점검은 시킨 저장소 폴더의 madirig�
   const at = await mkdtemp(join(tmpdir(), 'madirig-compare-root-')), dir = join(at, 'in'), root = join(at, 'old');
   await put(at, { 'in/a_parts.png': '', 'in/a_ref.png': '', 'old/bin/madirig.js': "const o = process.argv[process.argv.indexOf('--out') + 1]; require('node:fs').writeFileSync(o + '/report.json', '{}'); console.log(JSON.stringify({ status: 'from_old' }));\n" });
   assert.equal((await smoke({ dir, root, out: join(at, 'out') })).rows[0].status, 'from_old');
+});
+
+/** 임시 폴더가 링크인 컴퓨터(macOS)처럼 만들고 돌린다. */
+async function linkedTmp<T>(use: () => Promise<T>): Promise<T> {
+  const at = await mkdtemp(join(tmpdir(), 'madirig-link-')), real = join(at, 'real'), link = join(at, 'link'); await mkdir(real); await symlink(real, link, 'junction');
+  const old = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }; Object.assign(process.env, { TMPDIR: link, TEMP: link, TMP: link });
+  try { return await use(); } finally { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+
+test('검수 도구: 임시 폴더나 저장소가 링크를 거쳐도 고침 증명과 흔한 실수를 그대로 본다', async () => {
+  await linkedTmp(async () => {
+    const fix = swap('src/core/grade.ts', '> 10', '> 20');
+    const weak = await run(['against'], { ...fix, ...swap('tests/grade.test.ts', 'grade(0)', 'grade(1)') });
+    assert.deepEqual([weak.code, weak.proof.map(p => p.before)], [2, ['passes']], said(weak.block).join());
+    const lint = await run(['lint'], { 'src/core/grade.ts': `${base('src/core/grade.ts')}const late = async (): Promise<void> => {};\nlate();\n` });
+    assert.match(said(lint.note).join(), /no-floating-promises/);
+  });
+});
+
+const head = "import { test, suite } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { grade } from '../src/core/grade.js';\n";
+test('검수 도구: 돌리지 못한 테스트는 고침의 증명으로 치지 않고, suite와 여러 줄 이름과 이어 붙인 이름은 돌린다', async () => {
+  const fix = swap('src/core/grade.ts', '> 10', '> 20'), at = (body: string): Files => ({ ...fix, 'tests/more.test.ts': `${head}${body}\n` });
+  const hidden = await run(['against'], at("const NAME = '숨은 이름';\ntest(NAME, () => { assert.equal(grade(15), false); });"));
+  assert.equal(hidden.code, 2); assert.match(said(hidden.block)[0], /돌리지 못해 증명이 안 돼요/); assert.match(said(hidden.note).join(), /돌리지 못한 테스트 .*글자로 적혀 있지 않아/);
+  for (const [body, before] of [
+    ["suite('묶음', () => { test('속', () => { assert.equal(grade(50), true); }); });", 'passes'],
+    ["suite('묶음', () => { test('속', () => { assert.equal(grade(15), false); }); });", 'fails'],
+    ["test(`두\n줄`, () => { assert.equal(grade(15), false); });", 'fails'],
+    ["const n = 15;\ntest(`${n}\\n점 (한계)`, () => { assert.equal(grade(n), false); });", 'fails'],
+    ["const n = 15;\ntest('값 ' + n, () => { assert.equal(grade(n), false); });", 'fails'],
+  ]) {
+    const r = await run(['against'], at(body));
+    assert.deepEqual([r.proof.map(p => p.before), r.code], [[before], before === 'passes' ? 2 : 0], body);
+  }
+});
+
+test('검수 도구: 뒤 커밋에서 지운 그림과 이메일 주소도 막고, 한글 이름의 경로, 열쇠, 전화번호, 글자로 넣은 그림도 막는다', async () => {
+  const mail = ['kim', 'example.com'].join('@'), png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer();
+  const dir = await repo({ 'docs/a.md': `${mail}\n`, 'docs/a.png': png, 'docs/b.svg': '<svg/>\n' });
+  await put(dir, { 'docs/a.md': '지움\n', 'docs/a.png': null, 'docs/b.svg': null }); await commit(dir, '지움');
+  const r = await review(dir, 'main', { only: ['personal'] });
+  assert.equal(r.code, 2); assert.deepEqual(r.block.map(f => f.where.replace(/^커밋 \w+ /, '과거 ')).sort(), ['과거 docs/a.md:1', '과거 docs/a.png', '과거 docs/b.svg']);
+  assert.match(r.block[0].text, /이력에 남아요/);
+
+  for (const bad of [['', 'home', '김철수', 'x'].join('/'), ['C:', 'Users', '김철수'].join('\\'), ['', 'root', 'work'].join('/'), ['ghp', 'a'.repeat(36)].join('_'), ['010', '1234', '5678'].join('-'), `data:image/png;base64,${'A'.repeat(60)}`])
+    assert.equal((await run(['personal'], { 'docs/a.md': `${bad}\n` })).code, 2, bad);
+  assert.equal((await run(['personal'], { [`docs/${mail}.md`]: '글\n' })).code, 2, '파일 이름에 든 주소');
+  const fine = await run(['personal'], { 'docs/a.md': `git@github.com:a/b.git\n${['', 'home', '<이름>', 'x'].join('/')}\n${['', 'Users', '…'].join('/')}\n2026-12-26 10-20-30\n` });
+  assert.deepEqual(said(fine.block), []);
+});
+
+test('검수 도구: GitHub의 main은 검수를 마지막으로 통과한 커밋부터 봐서, 막힌 뒤에 다른 것을 올려도 빠지지 않는다', async () => {
+  const dir = await repo({ 'src/core/a.ts': 'export {};\n' }); await git(dir, 'checkout', '-q', 'main');
+  const sha = async (): Promise<string> => (await git(dir, 'rev-parse', 'HEAD')).trim(), start = await sha();
+  await put(dir, { 'src/core/b.ts': 'export {};\n' }); await commit(dir, '통과'); const green = await sha();
+  await put(dir, { 'src/core/c.ts': 'export {};\n' }); await commit(dir, '막힘');
+  await put(dir, { 'README.md': '# y\n' }); await commit(dir, '글');
+  const o = { branch: 'main', start, passed: async (s: string): Promise<boolean> => s === green };
+  assert.equal(await ciBase(dir, o), green);
+  assert.equal(await ciBase(dir, { ...o, passed: async () => false }), start);
+  assert.equal(await ciBase(dir, { ...o, passed: async () => true }), (await git(dir, 'rev-parse', 'HEAD~1')).trim(), '자기 자신의 결과는 보지 않는다');
+  assert.equal(await ciBase(dir, { ...o, branch: 'work' }), 'origin/main'); assert.equal(await ciBase(dir, { ...o, prBase: 'next' }), 'origin/next');
+  await assert.rejects(ciBase(dir, { ...o, start: '0'.repeat(40), passed: async () => false }));
+  const flow = await readFile(join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8'); assert.match(flow, /npm run review -- --ci/); assert.doesNotMatch(flow, /github\.event\.before/);
+});
+
+test('검수 도구: 실행기가 돌리지 않는 이름으로 옮긴 테스트는 막고, 견줄 차이가 없으면 돌리지 못했다고 한다', async () => {
+  const moved = await run(['skipped'], { 'tests/grade.test.ts': null, 'tests/grade.ts': base('tests/grade.test.ts') });
+  assert.equal(moved.code, 2); assert.deepEqual(moved.block.map(f => [f.check, f.where]), [['돌지 않게 된 테스트', 'tests/grade.ts']]); assert.equal(moved.note.length, 2);
+  const dir = await repo({ 'src/core/a.ts': 'export {};\n' }); await git(dir, 'checkout', '-q', 'main');
+  await assert.rejects(review(dir, 'main'), /견줄 차이가 없어요/);
+});
+
+test('검수 도구: 다른 모양으로 건너뛴 테스트도 새로 넣으면 막는다', async () => {
+  const path = 'tests/grade.test.ts', more = (body: string): Files => ({ [path]: `${base(path)}${body}\n` });
+  for (const body of [
+    "test('a', ctx => { ctx.skip(); });",
+    "import { test as T2 } from 'node:test';\nT2.skip('b', () => {});",
+    "import { skip } from 'node:test';\nskip('b', () => {});",
+    "suite.skip('b', () => {});",
+    "test['skip']('b', () => {});",
+    "const s = test.skip;",
+    "const opts = { skip: true };\ntest('b', opts, () => {});",
+    "const opts = { todo: '아직' };\ntest('b', { ...opts }, () => {});",
+  ]) { const r = await run(['skipped'], more(body)); assert.equal(r.code, 2, body); assert.equal(r.block[0].check, '건너뛴 테스트'); }
+  assert.deepEqual(said((await run(['skipped'], more("const data = { skip: 3 };\nconst opts = { skip: false };\ntest('b', opts, () => { assert.ok(data.skip); });"))).block), []);
+});
+
+test('검수 도구: 사람이 넘긴 테스트 검사는 까닭과 함께 알림으로 남고, 다른 막음은 넘길 수 없다', async () => {
+  const fix = swap('src/core/grade.ts', '> 10', '> 20');
+  const over = await run(['untested'], fix, '정리\n\n검수-넘김: 테스트 없는 변경: 사용자가 넘기라고 함');
+  assert.equal(over.code, 0); assert.match(said(over.note)[0], /^넘긴 테스트 없는 변경 .*사용자가 넘기라고 함/);
+  assert.equal((await run(['untested'], fix, '정리\n\n검수-넘김: 테스트 없는 변경:')).code, 2, '까닭이 없으면 넘기지 않는다');
+  assert.equal((await run(['personal'], { 'docs/a.md': ['', 'mnt', 'files'].join('/') }, '글\n\n검수-넘김: 공개되면 안 되는 것: 그냥')).code, 2);
+});
+
+test('검수 도구: js와 mjs의 문법 오류를 막고, 검사를 끈 주석을 알리고, 데이터만 바뀐 것과 여러 줄 글 안의 공백도 본다', async () => {
+  const bad = await run(['types'], { 'examples/x.mjs': 'export const x = ;\n', 'bin/y.js': "import a from 'node:fs';\nfoo bar(\n", ...swap('tests/grade.test.ts', "test('0점", "// eslint-disable-next-line\ntest('0점") });
+  assert.deepEqual(bad.block.map(f => [f.check, f.where]).sort(), [['문법 오류', 'bin/y.js'], ['문법 오류', 'examples/x.mjs']]); assert.match(said(bad.note).join(), /검사를 끈 곳 tests\/grade\.test\.ts:9/);
+  assert.deepEqual(said((await run(['types'], { 'examples/x.mjs': "import a from 'node:fs';\nawait a.promises.stat('.');\n" })).block), []);
+  const data = await run(['untested'], { 'motions/walk.json': '{}\n', 'package.json': JSON.stringify({ name: 'x', type: 'module', private: true, dependencies: { a: '1' } }) });
+  assert.deepEqual([data.code, data.note.map(f => f.where)], [0, ['motions/walk.json, package.json의 dependencies']]);
+  assert.notEqual(behaviour('export const a = `x\n  y`;'), behaviour('export const a = `x\ny`;'));
+  assert.equal(behaviour('export const a = 1 + 2;'), behaviour('// 설명\nexport const a: number = 1 +\n  2;'));
+});
+
+test('검수 도구: source라는 이름의 값이 있다고 출처로 치지 않고, 여러 줄 글의 안내도 찾고, 링크로 바뀐 파일에도 멎지 않는다', async () => {
+  const sourced = (code: string): boolean[] => readLimits(code).map(l => l.sourced);
+  assert.deepEqual(sourced('const source = 1;\nexport const a = (x: number): boolean => x > 0.62 && !!source;'), [false]);
+  assert.deepEqual(sourced("const url = 'x';\n// 출처: 교과서\nexport const LIMIT = 0.62;"), [true]);
+  assert.deepEqual(sourced("export const TABLE = { arm: {\n  value: 22,\n\n\n\n\n  source: '교과서' } };"), [true]);
+  assert.deepEqual([...korean("export const a = `첫 줄\nsecond\n셋째 ${1} 넷째`;\nexport const b = 'https://x.y/ 한글';\n// 주석 한글\n")], [1, 3, 4]);
+  assert.deepEqual(readTests('for (const c of cases) test(c.name, () => {});').tests.map(t => t.name), [null]);
+  const dir = await repo({ 'src/core/a.ts': 'export {};\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, { 'docs/l.md': '글\n', 'docs/z.md': '글\n' }); await commit(dir, '글');
+  await git(dir, 'checkout', '-qb', 'link'); await rm(join(dir, 'docs', 'l.md'));
+  const blob = (await git(dir, 'hash-object', '-w', 'README.md')).trim(); await git(dir, 'update-index', '--add', '--cacheinfo', `120000,${blob},docs/l.md`);
+  await writeFile(join(dir, 'docs', 'z.md'), '글\n더\n'); await git(dir, 'add', 'docs/z.md'); await git(dir, '-c', 'user.name=t', '-c', 'user.email=t@users.noreply.github.com', 'commit', '-qm', '링크');
+  await git(dir, 'checkout', '-q', '--', 'docs/l.md').catch(() => {});
+  const r = await review(dir, 'main', { only: ['personal'] }); assert.deepEqual([...r.diff.files.find(f => f.path === 'docs/z.md')!.added.values()], ['더']);
+});
+
+test('테스트가 지나간 줄: 한 줄에 적은 갈래가 하나라도 안 돌면 그 줄은 지나가지 않은 것이다', async () => {
+  const { code, marks } = instrument('export function f(x: number): number {\n  if (x > 5) return 1;\n  return x > 1 ? 2\n    : 3;\n}\n', 0);
+  const run = new Function('__cover0', `${code.replace('export ', '')}\nreturn f;`) as (hit: number[]) => (x: number) => number;
+  const hit: number[] = []; run(hit)(3);
+  assert.deepEqual(lineHits(marks, new Set(hit.flatMap((v, i) => v ? [i] : []))).filter(([l]) => l >= 2 && l <= 4), [[2, 0], [3, 1], [4, 0]]);
+});
+
+test('앞뒤 비교: 뼈대가 달라진 캐릭터와 견주지 못한 캐릭터를 알린다', async () => {
+  const at = await mkdtemp(join(tmpdir(), 'madirig-compare-rig-')), out = join(at, 'out'); await mkdir(out);
+  const row = (side: string, name: string, more: Partial<SmokeRow> = {}): SmokeRow => ({ name, code: 5, status: 'review', codes: [], unseen: 0, seconds: 1, out: join(at, side, name), ...more });
+  const rig = async (side: string, name: string, x: number): Promise<void> => put(join(at, side, name), { 'candidates/1/rig.json': JSON.stringify({ x, dir: join(at, side, name) }) });
+  await rig('a', 'moved', 1); await rig('b', 'moved', 2); await rig('a', 'still', 1); await rig('b', 'still', 1);
+  const r = await compareRows([row('a', 'moved'), row('a', 'still')], [row('b', 'moved'), row('b', 'still')], out);
+  assert.deepEqual([r.code, r.rigs, r.checked], [2, [{ name: 'moved', files: ['candidates/1/rig.json'] }], 2]);
+  const none = await compareRows([row('a', 'x', { status: 'no_reference' })], [row('b', 'x', { status: 'no_reference' })], out);
+  assert.deepEqual([none.code, none.unchecked, none.checked], [2, ['x'], 0]);
 });

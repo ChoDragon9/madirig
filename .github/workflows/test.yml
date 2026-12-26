@@ -33,10 +33,15 @@ jobs:
       - run: npm ci
       - run: npm test -- --shard=${{ matrix.shard }}/3
 
-  # 검수에서 기계가 할 몫을 새로 올린 커밋에만 돌린다. 테스트와 동시에 돌아 기다리는 시간은 늘지 않는다.
+  # 검수에서 기계가 할 몫. 테스트와 동시에 돌아 기다리는 시간은 늘지 않는다.
+  # main은 검수를 마지막으로 통과한 커밋부터, 다른 가지는 main과 갈라진 곳부터 다시 봐서, 막힌 것이 다음 올리기로 사라지지 않는다.
   review:
+    if: github.event_name == 'pull_request' || github.ref_type == 'branch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,10 +54,10 @@ jobs:
       - run: npm ci
       - name: npm run review
         env:
-          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # 새 가지를 처음 올렸거나 이력을 고쳐 앞선 커밋이 없으면 main과 견준다.
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=origin/main
-          npm run review -- "$BASE"
+          # main과 같은 내용을 새 가지로 올렸으면 볼 것이 없다.
+          if [ "$GITHUB_REF_NAME" != main ] && [ -z "$GITHUB_BASE_REF" ] && git diff --quiet origin/main...HEAD; then echo '견줄 차이가 없어요'; exit 0; fi
+          npm run review -- --ci
       - if: always()
         run: cat out/review.md >> "$GITHUB_STEP_SUMMARY" || true
