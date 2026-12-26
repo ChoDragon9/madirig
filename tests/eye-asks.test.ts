@@ -47,8 +47,10 @@ test('가6 기준 그림에서 파츠 찾기: 0.6(손은 0.66) 미만이 하나�
   for (const m of ALL) assert.ok(other.ask!.includes(`${m.id}번 ${m.name}`)); assert.match(other.ask!, /reference\.webp/);
   // 맞는 예: 망토에 반쯤 가린 뒷머리. 묻고, 괜찮다고 답하면 지나간다.
   const hair = ALL.map(m => (m.name === 'hair_back' ? { ...m, score: 0.35 } : m)), i = asks({ matches: hair }, 'REF_MATCH_UNSURE', 'REF_OTHER_CHARACTER');
-  // 뒷머리만 보고 한 답으로, 머리까지 못 찾은 경우가 지나가지 않는다.
-  assert.equal(gate({ matches: hair.map(m => (m.name === 'head' ? { ...m, score: 0.2 } : m)) }, { [i.look!]: 'ok' }).verdict, 'unknown');
+  // 답은 못 찾은 조각 목록이 아니라 그림 전체에 묶인다: 다른 답을 넣어 다시 돌려 못 찾은 파츠가 늘어도 같은 그림을 다시 묻지 않는다.
+  // (그림이 바뀌면 asks가 본 대로 옛 답을 쓰지 않는다.)
+  const more = gate({ matches: hair.map(m => (m.name === 'head' ? { ...m, score: 0.2 } : m)) }, { [i.look!]: 'ok' });
+  assert.equal(more.verdict, 'pass'); assert.equal(only(more).look, i.look);
   // 몸통 이름을 따로 묻는 중이면(가5) 몸통을 두 번 묻지 않는다.
   const twice = gate({ matches: ALL.map(m => (m.name === 'torso' ? { ...m, score: 0.2 } : m)), torsoDoubt: { id: 2, score: 0.2, bigger: [{ id: 9, name: 'prop_9', times: 2 }] } });
   assert.deepEqual(twice.items.filter(x => x.verdict === 'unknown').map(x => x.table), ['가5']);
@@ -81,7 +83,10 @@ test('가13 기준 그림 자체: 모두 재서 맞으면 묻지 않고, 틀려 
   const bad = asks({ refCheck: [f('hand', 'hand_R', 5, 'wrong', '앞쪽 손 자리에 왼손'), ...good.slice(1)] }, 'REF_UNSURE', 'REF_WRONG'); assert.match(bad.ask!, /틀려 보이는 곳이 있어요: 앞쪽 손 자리에 왼손/);
   // 맞는 예: 손이 망토에 가림. 막지 않고 사람에게 묻고, 가린 것은 틀린 것이 아니라고 알려 준다.
   const hidden = asks({ refCheck: [f('hand', 'hand_R', 5, 'unmeasured'), ...good.slice(1)] }, 'REF_UNSURE', 'REF_WRONG'); assert.match(hidden.ask!, /가려 보이지 않는 것은 틀린 것이 아니에요/);
-  assert.notEqual(bad.look, hidden.look, '재지 못했을 때 한 답으로 틀려 보이는 것이 지나가면 안 된다');
+  // 답은 틀려 보이는 곳 목록이 아니라 기준 그림 전체에 묶인다: 재지 못한 것만 있던 실행에서 답한 뒤
+  // 틀려 보이는 곳이 새로 재져도 같은 그림을 다시 묻지 않는다. (그림이 바뀌면 asks가 본 대로 옛 답을 쓰지 않는다.)
+  assert.equal(bad.look, hidden.look);
+  assert.equal(gate({ refCheck: [f('hand', 'hand_R', 5, 'wrong', '앞쪽 손 자리에 왼손'), ...good.slice(1)] }, { [hidden.look!]: 'ok' }).verdict, 'pass');
   assert.equal(gate({ refCheck: [] }).verdict, 'unknown', '아무것도 재지 못한 것은 통과가 아니다');
 });
 

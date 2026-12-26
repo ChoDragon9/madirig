@@ -543,6 +543,8 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
   }
 
   // 기준 그림에서 파츠를 찾았는가(가6): 못 찾은 파츠를 모두 한 질문으로 묻는다. 몸통 이름을 따로 묻는 중이면(가5) 몸통은 거기서 답한다.
+  // 묻는 것은 기준 그림 전체가 같은 캐릭터인지라, 답은 못 찾은 조각 목록이 아니라 그림들(about)에만 묶는다:
+  // 다른 답을 넣어 다시 돌리면 못 찾은 파츠가 달라질 수 있는데, 그때마다 같은 그림을 다시 묻지 않는다.
   if (opts.matches) {
     const weak = weakMatches(opts.matches).filter(m => !(opts.torsoDoubt && m.name === 'torso'));
     const say = weak.map(m => `${nameOf(m)}(${(Math.floor(m.score * 100) / 100).toFixed(2)})`).join(', ');
@@ -553,10 +555,12 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
       openCode: 'REF_MATCH_UNSURE', open: `기준 그림에서 또렷이 찾지 못한 파츠가 있어요: ${say}. 다른 캐릭터의 그림일 수 있어서, 그림을 보고 답해야 리깅해요.`,
       ok: `기준 그림에서 또렷이 찾지 못한 파츠가 있지만(${say}), 그림을 보고 같은 캐릭터가 맞다고 답했어요.`,
       problemCode: 'REF_OTHER_CHARACTER', problem: `그림을 보고 기준 그림이 이 파츠들과 다른 캐릭터(또는 다른 옷)라고 답했어요. 찾지 못한 파츠: ${say}. 파츠를 다시 그릴 일이 아니라 기준 그림을 바꿀 일이에요.`,
-    }, weak.map(m => m.id));
+    }, []);
   }
 
   // 기준 그림 자체(가13): 손 좌우, 팔꿈치, 무릎, 발끝을 기준 그림에서도 재고, 틀렸거나 재지 못한 것이 있으면 한 질문으로 묻는다.
+  // 가6과 같이 묻는 것은 기준 그림 전체라, 답은 틀려 보이는 곳 목록이 아니라 그림들(about)에만 묶고 질문 이름도 하나로 둔다:
+  // 재지 못한 것만 있던 실행에서 답한 뒤, 틀려 보이는 곳이 새로 재져도 같은 그림을 다시 묻지 않는다.
   if (opts.refCheck) {
     const f = opts.refCheck, wrong = f.filter(x => x.state === 'wrong'), open = f.filter(x => x.state === 'unmeasured');
     const text = (l: RefFinding[]): string => l.map(x => x.why).join('; ');
@@ -564,12 +568,12 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const lost = open.map(x => `${x.part.endsWith('_R') ? '앞쪽' : '뒤쪽'} ${REF_KO[x.what]}`).join(', ');
     const base = { check: 'ref_self' as const, part: 'reference', id: 0, measured: { ref_ok: f.length - wrong.length - open.length, ref_wrong: wrong.length, ref_unmeasured: open.length } };
     if (f.length && !wrong.length && !open.length) items.push({ ...base, table: '가13', blocking: true, verdict: 'pass', why: `기준 그림의 손, 팔꿈치, 무릎, 발끝이 모두 바른 방향이에요 (${text(f)}).` });
-    else look(base, 'ask', wrong.length ? 'ref_wrong' : 'ref', undefined, {
+    else look(base, 'ask', 'ref', undefined, {
       ask: `기준 그림 자체가 맞게 그려졌나요?${wrong.length ? ` 재 보니 틀려 보이는 곳이 있어요: ${text(wrong)}. 특히 잘 봐 주세요.` : ''}${open.length ? ` 가려졌거나 또렷하지 않아 계산으로 재지 못한 곳: ${lost}.` : ''} debug/reference.webp의 왼쪽(기준 그림)과 debug/hands.webp의 오른쪽 큰 기준 그림을 보고, 화면 앞쪽 팔에 오른손, 뒤쪽 팔에 왼손이 달려 있고, 팔꿈치와 무릎이 거꾸로 꺾이지 않고, 두 발끝이 캐릭터가 보는 쪽(오른쪽)이면 ok, 왼손이 둘이거나 하나라도 틀리면 problem. 손이 망토나 몸에 가려 보이지 않는 것은 틀린 것이 아니에요: 보이는 것이 맞으면 ok. 가리지 못하겠으면 unsure로 두고 사람에게 물어 주세요.`,
       openCode: 'REF_UNSURE', open: `${wrong.length ? `기준 그림에 틀려 보이는 곳이 있어요: ${text(wrong)}. ` : ''}${open.length ? `기준 그림에서 재지 못한 곳이 있어요 (가려졌거나 또렷하지 않음): ${lost}. ` : ''}${f.length ? '' : '기준 그림 자체를 재지 못했어요. '}기준 그림이 틀리면 틀린 것을 정답으로 삼게 되니, 그림을 보고 답해야 리깅해요.`,
       ok: `그림을 보고 기준 그림이 맞게 그려졌다고 답했어요.${wrong.length ? ` 재 본 값은 달랐어요: ${text(wrong)}.` : ''}`,
       problemCode: 'REF_WRONG', problem: `그림을 보고 기준 그림 자체가 틀리게 그려졌다고 답했어요.${wrong.length ? ` 재 본 것: ${text(wrong)}.` : ''} 틀린 그림을 정답으로 삼을 수 없으니, 기준 그림부터 고쳐 주세요.`,
-    }, wrong.map(x => x.id));
+    }, []);
   }
 
   // 팔꿈치(나2)와 무릎(나3): 파츠 안에서 굽은 방향.
