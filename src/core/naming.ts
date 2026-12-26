@@ -134,6 +134,11 @@ const HAND_AREA = 0.75;
 /** 답 파일이나 파일 이름으로 붙인 이름의 까닭. */
 const ANSWERED = '답 파일에서 지정';
 
+/** 머리로 치는 길쭉함의 윗값과, 크기를 바꿔 흔들린 것으로 보고 물으며 받는 윗값. 출처 없는 임시 값이고 이름 어림에만 쓴다. */
+export const HEAD_SLENDER = 1.7, HEAD_SLENDER_NEAR = 1.8;
+/** 이 확신의 이름은 run이 한 번 묻는다 (0.6 아래). */
+const ASKED = 0.5;
+
 /** 손으로 치는 길쭉함(긴 쪽 ÷ 폭)의 윗값. 출처 없는 임시 값이고, 파츠 이름을 어림하는 데만 쓴다. */
 export const HAND_SLENDER = 3.5;
 
@@ -147,12 +152,17 @@ export function nameParts(feats: PartFeatures[]): NamingResult {
   const missing: string[] = [];
 
   // 머리: 살색이 많고 둥글고 큰 것.
-  const headC = feats.filter(f => f.skin >= 0.3 && f.slender < 1.7).sort((a, b) => b.skin * b.area - a.skin * a.area);
-  const head = headC[0];
+  // 길쭉함은 그림 크기를 바꾸면 조금 흔들려서 (가히리 riga의 머리가 1024px에서 1.695, 768px에서 1.71), 기준선을 살짝 넘은 것은 둥근 후보가 없거나
+  // 그것보다 살이 두 배 넘게 넓을 때만 머리로 보고, 확신을 낮춰 묻는다.
+  const skinArea = (f: PartFeatures): number => f.skin * f.area;
+  const byHead = (limit: number): PartFeatures[] => feats.filter(f => f.skin >= 0.3 && f.slender < limit).sort((a, b) => skinArea(b) - skinArea(a));
+  const headC = byHead(HEAD_SLENDER), wide = byHead(HEAD_SLENDER_NEAR)[0];
+  const nearOnly = !!wide && (!headC.length || skinArea(wide) > 2 * skinArea(headC[0]));
+  const head = nearOnly ? wide : headC[0];
   if (head) {
-    const second = headC[1];
-    const margin = second ? 1 - (second.skin * second.area) / (head.skin * head.area) : 1;
-    put(head, 'head', 0.55 + 0.4 * margin, `살색 ${(head.skin * 100).toFixed(0)}%, 둥근 모양, 살색 넓이 1위`);
+    const second = headC[nearOnly ? 0 : 1];
+    const margin = second ? 1 - skinArea(second) / skinArea(head) : 1;
+    put(head, 'head', nearOnly ? ASKED : 0.55 + 0.4 * margin, `살색 ${(head.skin * 100).toFixed(0)}%, 둥근 모양, 살색 넓이 1위`);
   } else missing.push('head');
 
   // 몸통: 머리를 뺀 것 중 넓고, 길쭉하지 않고, 세로로 선 것.

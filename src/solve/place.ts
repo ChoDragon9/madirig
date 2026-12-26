@@ -65,6 +65,8 @@ export const BRUSH = 0.01;
 export const NEAR_GAP = 0.05;
 /** 머리 바로 곁에 있는 소품이 손에는 이만큼도 겹치지 않았으면, 쓴 것인지 쥔 것인지 묻는다 (잠정 값, 묻기만 정한다). */
 export const FIRM_GRIP = 0.5;
+/** 소품이 몸통 넓이의 이만큼은 되고 몸통에도 걸쳐 있으면 망토처럼 몸통에 붙는 것일 수 있어, 손이나 머리에 말없이 붙이지 않고 묻는다 (임시 값, 묻기만 정한다). */
+export const BIG_PROP = 0.6;
 /** 소품 넓이의 이만큼이 몸통 위에 놓여 있으면 몸통에 붙은 장식으로 본다 (잠정 값, 묻기만 정한다). */
 export const MOSTLY_ON = 0.8;
 export interface AnchorChoice {
@@ -79,7 +81,16 @@ export interface AnchorChoice {
  * 소품을 붙일 곳을 고른다. 또렷이 닿아 있을 때만 묻지 않고 정하고, 살짝 닿았거나 가까이만 있으면 어림(unsure)으로 돌려준다.
  * 살짝 닿은 것을 묻지 않고 붙이면, 머리를 작게 찾은 그림에서 모자가 옆에 든 손에 붙은 채 합격이 나간다.
  */
-export function chooseAnchor(cands: AnchorCandidate[], refH: number, n = '소품'): AnchorChoice {
+export function chooseAnchor(cands: AnchorCandidate[], refH: number, n = '소품', size = 0): AnchorChoice {
+  const choice = closest(cands, refH, n);
+  const torso = cands.find(c => c.kind === 'torso' && c.overlap >= TOUCH);
+  if (size >= BIG_PROP && torso && cands.some(c => c.name === choice.anchor && (c.kind === 'hand' || c.kind === 'head'))) {
+    return { anchor: torso.name, how: 'touching', unsure: `${eunNeun(n)} 몸통만큼 큰 소품(몸통 넓이의 ${Math.round(size * 100)}%)이 몸통에도 걸쳐 있어요. ${choice.anchor}에도 닿아 있지만, 망토처럼 몸통에 붙는 것인지 확인이 필요해요.` };
+  }
+  return choice;
+}
+/** 겹친 정도와 거리만으로 고른 곳. */
+function closest(cands: AnchorCandidate[], refH: number, n: string): AnchorChoice {
   const pct = (v: number): string => `${Math.round(v * 100)}%`;
   const touching = cands.filter(c => c.overlap >= TOUCH);
   const onHead = touching.find(c => c.kind === 'head');
@@ -139,6 +150,17 @@ function footprintOverlap(a: PartPiece, ma: RefMatch, b: PartPiece, mb: RefMatch
   const areaA = a.area * ma.xf.s * ma.xf.s, areaB = b.area * mb.xf.s * mb.xf.s;
   // share: b의 넓이 가운데 a 위에 놓인 몫.
   return { overlap: n ? (hit / n) * areaB / Math.min(areaA, areaB) : 0, share: n ? hit / n : 0, gap };
+}
+
+/** 기준 그림에 놓았을 때 (x, y)에 가장 가까운 파츠 픽셀의 시트 좌표. 빈 파츠면 null. */
+export function nearestPixel(p: Pick<PartPiece, 'box' | 'mask'>, xf: Xf, x: number, y: number): [number, number] | null {
+  let best: [number, number] | null = null, near = Infinity;
+  for (let j = 0; j < p.box.h; j++) for (let i = 0; i < p.box.w; i++) {
+    if (!p.mask[j * p.box.w + i]) continue;
+    const [rx, ry] = xfApply(xf, i + p.box.x, j + p.box.y), d = (rx - x) ** 2 + (ry - y) ** 2;
+    if (d < near) { near = d; best = [i + p.box.x, j + p.box.y]; }
+  }
+  return best;
 }
 
 /** 머리카락을 기준 그림 없이 놓는다: 머리 꼭대기와 가운데에 맞춘다. */
@@ -447,6 +469,14 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const placedProps = new Map<string, Placement>();
   const layerConflicts: PlaceResult['layerConflicts'] = [];
   const boneOf = (anchor: string): string => anchor === 'head' ? 'head' : /^hand_/.test(anchor) ? anchor : anchor === 'torso' ? 'chest' : (placedProps.get(anchor)?.bone ?? 'chest');
+  /** 손을 못 찾았을 때 쥔 자리의 어림: 어깨에서 팔 길이만큼 내려간 점에 가장 가까운 소품의 픽셀. 어깨나 팔을 모르면 null. */
+  const heldByGuess = (n: string, hand: string, m: RefMatch): Placement | null => {
+    const side = hand.endsWith('_L') ? 'L' : 'R', arm = a.parts.get(`arm_${side}`), sh = a.torso?.shoulder(side, a.arm[side]?.capRadius ?? 0)[0];
+    if (!arm || !sh) return null;
+    const [sx, sy] = xfApply(mt.xf, sh.x, sh.y);
+    const grip = nearestPixel(piece(n), m.xf, sx, sy + arm.feats.length * mt.scale);
+    return grip && { part: n, bone: hand, anchor: hand, mode: 'held', scale: m.scale / mt.scale, rot: m.rot, tx: 0, ty: 0, grip, orderAnchor: `arm_${side}`, layer: 'behind', source: 'heuristic', confidence: 0.3 };
+  };
   // 손이나 머리에 붙는 것부터, 다른 소품에 붙는 것은 나중에.
   const attachIssues: AttachIssue[] = [];
   const optionsFor = (n: string): string[] => [...['head', 'hand_R', 'hand_L', 'torso', ...props.filter(q => q !== n)].filter(c => a.parts.has(c) && !a.shared.has(c)), 'none'];
@@ -490,7 +520,8 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
         if (!mc) continue;
         cands.push({ name: c, kind, ...footprintOverlap(piece(c), mc, piece(n), m), score: mc.score });
       }
-      const choice = chooseAnchor(cands, refH, n);
+      const size = piece(n).area * m.xf.s ** 2 / (torso.piece.area * mt.xf.s ** 2);
+      const choice = chooseAnchor(cands, refH, n, size);
       // 또렷이 닿은 곳이 없으면, 아직 자리를 못 잡은 다른 소품에 붙을 수도 있으니 한 번은 미룬다.
       if (!['worn', 'held', 'touching'].includes(choice.how) && pending.length && guard < 10) { pending.push(n); continue; }
       anchor = choice.anchor; unsure = choice.unsure;
@@ -509,7 +540,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
     // 버린 손 자리(몸의 살색 위에서 찾은 손)는 답으로 손을 골랐어도 쓰지 않는다.
     const ma = anchor === 'torso' ? mt : /^hand_/.test(anchor) ? handValid(anchor, 0.5) : (good(anchor, 0.5) ?? null);
     const source: Placement['source'] = attach[n] ? 'answer' : 'reference';
-    let pl: Placement;
+    let pl: Placement | null;
     if (/^hand_/.test(anchor) && ma) {
       const side = anchor.endsWith('_L') ? 'L' : 'R';
       const hd = a.hand[side];
@@ -534,6 +565,9 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
         else if (hf && frontOf(piece(n), m, piece('hair_front'), hf, ref) > 0) orderAnchor = 'hair_front';
       }
       pl = { part: n, bone: boneOf(anchor), anchor, mode: 'relative', ...r, orderAnchor, layer, source, confidence: m.score };
+    } else if (/^hand_/.test(anchor) && attach[n] && (pl = heldByGuess(n, anchor, m))) {
+      // 답은 맞는데 기준 그림에서 손만 못 찾은 것이다. 답을 물리지 않고 어림으로 쥐여 주되, 'heuristic'이라 자리를 보고 답해야 합격한다.
+      notes.push({ code: 'REF_MATCH_WEAK', part: n, message: `${eulReul(anchor)} 기준 그림에서 찾지 못해, ${eulReul(n)} 어깨에서 팔 길이만큼 내려간 곳 가까이를 쥔 것으로 어림했어요. 미리보기에서 확인해 주세요. 틀리면 그 손이 또렷이 보이는 기준 그림으로 다시 실행하세요 (손에 쥔 소품은 nudge로 옮겨지지 않아요).` });
     } else {
       notes.push({ code: 'PROP_UNPLACED', part: n, message: `${eulReul(n)} 붙일 ${eulReul(anchor)} 기준 그림에서 찾지 못했어요.` });
       const k = attachIssues.findIndex(i => i.part === n);

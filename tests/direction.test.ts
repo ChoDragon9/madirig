@@ -9,7 +9,7 @@ import { findSkinReference, measurePart } from '../src/core/measure.js';
 import { nameParts } from '../src/core/naming.js';
 import { analyze, Analysis, xfApply } from '../src/core/assemble.js';
 import { prepareRef, mirrorPiece, mirrorX } from '../src/core/refmatch.js';
-import { placeWithReference, PlaceResult, chooseAnchor, AnchorCandidate, WORN_SHARE, TOUCH, BRUSH, NEAR_GAP } from '../src/solve/place.js';
+import { placeWithReference, PlaceResult, chooseAnchor, AnchorCandidate, nearestPixel, WORN_SHARE, TOUCH, BRUSH, NEAR_GAP, BIG_PROP } from '../src/solve/place.js';
 import { directionGate, directionVerdict, referenceFacesOtherWay, needsFacingCheck, selfSymmetry, DirectionItem, DIR_MARGIN, DIR_MIN_SCORE } from '../src/core/direction.js';
 
 function load(opts: PuppetOptions, ref: PuppetRefOptions = {}, attach: Record<string, string> = {}): { analysis: Analysis; place: PlaceResult } {
@@ -179,6 +179,19 @@ test('소품 붙일 곳 고르기: 소품 넓이의 20% 이상이 머리 위에 
   assert.equal(chooseAnchor([cand('head', 0.04, 0.5)], 900).how, 'brushing');
 });
 
+test('소품 붙일 곳 고르기: 몸통만큼 큰 소품이 몸통에도 걸쳐 있으면(망토) 손이나 머리에 말없이 붙이지 않고 묻는다', () => {
+  assert.equal(BIG_PROP, 0.6);
+  for (const cands of [[cand('torso', 0.7), cand('hand_R', 0.3, 0.1)], [cand('torso', 0.7), cand('head', 0.4, 0.3)]]) {
+    const got = chooseAnchor(cands, 900, 'cape', 0.6);
+    assert.equal(got.anchor, 'torso');
+    assert.match(got.unsure, /몸통만큼 큰 소품/);
+    assert.equal(chooseAnchor(cands, 900, 'cape', 0.59).unsure, '', '작은 소품은 그대로');
+    assert.notEqual(chooseAnchor(cands, 900, 'cape', 0.59).anchor, 'torso');
+  }
+  // 몸통에 걸치지 않은 큰 소품(든 방패, 큰 모자)은 그대로다.
+  assert.deepEqual(chooseAnchor([cand('torso', 0.01), cand('hand_R', 0.3, 0.1)], 900, 'shield', 2), { anchor: 'hand_R', how: 'held', unsure: '' });
+});
+
 test('소품 붙일 곳 고르기: 여러 곳에 닿아 있으면 손, 머리, 다른 소품, 몸통 순서로 고르고, 두 손이면 더 많이 겹친 손을 고른다', () => {
   assert.equal(chooseAnchor([cand('torso', 0.5), cand('prop_3', 0.3), cand('head', 0.1, 0.05)], 900).anchor, 'head');
   assert.equal(chooseAnchor([cand('torso', 0.5), cand('prop_3', 0.3)], 900).anchor, 'prop_3');
@@ -255,13 +268,31 @@ test('소품 붙일 곳: 다른 소품에 붙이라고 답하면 그 소품을 �
   assert.ok(!gone.place.attachIssues.some(i => i.part === stick), '일부러 뺀 소품은 묻지 않는다');
 });
 
-test('소품 붙일 곳: 기준 그림에서 찾지 못한 손에 붙이라고 답해도, 버린 손 자리에는 붙이지 않는다', () => {
-  const first = load({ prop: true }, { hideNearHand: true });
-  const { stick } = propNames(first.analysis);
-  if (first.place.matches.hand_R.score > 0) return; // 손을 다른 데서 믿을 만하게 찾았으면 이 경우가 아니다.
-  const { place } = load({ prop: true }, { hideNearHand: true }, { [stick!]: 'hand_R' });
-  assert.ok(!place.placements.some(p => p.part === stick));
-  assert.equal(place.attachIssues.find(i => i.part === stick)!.code, 'ATTACH_NOT_FOUND');
+test('소품 붙일 곳: 기준 그림에서 찾지 못한 손에 붙이라고 답하면 어림으로 쥐여 주고, 자리를 보고 답하게 남긴다', () => {
+  const opts = { prop: true };
+  const { analysis } = load(opts);
+  const { stick } = propNames(analysis);
+  // 앞쪽 손 조각만 기준 그림에 없는 색으로 칠해, 어디서도 찾지 못하게 한다.
+  const image = analysis.parts.get('hand_R')!.piece.image;
+  for (let i = 0; i < image.data.length; i += 4) if (image.data[i + 3]) image.data.set([0, 90, 255], i);
+  const place = placeWithReference(analysis, prepareRef(drawPuppetReference(opts, {})), { [stick!]: 'hand_R' });
+  assert.equal(place.matches.hand_R.score, 0, '손을 찾지 못한 경우를 만들어야 한다');
+  const pl = place.placements.find(p => p.part === stick)!;
+  assert.equal(pl.anchor, 'hand_R');
+  assert.equal(pl.mode, 'held');
+  assert.equal(pl.source, 'heuristic', "'heuristic'이어야 run이 place_ 질문을 낸다");
+  assert.ok(pl.grip && pl.confidence < 0.62);
+  assert.ok(!place.attachIssues.some(i => i.part === stick), '맞는 답을 물리지 않는다');
+  assert.ok(place.notes.some(n => n.part === stick && n.code === 'REF_MATCH_WEAK'));
+});
+
+test('어림한 쥔 자리: 파츠 픽셀 가운데 그 점에 가장 가까운 것', () => {
+  const mask = new Uint8Array([1, 0, 0, 0, 0, 1]);
+  const part = { box: { x: 10, y: 20, w: 3, h: 2 }, mask };
+  const same = { s: 1, cos: 1, sin: 0, tx: 0, ty: 0 };
+  assert.deepEqual(nearestPixel(part, same, 100, 100), [12, 21]);
+  assert.deepEqual(nearestPixel(part, same, 0, 0), [10, 20]);
+  assert.equal(nearestPixel({ box: part.box, mask: new Uint8Array(6) }, same, 0, 0), null);
 });
 
 test('기준 그림이 보는 쪽: 뒤집어 견준 결과에서 몸통과 다른 파츠가 맞고 뒤집힌 파츠가 없을 때만 보는 쪽이 반대라고 한다', () => {
