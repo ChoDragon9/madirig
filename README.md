@@ -124,7 +124,7 @@ out/<이름>/
     seams.webp         붙는 관절마다 확대 그림 (빨강은 틈, 주황은 숨어야 하는데 보이는 끝)
     bends.webp         굽는 관절을 쓰게 하는 각도 끝까지 굽힌 확대 그림
     score.json         관절별 검수 값과 고른 자리
-  parts/               나눈 파츠 그림과 parts.json
+  parts/               나눈 파츠 그림(이웃 조각 없이 그 파츠만, 알파가 마스크)과 parts.json. parts.json의 box는 네모라서, 시트를 box로 다시 오리면 이웃 파츠가 섞여요
   debug/numbered.webp  번호 붙인 시트
   debug/hands.webp     손 파츠를 크게, 기준 그림과 나란히 (손 눈 확인용)
   debug/reference.webp 기준 그림에서 찾은 파츠 자리
@@ -182,7 +182,7 @@ out/<이름>/
 | `export <rig.json> --format joints\|bones` | 관절 자리(입력 그림 px)나 뼈 위치를 JSON으로 |
 | `quad <네발동작.json> [--answers 답.json]` | 네발 동물(개, 고양이, 말)의 옆모습 동작 검사. 리깅은 아직 못 함 (`docs/QUAD.md`) |
 | `doctor` | 실행 환경 점검 |
-| `schema [rig\|report\|answers\|setup\|motion\|character\|exit_codes]` | 파일 형식 설명 |
+| `schema [rig\|parts\|report\|answers\|setup\|motion\|character\|exit_codes]` | 파일 형식 설명 |
 | `explain <문제 코드>` | 문제 코드의 뜻과 고치는 법 |
 
 비서가 쓰는 순서는 `docs/SKILL.md`에 있어요.
@@ -199,7 +199,7 @@ node bin/madirig.js animate <파츠 이미지|run 결과 폴더|rig.json> --styl
 out/<이름>_게임/
   game/                  게임에 복사하는 폴더
     <이름>.json          리그와 동작
-    <이름>.webp          파츠 그림을 모은 한 장
+    <이름>.webp          파츠 그림을 모은 한 장. 파츠마다 들어간 칸과 배율은 <이름>.json의 rig.parts[].atlas (madirig schema character)
     madirig-player.mjs   재생기 (import로 쓸 때). 외부 라이브러리 없음, 45KB
     madirig-player.js    재생기 (<script>로 쓸 때, window.Madirig)
   demo.html              더블클릭으로 여는 확인용 페이지
@@ -289,6 +289,7 @@ hero.indices;                                   // 삼각형, 뒤에서 앞으�
 ## 아직 안 되는 것, 확인 못 한 것
 
 - 손이 반대쪽 손으로 그려진 것(손바닥과 손등이 뒤집힘)은 계산으로 못 잡아요. 비서가 `debug/hands.webp`를 보고 답해야 잡혀요.
+- 단색 배경을 지울 때 배경색이 많이 섞인 바깥쪽 반투명 테두리는 버려요 (가짜 그림으로 재니 불투명도 22%에서 42% 아래, 그림과 배경의 색에 따라 달라요). 그 안쪽 반투명 테두리는 배경색을 빼고 남겨요. 부드러운 테두리가 다 필요하면 투명 PNG를 폴더로 넣어 주세요.
 - 사람형, 오른쪽을 보는 3/4 옆모습 파츠만 다뤄요. 정면 파츠, 네발짐승은 없어요.
 - 2048px 시트에 맞춰 다듬었어요. 루미노 시트를 1024px, 512px로 줄여도 모자와 지팡이가 제자리에 붙지만, 1536px에서는 뒤쪽 손을 찾지 못해 지팡이를 붙일 곳을 물어요.
 - 좌우로 뒤집힌 팔은 무늬가 없고 거의 곧으면 못 잡아요 (루미노의 팔이 그래요). 알림만 나와요. 앞쪽 팔과 뒤쪽 팔 그림이 서로 바뀐 것도 따로 잡지 못해요.

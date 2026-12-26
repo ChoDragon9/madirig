@@ -62,7 +62,7 @@ const HELP = `madirig <명령> [옵션]
   preview <rig.json> [--out 파일.webp] [--poses 파일.webp]  리그의 동작 미리보기를 만든다
   export <rig.json> --format joints|bones  관절 자리(입력 그림 px)나 뼈 위치를 내보낸다
   doctor                                실행 환경을 점검한다
-  schema [rig|report|answers|motion|setup|character|exit_codes]  파일 형식을 출력한다
+  schema [rig|parts|report|answers|motion|setup|character|exit_codes]  파일 형식을 출력한다
   explain <문제 코드>                   문제 코드의 뜻과 고치는 법
   --version
 

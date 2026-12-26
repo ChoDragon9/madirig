@@ -2,7 +2,7 @@ import { join, basename, extname } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { readRaster, writePng, writeWebp } from '../io/image.js';
 import { receivedRecord } from '../io/input.js';
-import { splitSheet } from '../core/split.js';
+import { PARTS_NOTE, splitSheet } from '../core/split.js';
 import { readParts } from '../core/naming.js';
 import { numberedSheet } from '../io/debug.js';
 import { out, log, EXIT } from './main.js';
@@ -19,10 +19,11 @@ export async function cmdSplit(input: string | undefined, outDir?: string): Prom
   for (const p of split.parts) await writePng(join(dir, 'parts', `${labels.get(p.id)}.png`), p.image);
   await writeWebp(join(dir, 'debug', 'numbered.webp'), numberedSheet(sheet, split, labels));
   const partsJson = {
+    note: PARTS_NOTE,
     sheet: split.sheet, mode: split.mode, key: split.key,
     parts: split.parts.map(p => {
       const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!;
-      return { id: p.id, name: n.name, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p) };
+      return { id: p.id, name: n.name, image: `${n.name}.png`, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p) };
     }),
     dropped: split.dropped, warnings: split.warnings,
   };

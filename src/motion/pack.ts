@@ -71,11 +71,14 @@ export function packCharacter(name: string, rig: Rig, clips: RigClip[], images: 
   const at = new Map(boxes.map(b => [b.key, b]));
   for (const p of rig.parts) { const b = at.get(keyOf.get(p.name)!)!; if (b.img) shrinkInto(atlas, b.x, b.y, b.w, b.h, b.img, b.u0, b.v0, kOf.get(p.name)!); }
   let used = 0; for (const b of boxes) used += b.w * b.h;
-  const r2 = (v: number): number => Math.round(v * 100) / 100;
+  const r2 = (v: number): number => Math.round(v * 100) / 100, r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
   const out = JSON.parse(JSON.stringify(rig)) as Rig;
   for (const p of out.parts) {
     const b = at.get(keyOf.get(p.name)!)!, k = kOf.get(p.name)!;
     p.uvs = p.uvs.map((v, i) => r2(i % 2 ? b.y + (v - b.v0) * k : b.x + (v - b.u0) * k));
+    p.atlas = { x: b.x, y: b.y, w: b.w, h: b.h, u0: b.u0, v0: b.v0, scale: r6(k) };
+    // 놓은 자리도 uvs와 같은 모은 그림의 px에서 재게 고친다.
+    if (p.place) { const [m0, m1, m2, m3, e, f] = p.place, du = b.u0 - b.x / k, dv = b.v0 - b.y / k; p.place = [r6(m0 / k), r6(m1 / k), r6(m2 / k), r6(m3 / k), r6(e + m0 * du + m2 * dv), r6(f + m1 * du + m3 * dv)]; }
     p.image = ''; // 그림은 한 장뿐이다.
   }
   delete out.source; delete out.meta;

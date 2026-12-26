@@ -50,6 +50,8 @@ test('정상 시트: 눈 확인까지 답하면 합격한 안이 나오고 리�
     assert.ok(rig.meta && (rig.meta as Record<string, unknown>).sheet_joints);
   }
   for (const f of ['REPORT.md', 'attempts.jsonl', 'questions.json', 'answers.template.json', 'debug/numbered.webp', 'parts/parts.json', 'parts/head.png']) assert.ok(await exists(join(r.dir, f)), f);
+  const pj = JSON.parse(await readFile(join(r.dir, 'parts', 'parts.json'), 'utf8')) as { note: string; parts: Array<{ image: string }> };
+  assert.match(pj.note, /box로 다시 오리지 말고/); for (const p of pj.parts) assert.ok(await exists(join(r.dir, 'parts', p.image)), p.image);
   assert.equal(r.report.fix_guide, null, '정상 시트에는 수정 가이드가 없어야 한다');
 });
 

@@ -32,6 +32,11 @@ export interface RigPart {
   opacity?: number;
   /** 파츠를 놓은 자리: 그림의 점 (u, v) → 기본 자세 [a, b, c, d, e, f] (x = a u + c v + e, y = b u + d v + f). 가만히 세운 그림이 이것과 같아야 한다. */
   place?: [number, number, number, number, number, number];
+  /**
+   * 게임 자료에만 있다: 파츠 그림이 모은 그림의 어디에 어떤 배율로 들어갔는지. 모은 그림의 px X = x + (u - u0) * scale, Y = y + (v - v0) * scale
+   * (u, v는 parts/<이름>.png의 px). 가로와 세로의 배율은 늘 같다. w, h는 차지한 칸이고 칸끼리는 겹치지 않는다. 같은 그림을 쓰는 파츠는 한 칸을 같이 쓴다.
+   */
+  atlas?: { x: number; y: number; w: number; h: number; u0: number; v0: number; scale: number };
   /** 사슬 밖의 뼈를 일부러 따르면 여기 적는다 (두 다리를 함께 따르는 긴 치마). 적지 않은 것은 잘못으로 본다. */
   follows?: string[];
   /** 이 표정일 때만 그리는 파츠. 같은 slot의 기본 파츠를 대신한다. */
