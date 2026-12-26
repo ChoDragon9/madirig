@@ -56,7 +56,7 @@ npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js�
 
 - 저장소에 올리면 `.github/workflows/test.yml`이 Linux에서 `npm test`를 열 몫(`--shard=1/10`)으로 나눠 동시에 돌려요. macOS와 Windows에서는 돌리지 않아요.
 - 결과는 `gh api "repos/ChoDragon9/madirig/actions/runs?head_sha=<커밋>"`으로 봐요. 실패한 몫의 글은 `gh api repos/ChoDragon9/madirig/actions/jobs/<번호>/logs`로 읽어요.
-- 몫은 `examples/test-times.json`에 적힌 시간(GitHub에서 잰 초)으로 나눠요. 테스트 파일 이름을 바꾸거나 나누면 이 목록도 고쳐요. 한 파일이 2분 30초를 넘으면 나눠요 (임시 기준: 전체 시간은 가장 긴 파일보다 짧아질 수 없어요).
+- 몫은 `examples/test-times.json`에 적힌 시간(GitHub에서 잰 초)으로 나눠요. 테스트 파일 이름을 바꾸거나 나누면 이 목록도 고쳐요. 한 파일이 2분을 넘으면 나눠요 (임시 기준: 전체 시간은 가장 긴 파일보다 짧아질 수 없어요).
 - 여기서 테스트를 돌리는 것은 GitHub의 실패를 여기서 다시 일으켜 까닭을 찾을 때뿐이에요. 그때도 그 테스트 하나만 돌려요.
 - 실제 그림을 통째로 돌려 보는 것은 저장소 밖 폴더에 두고 `npm run smoke -- <폴더>`로 돌려 봐요. 앞선 결과의 `smoke.json`을 `--expect`로 주면 달라진 캐릭터를 알려요.
 - 테스트 도구는 Node에 든 `node:test`와 `node:assert/strict`예요. 테스트용 라이브러리를 새로 넣지 않아요.
