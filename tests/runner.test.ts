@@ -56,3 +56,14 @@ test('실행기: --coverage는 테스트를 한 번만 돌리면서 지나간 �
   await writeFile(join(dir, 'b.test.js'), file('떨어짐', "throw new Error('no')")); assert.equal((await run(`--coverage=${lcov}`)).code, 1);
   assert.equal((await run('--coverage')).code, 2);
 });
+
+test('GitHub 설정: 몫 목록이 --shard의 몫 수와 맞아 빠지는 파일이 없다', async () => {
+  const flow = await readFile(join(process.cwd(), '.github', 'workflows', 'test.yml'), 'utf8');
+  const check = (text: string): boolean => {
+    const list = /shard: \[([\d, ]+)\]/.exec(text)?.[1].split(',').map(Number) ?? [], total = Number(/--shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(text)?.[1]);
+    return list.length === total && list.every((n, i) => n === i + 1);
+  };
+  assert.ok(check(flow));
+  // 틀린 예: 몫 하나를 목록에서 빼면 그 몫의 파일은 아무도 돌리지 않는다.
+  assert.equal(check(flow.replace('[1, 2, ', '[1, ')), false);
+});

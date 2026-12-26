@@ -1,4 +1,4 @@
-# 올릴 때마다 세 운영체제에서 npm test를 돌린다. 저장소에 든 가짜 그림만 쓴다 (실제 그림은 npm run smoke로 밖에서 돌린다).
+# 올릴 때마다 Linux에서 npm test를 돌린다 (macOS와 Windows는 사용자 결정으로 돌리지 않는다). 저장소에 든 가짜 그림만 쓴다 (실제 그림은 npm run smoke로 밖에서 돌린다).
 name: test
 
 on:
@@ -14,14 +14,13 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
-    # 테스트 파일을 세 몫으로 나눠 동시에 돌린다. 세 몫을 합치면 모든 파일이다.
+    runs-on: ubuntu-latest
+    # 테스트 파일을 여덟 몫으로 나눠 동시에 돌린다. 여덟 몫을 합치면 모든 파일이다.
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,7 +30,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test -- --shard=${{ matrix.shard }}/3
+      - run: npm test -- --shard=${{ matrix.shard }}/8
 
   # 검수에서 기계가 할 몫. 테스트와 동시에 돌아 기다리는 시간은 늘지 않는다.
   # main은 검수를 마지막으로 통과한 커밋부터, 다른 가지는 main과 갈라진 곳부터 다시 봐서, 막힌 것이 다음 올리기로 사라지지 않는다.
