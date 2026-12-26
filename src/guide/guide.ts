@@ -154,7 +154,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   }
   const asym = !!solved && solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
   // 몸에 견줘 크기가 이상한 부위(나13, 나16): 불합격이거나, 보고 문제가 있다고 답한 것만 다시 받는다.
-  const odd = !solved ? [] : [...solved.rigs[0].judged.errors, ...solved.rigs[0].judged.rejected].flatMap(l => solved.rigs[0].global.filter(g => g.id === l.id && g.where === l.where && !g.pass).flatMap(g => (g.redraw ?? []).map(r => ({ ...r, code: g.code ?? 'PROPORTION_ODD', why: `${g.value}. ${g.detail}` }))));
+  const odd = !solved ? [] : [...solved.rigs[0].judged.errors, ...solved.rigs[0].judged.rejected].flatMap(l => solved.rigs[0].global.filter(g => g.id === l.id && g.where === l.where && !g.pass).flatMap(g => (g.redraw ?? []).map(r => ({ ...r, code: g.code ?? 'PROPORTION_ODD', why: `${g.value}. ${g.detail}` })))).filter((r, i, l) => l.findIndex(q => q.part === r.part && q.what === r.what) === i); // 한 파츠의 길이가 두 검사(나16, 나18)에서 걸려도 요청은 하나다.
   const fails = a.anatomyFails ?? [];
   // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
   const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
@@ -314,11 +314,13 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
       ? [`손목이 팔 끝보다 가늘어요 (손목 폭을 지금의 약 ${k}배로)`, ['고칠 곳은 손목의 폭 하나입니다.', `- 팔에 붙는 쪽 끝(손목)의 폭을 지금의 약 ${k}배로 넓혀 주세요. 손바닥과 손가락의 크기는 그대로 둡니다.`], '모양, 방향, 색, 무늬']
       : o.what === 'look' ? ['크기가 이상하다고 답한 손이에요 (도구가 정확히 재지 못했어요)', ['고칠 곳은 손의 크기 하나입니다.', `- 손을 편 길이(손목에서 가운뎃손가락 끝까지)가 약 ${o.px}px이면 어른의 비율입니다. 주먹이면 그 0.6배쯤입니다. 첨부한 그림의 1px을 그대로 1px로 세어 그 크기로 그려 주세요.`], '모양, 방향, 색, 무늬']
         : o.what === 'foot' ? [`발이 몸에 견줘 너무 ${t < 1 ? '커요' : '작아요'} (발만 지금의 약 ${k}배로)`, ['고칠 곳은 발의 크기 하나입니다.', `- 발(신발)만 지금의 약 ${k}배로 ${to} 그려 주세요. 다리의 길이와 폭은 그대로 둡니다.`], '다리와 옷, 색, 무늬']
-          : o.what === 'length' ? [`${limb} 길이가 몸에 견줘 너무 ${t < 1 ? '길어요' : '짧아요'} (길이를 지금의 약 ${k}배로)`, ['고칠 곳은 길이 하나입니다.', `- 길이를 지금의 약 ${k}배로 ${t < 1 ? '줄여' : '늘려'} 주세요. 폭은 그대로 둡니다.`], '모양, 방향, 색, 무늬']
+          : o.what === 'hem' ? [`옷 밑단이 기준 그림보다 ${o.px! > 0 ? '낮아요' : '높아요'} (약 ${Math.abs(o.px!)}px ${o.px! > 0 ? '올리기' : '내리기'})`, ['고칠 곳은 옷 밑단의 높이 하나입니다.', `- 다리 쪽 옷 밑단을 약 ${Math.abs(o.px!)}px ${o.px! > 0 ? '올려서 짧게' : '내려서 길게'} 그려 주세요. 첨부한 그림의 1px을 그대로 1px로 셉니다. 허리 위쪽은 그대로 둡니다.`], '모양, 방향, 색, 무늬']
+          : o.top && o.top > 0 ? [`다리 위쪽이 짧아서 기준 그림보다 높이 붙어요 (위로 약 ${o.top}px 더)`, ['고칠 곳은 다리의 위쪽 끝 하나입니다.', `- 옷 속으로 들어가는 위쪽 끝을 약 ${o.top}px 더 길게 그려 주세요. 폭이 그대로 이어지다가 둥근 반원으로 끝나게 합니다. 무릎 아래와 신발은 그대로 둡니다.`], '모양, 방향, 색, 무늬']
+          : o.what === 'length' ? [`${limb} 길이가 ${o.code === 'REF_PLACE_OFF' ? '기준 그림보다' : '몸에 견줘'} 너무 ${t < 1 ? '길어요' : '짧아요'} (길이를 지금의 약 ${k}배로)`, ['고칠 곳은 길이 하나입니다.', `- 길이를 지금의 약 ${k}배로 ${t < 1 ? '줄여' : '늘려'} 주세요. 폭은 그대로 둡니다.`], '모양, 방향, 색, 무늬']
             : [`몸에 견줘 너무 ${t < 1 ? '커요' : '작아요'} (지금의 약 ${k}배가 맞아요)`, ['고칠 곳은 크기 하나입니다.', `- ${hand ? '손 전체' : '전체'} 크기를 지금의 약 ${k}배로 ${to} 그려 주세요.${hand ? ' 팔에 붙는 쪽 끝(손목)의 폭은 지금 그대로 두세요.' : ''}`], '모양, 방향, 색, 무늬'];
     items.push({
       n: items.length + 1, part: o.part, other: 'torso', joint: '', code: o.code, title, where: `${partKo(o.part)} 파츠(\`${o.part}\`).`,
-      why: `${o.why}${o.ref ? ` **기준 그림의 손도 약 ${o.ref.toFixed(2)}배로 고쳐서 같이 넣으세요.** 그대로 두면 도구가 손을 기준 그림의 크기로 도로 키워요.` : ''}${o.what === 'look' ? ' **받은 그림은 투명 PNG로 저장하세요.** 단색 배경으로 받았으면 크기는 그대로 두고 배경만 지우세요. 단색 배경이 남아 있으면 도구가 옛 크기로 맞춰요.' : o.what === 'foot' || o.what === 'wrist' ? '' : ' 단색 배경으로 받으면 크기가 조금 달라도 도구가 이 배율에 맞춰요.'}`,
+      why: `${o.why}${o.ref ? ` **기준 그림의 손도 약 ${o.ref.toFixed(2)}배로 고쳐서 같이 넣으세요.** 그대로 두면 도구가 손을 기준 그림의 크기로 도로 키워요.` : ''}${o.what === 'look' ? ' **받은 그림은 투명 PNG로 저장하세요.** 단색 배경으로 받았으면 크기는 그대로 두고 배경만 지우세요. 단색 배경이 남아 있으면 도구가 옛 크기로 맞춰요.' : o.what === 'foot' || o.what === 'wrist' ? '' : o.what === 'hem' ? ' 크기가 달라지지 않게 투명 PNG로 저장하세요.' : ' 단색 배경으로 받으면 크기가 조금 달라도 도구가 이 배율에 맞춰요.'}`,
       files: [now, refRel].filter((x): x is string => !!x), save: `${o.part}.png`,
       prompt: [
         `첨부한 ${o.part}.png는 지금 쓰는 ${partKo(o.part)} 파츠입니다.${refRel ? ' 전신 그림은 이 캐릭터의 완성된 모습입니다.' : ''}`,

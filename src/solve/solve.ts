@@ -15,6 +15,7 @@ import { contactLines } from './contact.js';
 import { SheetKey, acrossLines, fringeLines } from './edgeline.js';
 import { LIKE_LIMIT, evenAnkles, feetCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { type BodySize, bodySizeChecks, withProportion } from './bodysize.js';
+import { type Spots, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, withSpot } from './refplace.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
 import { unitsPerScreenPx, toScreenPx } from '../core/screen.js';
@@ -82,7 +83,7 @@ export interface Attempt {
  * 크기를 고쳐 다시 받을 파츠. times는 지금 파츠 그림의 몇 배로 받아야 하는지, what은 무엇을 바꿀지:
  * size 전체, length 길이만(폭은 그대로), foot 발만, wrist 손목의 폭만, look 도구가 재지 못해 보고 맞출 것(times 없음).
  */
-export interface Redraw { part: string; what: 'size' | 'length' | 'foot' | 'wrist' | 'look'; times?: number; /** 편 손이 어른의 비율이 되는 길이 (지금 그림의 px). */ px?: number; /** 기준 그림의 손도 이 배로 고쳐야 한다. */ ref?: number }
+export interface Redraw { part: string; what: 'size' | 'length' | 'foot' | 'wrist' | 'look' | 'hem'; times?: number; /** look: 편 손이 어른의 비율이 되는 길이. hem: 옷 밑단을 올릴 길이 (음수면 내린다). 지금 그림의 px. */ px?: number; /** 다리의 위쪽에 더 그릴 길이 (px). 있으면 길이를 고루 늘리지 않는다. */ top?: number; /** 기준 그림의 손도 이 배로 고쳐야 한다. */ ref?: number }
 
 export interface GlobalItem {
   key: string;
@@ -264,7 +265,14 @@ export class Solver {
   private attempts: Attempt[] = [];
   private cache = new Map<string, JointReport>();
   private pools = new Map<string, Evaluated[]>(); // `${scaleKey}|${joint}`
-  constructor(private opt: SolveOptions) {}
+  /** 기준 그림에서 찾은 어깨와 고관절의 자리. 못 찾은 관절은 없다. */
+  private spots: Spots;
+  /** 기준 그림에서 골반에 묶지 않고 또렷이 찾은 다리. */
+  private seenLegs: string[];
+  constructor(private opt: SolveOptions) {
+    this.seenLegs = Object.keys(opt.refCentres ?? {}).filter(n => /^leg_/.test(n));
+    this.spots = limbSpots(opt.analysis, opt.refView, this.seenLegs);
+  }
 
   private log(a: Omit<Attempt, 'n'>): void { this.attempts.push({ n: this.attempts.length + 1, ...a }); }
 
@@ -338,8 +346,35 @@ export class Solver {
     if (have) return have;
     const o = jointOptions(this.opt.analysis, scale);
     const [kind, side] = joint.split('_') as [string, Side | undefined];
-    const list: JointPick[] = kind === 'neck' ? o.neck : ((o as unknown as Record<string, Partial<Record<Side, JointPick[]>>>)[kind]?.[side!] ?? []);
-    const out: Evaluated[] = [];
+    const drawn: JointPick[] = kind === 'neck' ? o.neck : ((o as unknown as Record<string, Partial<Record<Side, JointPick[]>>>)[kind]?.[side!] ?? []);
+    // 기준 그림에서 자리를 찾은 관절은 거기에 가장 가까운 것만 쓴다. 이음매가 깨끗해도 몸의 비율이 달라지는 자리는 고르지 않는다.
+    const out = (kind === 'shoulder' || kind === 'hip' ? this.seated(kind, scale, scaleName)[side!] : undefined) ?? this.poolOf(joint, drawn, scale, scaleName);
+    this.pools.set(pk, out);
+    return out;
+  }
+
+  /**
+   * 어깨나 고관절을 기준 그림의 자리에 가장 가깝게 붙이는 후보. 한쪽이라도 거기서 이음매가 깨끗하지 않으면 둘 다 쓰지 않는다: 한쪽만 옮기면 두 어깨나 두 다리의 높이가 달라진다.
+   * 못 쓰는 자리로 키를 재면 틈을 화면 크기로 옮기는 값까지 틀리므로, heightOf도 여기서 버린 것은 쓰지 않는다.
+   */
+  private seated(kind: 'shoulder' | 'hip', scale: Record<string, number>, scaleName: string): Partial<Record<Side, Evaluated[]>> {
+    const k = this.seatKey(kind, scale), have = this.seats.get(k); if (have) return have;
+    const own = jointOptions(this.opt.analysis, scale)[kind], out: Partial<Record<Side, Evaluated[]>> = {}, h = this.heightOf(scale);
+    for (const side of SIDES) {
+      const joint = `${kind}_${side}` as const, spot = this.spots[joint], drawn = own[side]; if (!spot || !drawn) continue;
+      const limb = scale[`${kind === 'hip' ? 'leg' : 'arm'}_${side}`] ?? 1, sound = (e: Evaluated): boolean => !Object.values(this.inspect(joint, e, scale, h).items).some(i => !i.pass && !i.skipped && i.grade === 'error');
+      const near = nearSpot(this.poolOf(joint, withSpot(drawn, spot, limb), scale, scaleName), spot, limb, h, sound);
+      if (!near) { this.seats.set(k, {}); return {}; }
+      out[side] = near;
+    }
+    this.seats.set(k, out); return out;
+  }
+  private seats = new Map<string, Partial<Record<Side, Evaluated[]>>>();
+  private seatKey(kind: 'shoulder' | 'hip', scale: Record<string, number>): string { return SIDES.map(s => `${kind}|${this.scaleKey(`${kind}_${s}`, scale)}`).join(); }
+
+  /** 후보를 모두 재고, 깨끗한 것이 없으면 둘레를 조금씩 옮겨 본다. 점수순. */
+  private poolOf(joint: string, list: readonly JointPick[], scale: Record<string, number>, scaleName: string): Evaluated[] {
+    const kind = joint.split('_')[0], out: Evaluated[] = [];
     for (const pick of list) { const report = this.evalRigid(joint, pick, scale, 'candidate', scaleName); if (report) out.push({ pick, report }); }
     out.sort((x, y) => y.report.score - x.report.score);
     // 목과 손목: 윤곽선이 옆으로 어긋난 후보는 이어지게 옮긴 것으로 바꾼다.
@@ -383,7 +418,6 @@ export class Solver {
       }
       out.sort((x, y) => y.report.score - x.report.score);
     }
-    this.pools.set(pk, out);
     return out;
   }
 
@@ -429,10 +463,12 @@ export class Solver {
   private heights = new Map<string, number>();
   /** 기본 자세의 키. 자리를 고르기 전에 화면 1px의 크기를 알아야 해서, 배율마다 한 번 어림으로 조립해 잰다. */
   private heightOf(scale: Record<string, number>): number {
-    const k = JSON.stringify(Object.entries(scale).sort());
+    const kinds = (['shoulder', 'hip'] as const).filter(kind => { const s = this.seats.get(this.seatKey(kind, scale)); return !s || SIDES.some(side => s[side]); });
+    const k = `${kinds}|${JSON.stringify(Object.entries(scale).sort())}`;
     let h = this.heights.get(k);
     if (h === undefined) {
       const c = defaultChoice(this.opt.analysis); c.scale = { ...scale };
+      for (const kind of kinds) for (const side of SIDES) { const sp = this.spots[`${kind}_${side}`], own = c[kind][side]; if (sp && own) c[kind][side] = { ...own, parent: spotFor(sp, own.child, scale[`${kind === 'hip' ? 'leg' : 'arm'}_${side}`] ?? 1) }; }
       h = Math.max(1, -assemble(this.opt.analysis, c, this.opt.placements, this.opt.name).rig.bounds.y0); this.heights.set(k, h);
     }
     return h;
@@ -734,7 +770,7 @@ export class Solver {
 
   /** 리그 전체를 보는 검사들. 하나에 함수 하나씩이다. 자기 검사만 고치면 된다. 해당이 없으면 null을 준다. */
   private globalChecks(built: Built, choice: RigChoice): GlobalItem[] {
-    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), ...bodySizeChecks(this.bodySize(built, choice)), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
+    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), ...bodySizeChecks(this.bodySize(built, choice)), ...this.placeGaps(built), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. only를 주면 팔이나 다리만 본다. */
@@ -822,6 +858,12 @@ export class Solver {
   private refHand(side: Side, now: number): number | null {
     const m = this.opt.refScales ?? {}, h = m[`hand_${side}`], t = m.torso;
     return h && t && h.score >= HAND_REF_SCORE && t.score >= HAND_REF_SCORE ? h.scale / t.scale / now : null;
+  }
+
+  /** 나18: 다리와 옷, 어깨와 팔이 기준 그림과 같은 자리에 같은 길이로 있는지. */
+  private placeGaps(built: Built): GlobalItem[] {
+    if (!this.opt.refView) return [];
+    return spotChecks(spotGaps(this.opt.analysis, built, this.opt.refView, this.seenLegs), partKo);
   }
 
   /** 나14: 기준 그림에서 찾은 파츠 중심과의 거리. */
@@ -1002,7 +1044,7 @@ export class Solver {
       left(best); this.log({ phase: 'refine', scale: 'sheet', joint, cue: '손 방향 맞춤', score: 0, fails: [], note: `손목의 윤곽선이 이어지게 손을 ${best}도 돌림` });
     }
     // 돌리기 전에 잰 것은 버린다.
-    this.pools.clear(); this.cache.clear(); this.fine.clear(); this.heights.clear();
+    this.pools.clear(); this.cache.clear(); this.fine.clear(); this.heights.clear(); this.seats.clear();
   }
 
   solve(): SolveResult {
@@ -1028,7 +1070,9 @@ export class Solver {
         if (leveled) rigs.push(leveled);
       }
     }
-    const better = (x: SolvedRig, y: SolvedRig): number => verdictRank(x.verdict) - verdictRank(y.verdict) || x.judged.errors.length + x.judged.rejected.length - y.judged.errors.length - y.judged.rejected.length || x.judged.open.length - y.judged.open.length || y.score - x.score;
+    // 기준 그림과 자리나 길이가 다른 안(나18)은, 답할 것이 하나 적더라도 같은 안보다 뒤에 둔다.
+    const astray = (r: SolvedRig): number => r.global.filter(g => g.id === '나18' && !g.pass).length;
+    const better = (x: SolvedRig, y: SolvedRig): number => verdictRank(x.verdict) - verdictRank(y.verdict) || x.judged.errors.length + x.judged.rejected.length - y.judged.errors.length - y.judged.rejected.length || astray(x) - astray(y) || x.judged.open.length - y.judged.open.length || y.score - x.score;
     rigs.sort(better);
     // 가장 좋은 안과 판정이 같은 서로 다른 안이 셋이 안 되면, 그 안의 배율에서 팔꿈치와 무릎이 정말 다른 자리에 있는 안을 더 만들어 똑같이 검수한다.
     if (rigs.length && pickDistinct(rigs, rigSeparation).filter(r => r.verdict === rigs[0].verdict).length < WANTED) {
