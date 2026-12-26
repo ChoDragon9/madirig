@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { strip, StripOptions } from './helpers/strip.js';
 import { drawPuppetSheet } from './helpers/puppet.js';
 import { Rig, RigPlayer } from '../src/player/rig.js';
-import { BendResult, MESH_LIMITS, bendLines, drawnShare, flippedAt, measureBend, pivotLine, pivotOffset, safeRange, sweep, thinTheory } from '../src/solve/meshcheck.js';
+import { BendResult, MESH_LIMITS, bendLines, drawnShare, flippedAt, measureBend, overlapMeter, pivotLine, pivotOffset, safeRange, sweep, thinTheory } from '../src/solve/meshcheck.js';
 import { cutRange } from '../src/solve/solve.js';
 import { restDifference, restLine } from '../src/solve/restcheck.js';
 import { CheckLine, judge } from '../src/core/verdict.js';
+import { checkRig } from '../src/cli/rigfile.js';
 import { splitSheet } from '../src/core/split.js';
 import { findSkinReference, measurePart } from '../src/core/measure.js';
 import { nameParts } from '../src/core/naming.js';
@@ -90,6 +91,37 @@ test('라6 스스로 겹침: 굵은 다리를 한 점에서 꺾으면 104도보�
   assert.ok(bad.b.overlapAt !== null && bad.b.overlapAt < 104, `${bad.b.overlapAt}`); assert.equal(bad.line('라6').pass, false); assert.equal(bad.line('라6').grade, 'warn'); assert.equal(bad.line('라6').provisional, undefined);
   assert.ok(ok.line('라6').pass, ok.line('라6').text);
   assert.equal(measure().line('라6').provisional, true, '팔꿈치의 각도는 출처를 찾지 못해 무릎 값을 임시로 쓴다');
+});
+
+test('라6 스스로 겹침: 자리가 숫자가 아니거나 너무 멀리 퍼진 자세는 0(겹치지 않음)도 틀린 넓이도 아니라 잴 수 없다고 하고, 넓어도 잴 수 있으면 그대로 잰다', () => {
+  // 20px 네모 둘이 10px씩 겹치고, 떨어진 곳에 작은 삼각형이 하나 있다.
+  const { rig } = strip(), square = (x: number, y: number): number[] => [x, y, x + 20, y, x + 20, y + 20, x, y + 20];
+  const part = { ...rig.parts[0], uvs: [...square(0, 0), ...square(0, 0), 0, 0, 1, 0, 0, 1], triangles: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10] };
+  const meter = overlapMeter(part, [1, 1, 1, 1, 1], 1), at = (x: number, y: number): number => meter([...square(0, 0), ...square(10, 10), x, y, 41, 0, 40, 1]);
+  const want = at(40, 0);
+  assert.ok(Math.abs(want - 100) <= 11, `${want}`);
+  for (const v of [Infinity, -Infinity, NaN, 1e10, -1e10, 1e300]) { assert.ok(Number.isNaN(at(v, 0)), `x ${v}`); assert.ok(Number.isNaN(at(40, v)), `y ${v}`); }
+  assert.ok(Number.isNaN(at(1e5, 1e5)), '가로와 세로로 10만');
+  // 캐릭터 키(화면 520px)의 열 배로 퍼진 자세까지는 잰다. 못 잰 뒤에 다시 재도 값이 같다.
+  for (const [x, y] of [[5200, 5200], [1e5, 0], [40, 0]]) assert.equal(at(x, y), want, `${x}, ${y}`);
+});
+
+test('라2, 라6: 굽히면 점이 터무니없이 멀리 가는 리그는 멈추지도 통과하지도 않고 판정 못 함이다. 겹침 줄이 없는 발목과 허리도 같다', () => {
+  const { rig, image } = strip(), far = structuredClone(rig), part = far.parts[0], j = far.joints[0];
+  part.vertices[part.vertices.length - 2] = 1e12;
+  const b = measureBend(far, new RigPlayer(far), j, far.limits.lo, drawnShare(part, image), PX, image)!;
+  assert.equal(b.lostAt, 10); assert.equal(b.overlapAt, null);
+  const calm = { ...b, folded: 0, foldLo: null, foldHi: null };
+  for (const kind of ['elbow', 'knee', 'ankle', 'waist']) {
+    const lines = bendLines(kind, calm, far.limits.lo, '관절', ''), fold = lines.find(l => l.id === '라2')!, over = lines.find(l => l.id === '라6');
+    for (const l of [fold, over]) if (l) { assert.equal(l.pass, false, `${kind} ${l.id}`); assert.match(l.unjudged!, /10도로 굽히면.*너무 멀리 퍼져요.*확인해 주세요/); }
+    assert.equal(!!over, kind !== 'ankle'); assert.equal(judge([fold]).verdict, 'unjudged', kind);
+  }
+  // 접힌 것을 이미 찾았으면 판정 못 함으로 낮추지 않고 불합격이다.
+  assert.equal(judge(bendLines('elbow', { ...calm, folded: 2, foldHi: 5 }, far.limits.lo, '관절', '')).verdict, 'fail');
+  // 파일로 받은 리그도 같다 (check 명령). 온전한 리그에는 판정 못 함이 없다.
+  assert.ok(checkRig(far, new Map([['limb', image]])).some(l => l.id === '라6' && l.unjudged));
+  assert.deepEqual(checkRig(rig, new Map([['limb', image]])).filter(l => l.unjudged), []);
 });
 
 test('라9 칸 수: 굽는 곳에 칸이 2개뿐이면 경고, 넉넉하면 통과', () => {

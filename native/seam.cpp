@@ -74,7 +74,9 @@ API(hole_angle) void hole_angle(double deg, double ox, double oy, double ux, dou
   auto put = [&](u8 *m, int p) { m[p] = 1; const int x = p % S, y = p / S; x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y); };
   // bg의 1은 비치는 칸, 3은 비치고 이미 본 칸.
   for (int y = 1; y <= n; y++) for (int x = 1; x <= n; x++) {
-    const int q = y * S + x; if (H.bg[q] != 1) continue;
+    // 창 끝의 칸에서는 시작하지 않는다. 거기서 시작하면 그 칸만 본 것이 되고, 바로 안쪽의 틈은 창 끝에 닿은 줄 모른 채 막힌 구멍으로 남는다 (위로 트인 틈).
+    // 창 끝의 칸은 안쪽 이웃이 하나뿐이라, 안쪽에서 시작하면 어느 덩어리든 제 끝을 만난다.
+    const int q = y * S + x; if (H.bg[q] != 1 || H.place[q] & EDGE) continue;
     // 뒤가 비치는 덩어리 하나. 창 끝에 닿으면 바깥이다. 창 끝의 칸에서는 더 나아가지 않는다.
     int top = 0, end = 0; u8 seen = 0; int *cells = H.cells;
     cells[end++] = q; H.bg[q] = 3;

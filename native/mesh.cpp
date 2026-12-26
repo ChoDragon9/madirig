@@ -8,13 +8,19 @@ API(overlap_setup) void overlap_setup(int tris, const int *t, const float *share
   M.tris = tris; M.t = t; M.share = share; M.uv = uv; M.iw = iw; M.ih = ih; M.solid = nullptr;
   if (rgba) { M.solid = take<u8>((size_t)iw * ih); for (int i = 0, n = iw * ih; i < n; i++) M.solid[i] = rgba[i * 4 + 3] >= 128; }
 }
-/** 자세에서 두 번 넘게 덮인 점의 수. 점은 화면 px의 반 간격이다. */
+/**
+ * 한 자세를 재는 데 쓸 메모리의 끝 (바이트, 임시: 출처 없음). 합격을 가르지 않는다. 넘으면 판정 못 함이다.
+ * 네모난 자세면 한 변이 화면 8192px쯤이고, 캐릭터는 가장 클 때 화면 520px라 (src/core/screen.ts) 맞는 자세가 닿을 일이 없다.
+ */
+static const double ROOM = 268435456;
+/** 자세에서 두 번 넘게 덮인 점의 수. 점은 화면 px의 반 간격이다. 자리가 숫자가 아니거나(NaN, 무한대) 너무 멀리 퍼져 셀 수 없으면 -1. */
 API(overlap_count) int overlap_count(const double *v, int points, double screenPx) {
   double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (int i = 0; i < points; i++) { x0 = min(x0, v[i * 2]); x1 = max(x1, v[i * 2]); y0 = min(y0, v[i * 2 + 1]); y1 = max(y1, v[i * 2 + 1]); }
-  // 자리를 모르는 점이 있으면 겹친 곳도 셀 수 없다 (JavaScript 때도 0이었다).
-  if (x1 - x0 != x1 - x0 || y1 - y0 != y1 - y0) return 0;
-  const double st = screenPx / 2; const int W = (int)ceil((x1 - x0) / st) + 1, H = (int)ceil((y1 - y0) / st) + 1;
+  const double st = screenPx / 2;
+  // 칸 하나에 1바이트, 가로 자리 하나에 8바이트. 셀 수 없는 것을 0(겹치지 않음)으로 내지 않고, 정수로 바꾸거나 메모리를 얻기 전에 가른다. NaN도 여기서 걸린다.
+  if (!(((x1 - x0) / st + 2) * ((y1 - y0) / st + 2 + 8) <= ROOM)) return -1;
+  const int W = (int)ceil((x1 - x0) / st) + 1, H = (int)ceil((y1 - y0) / st) + 1;
   u8 *cnt = zeros<u8>((size_t)W * H); int over = 0; const double *uv = M.uv;
   // 가로 자리. 두 칸씩 계산하므로 끝에 어느 삼각형에도 들지 않는 칸을 하나 둔다.
   double *pos = take<double>(W + 2); for (int x = 0; x < W; x++) pos[x] = x0 + (x + 0.5) * st;

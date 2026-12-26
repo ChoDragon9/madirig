@@ -76,6 +76,8 @@ export interface BendResult {
   cells: number;
   /** 스스로 겹치기 시작하는 각도 (크기만). 범위 안에서 겹치지 않으면 null. */
   overlapAt: number | null;
+  /** 자세의 자리가 숫자가 아니거나 너무 멀리 퍼져 겹침을 재지 못한 각도. 다 쟀으면 없다. */
+  lostAt?: number;
 }
 
 /** 굽는 관절 하나를 쓰는 각도 전체에서 잰다. others는 같은 파츠를 함께 휘는 다른 뼈의 각도 조합. */
@@ -127,8 +129,9 @@ export function measureBend(rig: Rig, player: RigPlayer, j: Pick<RigJoint, 'bone
   const overlap = overlapMeter(part, share, screenPx, img);
   const big = Math.abs(range[0]) > Math.abs(range[1]) ? range[0] : range[1];
   for (let a = 10; a <= Math.abs(big) + 1e-6; a += 10) {
-    const posed = player.skin(part, player.world({ rot: { [j.bone]: Math.sign(big) * a } }));
-    if (overlap(posed) >= 1) { res.overlapAt = a; break; }
+    const over = overlap(player.skin(part, player.world({ rot: { [j.bone]: Math.sign(big) * a } })));
+    if (Number.isNaN(over)) { res.lostAt = a; break; }
+    if (over >= 1) { res.overlapAt = a; break; }
   }
   res.cells = countRows(part, j, mixed);
   return res;
@@ -169,14 +172,14 @@ function singular(rest: ArrayLike<number>, posed: ArrayLike<number>, a: number, 
   return [q + r, q - r];
 }
 
-/** 자세마다 그림이 스스로 겹친 넓이 (화면 px²)를 재는 것. 그려진 점만 센다. 메시와 그림은 한 번만 넣고 자세만 바꿔 여러 번 잰다 (native/mesh.cpp). */
+/** 자세마다 그림이 스스로 겹친 넓이 (화면 px²)를 재는 것. 그려진 점만 센다. 메시와 그림은 한 번만 넣고 자세만 바꿔 여러 번 잰다 (native/mesh.cpp). 자리가 숫자가 아니거나 너무 멀리 퍼져 잴 수 없으면 NaN. */
 export function overlapMeter(part: RigPart, share: ArrayLike<number>, screenPx: number, img?: Raster): (posed: ArrayLike<number>) => number {
   const me = {}, k = scratch();
   return posed => {
     k.own(me, () => k.call.overlap_setup(part.triangles.length / 3, k.put(Int32Array.from(part.triangles)), k.put(Float32Array.from(share)), k.put(Float64Array.from(part.uvs)), img ? k.put(img.data) : 0, img?.w ?? 0, img?.h ?? 0));
     const here = k.call.mark(), over = k.call.overlap_count(k.put(Float64Array.from(posed)), posed.length / 2, screenPx);
     k.call.release(here);
-    return over / 4;
+    return over < 0 ? NaN : over / 4;
   };
 }
 
@@ -206,13 +209,15 @@ export function bendLines(kind: 'elbow' | 'knee' | 'ankle' | string, b: BendResu
   const L = MESH_LIMITS, d = (v: number): string => `${Math.round(Math.abs(v))}도`;
   const early = kind === 'knee' ? L.overlap : L.overlapElbow, pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
   const firstFold = [b.foldLo, b.foldHi].filter((v): v is number => v !== null).sort((x, y) => Math.abs(x) - Math.abs(y))[0];
+  // 잴 수 없는 자세가 있으면 겹치지 않는다거나 접히지 않는다고 하지 않는다. 겹침 줄이 없는 발목과 허리도 라2에서 알린다.
+  const lost = b.lostAt === undefined ? undefined : `${d(b.lostAt)}로 굽히면 점의 자리가 숫자로 나오지 않거나 너무 멀리 퍼져요. 리그의 점, 뼈, 웨이트에 터무니없이 큰 값이 있는지 확인해 주세요`;
   const lines = [
-    checkLine({ id: '라2', label: '뒤집힌 삼각형', grade: 'error', pass: b.folded === 0, value: b.folded, limits: L.flip, where, about, code: 'MESH_FOLD', text: b.folded ? `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 안에서 ${d(firstFold)}부터 접히고, 가장 많을 때 ${b.folded}개가 뒤집혀요` : `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 전체에서 0개` }),
+    checkLine({ id: '라2', label: '뒤집힌 삼각형', grade: 'error', ...(lost && !b.folded ? { pass: false, unjudged: lost } : { pass: b.folded === 0 }), value: b.folded, limits: L.flip, where, about, code: 'MESH_FOLD', text: b.folded ? `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 안에서 ${d(firstFold)}부터 접히고, 가장 많을 때 ${b.folded}개가 뒤집혀요` : lost ? '재지 못함' : `쓰는 각도(${Math.round(range[0])}도에서 ${Math.round(range[1])}도) 전체에서 0개` }),
     checkLine({ id: '라3', label: '굽힐 때 가늘어짐', grade: 'warn', pass: b.thin <= b.thinLimit + 0.001, value: Math.round(b.thin * 1e4) / 1e4, where, about, code: 'BEND_THIN', text: b.thinAngle ? `${d(b.thinAngle)}에서 ${pct(b.thin)} 가늘어져요 (도움 뼈가 있을 때의 이론값 ${pct(b.thinLimit)})` : '90도까지 굽히지 않는 관절' }),
     checkLine({ id: '라4', label: '삼각형이 늘고 눌림', grade: 'info', pass: true, value: Math.round(b.stretch * 100) / 100, where, about, text: `가장 많이 늘어난 곳 ${b.stretch.toFixed(2)}배, 가장 눌린 곳 ${b.squash.toFixed(2)}배 (기준 없음, 잰 값만)` }),
     checkLine({ id: '라9', label: '굽는 곳의 칸 수', grade: 'warn', pass: b.cells >= L.cells.value, value: b.cells, limits: L.cells, where, about, code: 'MESH_COARSE', text: `굽는 곳에 칸 ${b.cells}개 (임시 기준 ${L.cells.value}개 이상)` }),
   ];
-  if (kind !== 'ankle') lines.splice(3, 0, checkLine({ id: '라6', label: '스스로 겹침', grade: 'warn', pass: b.overlapAt === null || b.overlapAt >= early.value, value: b.overlapAt ?? undefined, limits: early, where, about, code: 'MESH_OVERLAP', text: b.overlapAt === null ? '쓰는 각도에서 겹치지 않아요' : `${b.overlapAt}도에서 겹치기 시작해요 (${kind === 'knee' ? '기준' : '임시 기준'} ${early.value}도)` }));
+  if (kind !== 'ankle') lines.splice(3, 0, checkLine({ id: '라6', label: '스스로 겹침', grade: 'warn', ...(lost ? { pass: false, unjudged: lost } : { pass: b.overlapAt === null || b.overlapAt >= early.value }), value: b.overlapAt ?? undefined, limits: early, where, about, code: 'MESH_OVERLAP', text: lost ? '재지 못함' : b.overlapAt === null ? '쓰는 각도에서 겹치지 않아요' : `${b.overlapAt}도에서 겹치기 시작해요 (${kind === 'knee' ? '기준' : '임시 기준'} ${early.value}도)` }));
   return lines;
 }
 
