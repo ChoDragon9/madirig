@@ -12,6 +12,8 @@ API(overlap_setup) void overlap_setup(int tris, const int *t, const float *share
 API(overlap_count) int overlap_count(const double *v, int points, double screenPx) {
   double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (int i = 0; i < points; i++) { x0 = min(x0, v[i * 2]); x1 = max(x1, v[i * 2]); y0 = min(y0, v[i * 2 + 1]); y1 = max(y1, v[i * 2 + 1]); }
+  // 자리를 모르는 점이 있으면 겹친 곳도 셀 수 없다 (JavaScript 때도 0이었다).
+  if (x1 - x0 != x1 - x0 || y1 - y0 != y1 - y0) return 0;
   const double st = screenPx / 2; const int W = (int)ceil((x1 - x0) / st) + 1, H = (int)ceil((y1 - y0) / st) + 1;
   u8 *cnt = zeros<u8>((size_t)W * H); int over = 0; const double *uv = M.uv;
   // 가로 자리. 두 칸씩 계산하므로 끝에 어느 삼각형에도 들지 않는 칸을 하나 둔다.

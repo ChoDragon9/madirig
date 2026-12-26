@@ -128,7 +128,7 @@ static bool hopeless(const Quick &q, double total, const u32 *at, double limit) 
 /** 무게중심을 (tx, ty)에 놓았을 때의 비용. limit를 넘으면 2. */
 static inline double tryAt(const Samples &s, const Level &L, const Reach &in, int tx, int ty, double limit) {
   // 자리는 인물 상자 둘레에서만 오므로 이런 일은 없다. 있으면 틀린 칸을 읽는 대신 멈춘다.
-  if (tx < in.x0 || ty < in.y0 || tx > in.x1 || ty > in.y1) __builtin_trap();
+  if (tx < in.x0 || ty < in.y0 || tx > in.x1 || ty > in.y1) stop(OUT_OF_RANGE);
   const u32 *at = L.px + (ty + L.pad) * L.stride + (tx + L.pad);
   return hopeless(s.q, s.total, at, limit) ? 2 : cost(s, at, limit);
 }

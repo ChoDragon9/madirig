@@ -15,6 +15,9 @@ MATH(cos); MATH(sin); MATH(log); MATH(exp);
 
 template <class T> static inline T min(T a, T b) { return b < a ? b : a; }
 template <class T> static inline T max(T a, T b) { return b > a ? b : a; }
+// JavaScript의 Math.min, Math.max처럼 하나라도 NaN이면 NaN이다. NaN을 버리면 잴 수 없던 값이 통과로 바뀐다.
+static inline double min(double a, double b) { return __builtin_wasm_min_f64(a, b); }
+static inline double max(double a, double b) { return __builtin_wasm_max_f64(a, b); }
 static inline double floor(double v) { return __builtin_floor(v); }
 static inline double ceil(double v) { return __builtin_ceil(v); }
 static inline double fabs(double v) { return __builtin_fabs(v); }
@@ -27,6 +30,11 @@ extern "C" u32 mark();
 extern "C" void release(u32 at);
 template <class T> static inline T *take(size_t n) { return (T *)alloc((u32)(n * sizeof(T))); }
 template <class T> static inline T *zeros(size_t n) { T *p = take<T>(n); __builtin_memset(p, 0, n * sizeof(T)); return p; }
+
+/** 멈춘 까닭. src/native/kernel.ts가 읽어 사람이 읽을 글로 바꾼다. */
+enum Trouble : int { NO_MEMORY = 1, OUT_OF_RANGE = 2 };
+/** 까닭을 적고 멈춘다. 틀린 값을 내지 않는다. */
+[[noreturn]] void stop(Trouble why);
 
 /** RGBA 그림 위의 네모 상자. 자리는 시트 좌표. */
 struct Box { double x, y; int w, h; };

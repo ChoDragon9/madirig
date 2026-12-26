@@ -78,7 +78,40 @@ test('C++ 계산기: 그림 밖의 칸을 읽게 될 자리에서는 틀린 값�
   for (const slot of [0, 7]) k.call.match_samples(slot, 1, 1, f(0), f(0), f(0), f(0), f(1), u(0), u(0), u(0), u(0));
   // 둘레의 빈 칸은 2인데 100번째 칸부터 훑으라고 한다.
   const search = k.put(Float64Array.of(1, 1, -8, 8, 21, 1, 0, 0, 0, 100, 0, 101, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0)), one = k.put(Float64Array.of(1)), zero = k.put(Float64Array.of(0));
-  assert.throws(() => k.call.match_search(search, 0, 1, zero, 1, one, 1, k.room(5)), WebAssembly.RuntimeError);
+  assert.throws(() => k.call.match_search(search, 0, 1, zero, 1, one, 1, k.room(5)), (e: Error) => /기준 그림을 벗어나.*알려 주세요.*match_search/.test(e.message) && e.cause instanceof WebAssembly.RuntimeError);
+});
+
+test('C++ 계산기: 메모리가 모자라 멈추면 까닭과 할 일을 한국어로 알리고, 그다음 계산은 새 계산기로 맞게 한다', () => {
+  const k = new Kernel(), before = k.epoch;
+  // 32비트 주소로 셀 수 있는 끝(4GB)에 가까운 자리는 늘릴 수 없다.
+  k.put(new Uint8Array(1000));
+  assert.throws(() => k.call.alloc(0xffff0000), (e: Error) => /메모리가 모자라요.*줄여서 돌려 주세요/.test(e.message) && !e.message.includes('unreachable'));
+  assert.equal(k.epoch, before + 1);
+  assert.deepEqual(k.floats(k.put(Float32Array.of(1, 2, 3)), 3), Float32Array.of(1, 2, 3));
+});
+
+test('손 인식: 가중치를 넣다가 멈추면 그 손은 오류로 끝나고, 다음 손을 넣다 만 가중치로 판정하지 않는다', () => {
+  const [x] = handInputs(), m = new TfliteModel(readFileSync(modelPath())), inner = (m as unknown as { kernel: Kernel }).kernel, alloc = inner.call.alloc;
+  for (const at of [1, 60, 130]) {
+    let n = 0; const fresh = new TfliteModel(readFileSync(modelPath())), k = (fresh as unknown as { kernel: Kernel }).kernel, real = k.call.alloc;
+    k.call.alloc = (...a) => { if (++n === at) throw new Error('메모리 부족 흉내'); return real(...a); };
+    assert.throws(() => fresh.run(x), /메모리 부족 흉내/, `${at}번째`);
+    assert.equal(n, at);
+    assert.deepEqual(differ([[...fresh.run(x).filter(o => o.length === 1).map(o => o[0])]], [BEFORE.hands[0].slice(0, 2)]), [], `${at}번째`);
+  }
+  // 다 넣은 뒤 재는 도중에 멈춰도 같다.
+  m.run(x); inner.call.alloc = () => { inner.call.alloc = alloc; throw new Error('메모리 부족 흉내'); };
+  assert.throws(() => m.infer(x), /메모리 부족 흉내/);
+  assert.deepEqual(differ([m.infer(x).filter(o => o.length === 1).map(o => o[0])], [BEFORE.hands[0].slice(0, 2)]), []);
+});
+
+test('C++ 계산: 잴 수 없어 NaN이 된 값은 버리지 않고 남겨서, 숨어야 할 끝을 통과로 치지 않는다', () => {
+  // 폭이 말도 안 되게 크면 넓이가 무한대끼리의 나눗셈이 된다. 옮기기 전에도 NaN이라 걸렸다.
+  const { inp } = joint({}), r = checkRigidJoint({ ...inp, width: 1e200 });
+  assert.ok(Number.isNaN(r.items.exposed.value));
+  assert.equal(r.items.exposed.pass, false);
+  assert.ok(r.fails.includes('END_EXPOSED'));
+  assert.ok(!checkRigidJoint(inp).fails.includes('END_EXPOSED'));
 });
 
 test('C++ 빌드: 저장소에 든 WebAssembly는 지금의 C++로 빌드한 것이고, C++를 한 글자라도 고치면 지문이 달라진다', async () => {

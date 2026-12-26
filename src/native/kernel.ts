@@ -4,21 +4,42 @@ import { WASM } from './wasm.js';
 
 type Fn = (...a: number[]) => number;
 type Name = 'alloc' | 'mark' | 'release' | 'match_level' | 'match_samples' | 'match_search' | 'hole_setup' | 'hole_angle' | 'rigid_scan' | 'overlap_setup' | 'overlap_count'
-  | 'conv_weights' | 'conv' | 'depthwise' | 'max_pool' | 'add' | 'mean' | 'dense' | 'logistic' | 'activate';
+  | 'conv_weights' | 'conv' | 'depthwise' | 'max_pool' | 'add' | 'mean' | 'dense' | 'logistic' | 'activate' | 'trouble';
 export type Numbers = Uint8Array | Uint8ClampedArray | Int32Array | Float32Array | Float64Array;
 
 let compiled: WebAssembly.Module | null = null;
 
+/** C++가 멈춘 까닭(native/base.h의 Trouble)마다 사용자에게 할 말. */
+const STOPPED: Record<number, string> = {
+  1: '계산에 쓸 메모리가 모자라요. 다른 프로그램을 닫고 다시 돌려 보고, 그래도 같으면 시트와 기준 그림을 작게 줄여서 돌려 주세요.',
+  2: '파츠를 찾는 자리가 기준 그림을 벗어나 계산을 멈췄어요. 틀린 결과를 내지 않으려고 멈춘 것이고 그림 탓이 아니라 madirig의 버그예요. 돌린 명령과 그림을 함께 알려 주세요.',
+};
+const UNKNOWN = '계산이 도중에 멈췄어요. 그림 탓이 아니라 madirig의 버그일 수 있어요. 돌린 명령과 그림을 함께 알려 주세요.';
+
 /** 메모리를 하나씩 가진 계산기. 안에 넣은 것은 release하기 전까지 남는다. */
 export class Kernel {
-  readonly call: Record<Name, Fn>;
-  private memory: WebAssembly.Memory;
-  private floor: number;
+  call!: Record<Name, Fn>;
+  /** 새로 만든 횟수. 달라졌으면 전에 넣어 둔 것이 모두 사라졌다. */
+  epoch = 0;
+  private memory!: WebAssembly.Memory;
+  private floor!: number;
   private owner: object | null = null;
-  constructor() {
+  constructor() { this.renew(); }
+  /** 넣어 둔 것을 모두 버리고 새로 시작한다. */
+  renew(): void {
     compiled ??= new WebAssembly.Module(Buffer.from(WASM, 'base64'));
-    const { memory, ...call } = new WebAssembly.Instance(compiled, { math: { cos: Math.cos, sin: Math.sin, log: Math.log, exp: Math.exp } }).exports;
-    this.memory = memory as WebAssembly.Memory; this.call = call as Record<Name, Fn>; this.floor = this.call.mark();
+    const { memory, ...raw } = new WebAssembly.Instance(compiled, { math: { cos: Math.cos, sin: Math.sin, log: Math.log, exp: Math.exp } }).exports, fns = raw as Record<Name, Fn>;
+    this.memory = memory as WebAssembly.Memory; this.owner = null; this.epoch++;
+    this.call = Object.fromEntries(Object.entries(fns).map(([name, f]) => [name, (...a: number[]): number => {
+      try { return f(...a); }
+      catch (e) {
+        if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+        // 멈춘 계산기는 반쯤 쓴 값을 품고 있다. 다시 쓰지 않는다.
+        const why = fns.trouble(); this.renew();
+        throw new Error(`${STOPPED[why] ?? UNKNOWN} (${name})`, { cause: e });
+      }
+    }])) as Record<Name, Fn>;
+    this.floor = this.call.mark();
   }
   /** 배열을 넣고 그 자리를 돌려준다. */
   put(a: Numbers): number {
