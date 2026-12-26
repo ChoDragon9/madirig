@@ -264,10 +264,27 @@ function offLine(d: Uint8ClampedArray, c: number, f: number, k: [number, number,
 const MIX_FAR = 50;
 
 /**
+ * 색 c에 섞인 배경색 k의 몫 (0..1). 배경색에서 센 채널이 약한 채널보다 얼마나 더 센지로 잰다 (초록 배경이면 초록 - max(빨강, 파랑)).
+ * 그림의 제 색도 배경색 쪽일 수 있어서(초록 옷), 안쪽 색 f가 이미 가진 만큼은 섞인 것으로 치지 않는다.
+ * 흰색, 회색 배경은 이렇게 가릴 수 없어 0이다.
+ */
+function keyShare(c: ArrayLike<number>, f: ArrayLike<number>, k: [number, number, number]): number {
+  const mid = (Math.max(...k) + Math.min(...k)) / 2;
+  const excess = (v: ArrayLike<number>): number => {
+    let hi = 255, lo = 0;
+    for (let n = 0; n < 3; n++) if (k[n] > mid) hi = Math.min(hi, v[n]); else lo = Math.max(lo, v[n]);
+    return hi - lo;
+  };
+  const full = excess(k), own = Math.max(0, excess(f));
+  return full <= NEUTRAL_KEY || full <= own ? 0 : Math.max(0, Math.min(1, (excess(c) - own) / (full - own)));
+}
+
+/**
  * 가장자리 2px 띠의 색 번짐을 없앤다.
  * 띠의 픽셀은 "안쪽 색 F와 배경색 K가 섞인 것"으로 보고, 그 픽셀을 가장 잘 설명하는 이웃의 색을 F로 삼아 알파를 푼다.
  * 가장 깊은 이웃을 무조건 F로 쓰면, 작은 시트에서는 외곽선이 2px뿐이라 외곽선이 통째로 안쪽 옷 색으로 바뀐다
- * (같은 그림을 절반으로 줄이면 기준 그림과 덜 맞아 판정이 달라졌다). 섞인 색이 아닌 픽셀은 제 색을 둔다.
+ * (같은 그림을 절반으로 줄이면 기준 그림과 덜 맞아 판정이 달라졌다). 안쪽 색으로 설명되지 않는 픽셀은 제 색을 둔다.
+ * 다만 가는 외곽선은 안쪽까지 배경색이 번져 있어, 그 제 색이나 안쪽 색으로 고른 이웃의 색에도 배경색이 섞여 있다. 그 몫은 빼고 쓴다.
  * 배경과 같은 색이라 둘러싸여 남은 곳(inner)은 그대로 두고, 안쪽 색으로도 쓰지 않는다 (흰 소매의 외곽선이 희게 바뀌지 않게).
  */
 function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backdrop['at']): void {
@@ -275,6 +292,22 @@ function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backd
   const depth = insideDistance(mask, w, h, 8);
   const src = new Uint8ClampedArray(data);
   const R = 3;
+  /** 배경색이 가장 덜 번진 이웃: 가장 깊은 것 (같으면 가까운 것). */
+  const deepest = (x: number, y: number): number => {
+    let q = y * w + x, dist = 0;
+    for (let ny = Math.max(0, y - R); ny <= Math.min(h - 1, y + R); ny++) for (let nx = Math.max(0, x - R); nx <= Math.min(w - 1, x + R); nx++) {
+      const n = ny * w + nx, d = (nx - x) ** 2 + (ny - y) ** 2;
+      if (mask[n] && !inner[n] && (depth[n] > depth[q] || (depth[n] === depth[q] && d < dist))) { q = n; dist = d; }
+    }
+    return q * 4;
+  };
+  /** 자리 i의 색에서 배경색을 뺀 색과, 뺀 몫. */
+  const unmix = (i: number, deep: number, key: [number, number, number]): [number, number, number, number] => {
+    const c = src.subarray(i, i + 3), t = keyShare(c, src.subarray(deep, deep + 3), key);
+    if (t <= 0 || t >= 1) return [c[0], c[1], c[2], t];
+    const own = (n: number): number => Math.max(0, Math.min(255, (c[n] - t * key[n]) / (1 - t)));
+    return [own(0), own(1), own(2), t];
+  };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const p = y * w + x;
     if (!mask[p] || inner[p] || depth[p] > 2) continue;
@@ -300,13 +333,18 @@ function defringe(img: Raster, mask: Uint8Array, inner: Uint8Array, keyAt: Backd
       data[i + 3] = Math.max(0, Math.min(255, Math.round((d - 60) / 140 * 255)));
       continue;
     }
+    const deep = deepest(x, y);
     if (best.off > MIX_FAR) {
-      if (depth[p] === 2) continue; // 안쪽 색과 배경색이 섞인 것이 아니다: 2px짜리 외곽선의 제 색.
+      if (depth[p] === 2) {
+        // 안쪽 색과 배경색이 섞인 것이 아니다: 2px짜리 외곽선의 제 색. 번진 배경색만 뺀다.
+        const [r, g, b, t] = unmix(i, deep, key);
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = Math.round((1 - t) * 255);
+        continue;
+      }
       const rim = pick(2);
       if (rim.off < best.off) best = rim;
     }
-    const j = best.q * 4;
-    const fr = src[j], fg = src[j + 1], fb = src[j + 2];
+    const [fr, fg, fb] = unmix(best.q * 4, deep, key);
     const vr = fr - key[0], vg = fg - key[1], vb = fb - key[2];
     const len2 = vr * vr + vg * vg + vb * vb;
     let a = len2 > 1 ? ((src[i] - key[0]) * vr + (src[i + 1] - key[1]) * vg + (src[i + 2] - key[2]) * vb) / len2 : 1;
