@@ -1037,7 +1037,7 @@ export class Solver {
   /** 고른 안에서 떨어진 항목이, 그 관절의 모든 시도에서 똑같이 떨어졌다면 그림 한계로 분류한다. */
   private partsLimits(picked: SolvedRig[]): PartsLimit[] {
     const out: PartsLimit[] = [], seen = new Set<string>();
-    for (const r of picked) for (const j of r.joints) {
+    for (const r of limitSources(picked)) for (const j of r.joints) {
       // 보고 괜찮다고 답한 경고는 그림 문제로 보내지 않는다.
       const at = (v: CheckLine[]): Set<string | undefined> => new Set(v.filter(l => l.where === jointKo(j.joint)).map(l => l.code)), settled = at(r.judged.cleared), said = at(r.judged.rejected);
       if (j.kind !== 'rigid' || j.clean) continue;
@@ -1062,6 +1062,9 @@ export class Solver {
     return out;
   }
 }
+
+/** 그림을 다시 받자고 할 거리를 찾는 안들. 1안이 합격이면 그 안만 본다: 쓰지 않을 다른 안의 걸린 관절 때문에 다시 그리라고 하지 않는다. */
+export const limitSources = <T extends Pick<SolvedRig, 'pass'>>(picked: T[]): T[] => (picked[0]?.pass ? [picked[0]] : picked);
 
 /** 다른 정도를 재는 데 쓰는 값만 뽑는다. 관절 자리는 몸통에 견준 자리다. */
 export function shapeOf(r: Pick<SolvedRig, 'built' | 'choice'>): Shape {

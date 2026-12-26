@@ -154,13 +154,15 @@ function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, pla
 const lookShow = (l: { show?: string }, candidate: number): string => l.show?.startsWith('debug/') ? l.show : `candidates/${candidate}/${l.show ?? 'poses.webp'}`;
 
 /** 경고와 묻기마다, 그림을 보고 답할 질문. 잰 값이나 그림이 바뀌면 이름이 바뀌어 옛 답은 쓰이지 않는다. */
-function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
+/** 안마다 같은 것을 다시 묻지 않는다: 1안(쓰라고 내는 안, 판정과 next가 말하는 안)의 것만 묻고, 다른 안의 것은 이미 답한 것만 남긴다. 1안에 problem이라고 답하면 다음 안이 1안이 되어 그때 묻는다. */
+export function lookQuestions(rigs: SolvedRig[], answers: Answers): Question[] {
   const out = new Map<string, Question>();
   rigs.forEach((r, i) => {
     for (const l of [...r.judged.open, ...r.judged.cleared, ...r.judged.rejected]) {
       // 소품 붙일 곳과 눈 확인은 저마다 제 질문이 따로 있다.
       if (l.settledAt) continue;
       const id = lookId(l), answer = answers.checks?.[id];
+      if (i && answer === undefined) continue;
       if (!out.has(id)) out.set(id, {
         id, type: 'choice', blocking: false, options: [...LOOK_OPTIONS], show: lookShow(l, i + 1), answered: answer === 'ok' || answer === 'problem', answer,
         ask: `[${l.id} ${GRADE_KO[l.grade]}] ${l.where ? `${l.where}: ` : ''}${l.label}. ${l.text}. 그림을 크게 보고, 이상해 보이지 않으면 ok, 이상하면 problem이라고 답해 주세요. 보지 않고 답하지 말고, 모르겠으면 unsure로 두세요. problem이면 불합격이 돼요.`,

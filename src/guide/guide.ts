@@ -135,12 +135,15 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
     const g = groups.get(k) ?? { joint: lim.joint, kind, codes: new Set<string>(), lims: [] };
     g.codes.add(lim.code); g.lims.push(lim); groups.set(k, g);
   }
-  const asym = !!solved && solved.rigs[0].global.some(g => g.key === 'symmetry' && !g.pass);
+  // 보고 괜찮다고 답한 것은 다시 그려 달라고 하지 않는다.
+  const fine = (id: string, where?: string): boolean => !!solved?.rigs[0].judged.cleared.some(l => l.id === id && (where === undefined || l.where === where));
+  const best = solved?.rigs[0], uneven = best?.global.find(g => g.key === 'symmetry' && !g.pass && !fine(g.id ?? g.key));
+  const layers = a.layerConflicts.filter(c => !fine('가7', c.part));
   const fails = a.anatomyFails ?? [];
   // 같은 파츠가 좌우 뒤집힘으로도 걸렸으면 그 요청서 하나로 충분하다 (뒤집으면 팔꿈치와 발끝 방향도 같이 고쳐진다).
   const mirroredParts = new Set(fails.filter(f => f.code === 'PART_MIRRORED').map(f => f.part));
   const bends = fails.filter(f => f.code === 'PART_MIRRORED' || f.code === 'ARM_UPSIDE_DOWN' || ((f.code === 'HAND_BROKEN' || f.code === 'PART_MIXED') && f.id > 0) || ((f.code === 'ARM_BENT_BACKWARD' || f.code === 'FOOT_BACKWARD' || (f.code === 'LEG_BENT_FORWARD' && f.blocking)) && !mirroredParts.has(f.part)));
-  if (!groups.size && !a.eyeFailed.length && !a.layerConflicts.length && !asym && !a.handWrong.length && !bends.length) return null;
+  if (!groups.size && !a.eyeFailed.length && !layers.length && !uneven && !a.handWrong.length && !bends.length) return null;
 
   const gdir = join(a.dir, 'fix-guide');
   await mkdir(join(gdir, '지금'), { recursive: true });
@@ -257,8 +260,6 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   }
 
   // 좌우 한 쌍의 길이가 크게 달라 좌우 뼈 길이 검사에서 떨어진 경우: 짧은 쪽을 다시 받는다.
-  const best = solved?.rigs[0];
-  const uneven = best?.global.find(g => g.key === 'symmetry' && !g.pass);
   if (best && uneven) {
     const drawn = (kind: 'arm' | 'leg'): { R: number; L: number } => { const at = (s: 'R' | 'L'): number => (a.analysis[kind][s]?.profile.L ?? 0) * (best.choice.scale[`${kind}_${s}`] ?? 1); return { R: at('R'), L: at('L') }; };
     for (const { kind, short, diff } of shortLimbs(uneven.over ?? [], { arm: drawn('arm'), leg: drawn('leg') })) {
@@ -286,7 +287,7 @@ export async function writeFixGuide(a: GuideArgs): Promise<GuideResult | null> {
   }
 
   // 그리는 순서를 한 장으로 못 맞추는 파츠.
-  for (const c of a.layerConflicts) {
+  for (const c of layers) {
     const info = a.analysis.parts.get(c.part);
     if (!info) continue;
     const piece = info.piece, img = newRaster(piece.box.w, piece.box.h, [52, 55, 70, 255]);

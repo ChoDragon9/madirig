@@ -138,3 +138,11 @@ test('미리보기 그리기: 재생기 정점으로 그린 캐릭터가 화면�
   const s = motionStrips(ch, pk.atlas, 320, ['idle', 'attack_1'], 5, 90); assert.ok(s.w >= 300 && s.h >= 200);
   const g = motionGrid(ch, pk.atlas, 320, { charPx: 90, clips: ['idle', 'move'], seconds: 0.5, fps: 10 }); assert.equal(g.frames.length, 5);
 });
+
+test('재생기: 초당 30장 화면에서도 망토가 60장 화면과 같은 자리에 온다 (밖에서 옮기며 돌려도)', async () => {
+  const { ch } = await setup(), a = ch.actor(), b = ch.actor();
+  for (const q of [a, b]) q.play('idle');
+  const step = ch.height * 0.01;
+  for (let i = 0; i < 30; i++) { a.x += step * 2; a.update(1 / 30); b.x += step; b.update(1 / 60); b.x += step; b.update(1 / 60); assert.ok(spread(a, b) < 1e-2, `${i}번째 화면에서 ${spread(a, b)}px 다름`); }
+  near(a.x, step * 60, 1e-6, '나눠 흘려도 옮긴 자리는 그대로');
+});

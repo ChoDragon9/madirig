@@ -240,9 +240,21 @@ export class Actor {
     return this;
   }
 
-  /** 시간을 dt초 흘려보내고 정점을 다시 계산한다. */
+  /**
+   * 시간을 dt초 흘려보내고 정점을 다시 계산한다. 흔들리는 뼈가 있으면 1/60초 몫으로 나눠 흘려, 초당 30장 화면에서도 60장 화면과 같게 흔들린다.
+   * 게임이 밖에서 옮긴 만큼(x, y)은 몫마다 고르게 나눈다. 한 몫에 몰면 그 몫만 세게 흔들린다.
+   */
   update(dt: number): this {
     dt = dt >= 0 ? dt * Math.max(0, this.timeScale) : 0;
+    // 0.25: 1/60초를 조금 넘는 간격(반올림)이 두 몫이 되지 않게 두는 여유. 12: 오래 멈췄다 돌아와도 계산이 끝없이 늘지 않게 하는 한도.
+    const n = this.springs.length ? Math.min(12, Math.max(1, Math.ceil(dt * 60 - 0.25))) : 1;
+    const ex = n > 1 && this.springReady ? this.x - this.lastX : 0, ey = n > 1 && this.springReady ? this.y - this.lastY : 0;
+    this.x -= ex; this.y -= ey;
+    for (let i = 0; i < n; i++) { this.x += ex / n; this.y += ey / n; this.advance(dt / n, i === n - 1); }
+    return this;
+  }
+
+  private advance(dt: number, draw: boolean): void {
     const t = this.track;
     if (t) {
       const c = t.clip, dur = clipLength(c), before = t.time;
@@ -264,8 +276,7 @@ export class Actor {
       } else t.time = dur;
     }
     if (this.fade > 0) this.fade = Math.max(0, this.fade - dt);
-    this.refresh(dt); this.went = null;
-    return this;
+    this.refresh(dt, draw); this.went = null;
   }
 
   /** 시간을 흘리지 않고 정해진 프레임의 자세를 잡는다. 흔들리는 뼈는 settle초만큼 미리 흔들어 자리 잡게 한다. */
@@ -308,13 +319,13 @@ export class Actor {
     for (const e of due) { this.onEvent?.(e.name, c.name, this); if (this.track !== t) return; }
   }
 
-  private refresh(dt: number): void {
+  private refresh(dt: number, draw = true): void {
     const t = this.track;
     this.samplePose();
     if (this.fade > 0 && this.feet.length && this.hipIdx >= 0) this.keepFeet();
     this.solve(dt);
     this.showFace(this.face ?? (t ? clipFace(t.clip, this.trackFrame(t)) : undefined));
-    this.skin();
+    if (draw) this.skin();
   }
 
   private tracksOf(c: RigClip): { rot: Array<[number, number[]]>; move: Array<[number, number[], number[]]> } {
