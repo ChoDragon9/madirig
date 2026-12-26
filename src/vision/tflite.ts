@@ -70,7 +70,7 @@ export class TfliteModel {
   private ops: OpInfo[] = [];
   private buffers: Array<Buffer | null> = [];
   /** 모델마다 제 계산기를 가진다. 가중치는 처음 돌릴 때 한 번 넣고 남겨 둔다. */
-  private kernel = new Kernel();
+  private kernel = new Kernel('--no-vision으로 손 인식 모델을 끄고, 손의 좌우를 --human-hand로 직접 확인해 주세요.');
   /** 가중치를 끝까지 넣은 계산기의 epoch. 넣다가 멈췄거나 계산기가 새로 시작했으면 다르다. */
   private loaded = 0;
   private consts = new Map<number, Slot>();
@@ -119,7 +119,7 @@ export class TfliteModel {
     this.consts.clear(); this.turned.clear();
     try { this.fill(); this.loaded = k.epoch; }
     // 넣다 만 가중치로 재면 틀린 손을 맞다고 할 수 있다. 버리고, 다음에 처음부터 다시 넣는다.
-    catch (e) { this.consts.clear(); this.turned.clear(); k.renew(); throw e; }
+    catch (e) { this.consts.clear(); this.turned.clear(); k.drop(); throw e; }
   }
   private fill(): void {
     const k = this.kernel;

@@ -90,6 +90,33 @@ test('C++ 계산기: 메모리가 모자라 멈추면 까닭과 할 일을 한�
   assert.deepEqual(k.floats(k.put(Float32Array.of(1, 2, 3)), 3), Float32Array.of(1, 2, 3));
 });
 
+test('C++ 계산기: 메모리가 모자라 새 계산기도 만들 수 없으면 같은 안내를 하고, 멈춘 계산기는 다시 쓰지 않는다', () => {
+  const k = new Kernel(), me = {}, make = WebAssembly.Instance; let set = 0;
+  const own = (): void => k.own(me, () => { set++; k.put(new Uint8Array(1000)); });
+  own();
+  assert.throws(() => k.call.alloc(0xffff0000), /메모리가 모자라요/);
+  const after = k.epoch;
+  WebAssembly.Instance = function () { throw new RangeError('WebAssembly.Instance(): Out of memory: Cannot allocate Wasm memory for new instance'); } as unknown as typeof make;
+  try {
+    // 멈추는 순간에도, 그 뒤에 다시 써 볼 때도 안내는 한국어다.
+    for (let i = 0; i < 2; i++) assert.throws(own, (e: Error) => /메모리가 모자라요.*줄여서 돌려 주세요/.test(e.message) && e.cause instanceof RangeError);
+    assert.equal(set, 1);
+    const m = new TfliteModel(readFileSync(modelPath()));
+    assert.throws(() => m.run(handInputs()[0]), (e: Error) => /메모리가 모자라요.*--no-vision.*--human-hand/.test(e.message) && !e.message.includes('줄여서'));
+  } finally { WebAssembly.Instance = make; }
+  // 메모리가 돌아오면 넣어 둔 것이 남았다고 여기지 않고 다시 넣는다.
+  assert.equal(k.epoch, after);
+  own(); own();
+  assert.equal(set, 2);
+});
+
+test('C++ 계산: 고정점의 자리나 반지름을 모르면(NaN) 멈추지 않고, 옮기기 전처럼 찾지 못한 것(0점)으로 낸다', () => {
+  const piece = joint({}).inp.child, ref = prepareRef(piece.image), pin = { sx: piece.cx, sy: piece.cy, rx: 200, ry: 200, radius: 60 }, opt = { scaleMin: 0.9, scaleMax: 1.1, rotations: [0] };
+  assert.ok(matchPart(piece, ref, { ...opt, pin }).score > 0.5);
+  assert.equal(matchPart(piece, ref, { ...opt, pin: { ...pin, radius: NaN } }).score, 0);
+  assert.equal(matchPart(piece, ref, { ...opt, pin: { ...pin, rx: NaN } }).score, 0);
+});
+
 test('손 인식: 가중치를 넣다가 멈추면 그 손은 오류로 끝나고, 다음 손을 넣다 만 가중치로 판정하지 않는다', () => {
   const [x] = handInputs(), m = new TfliteModel(readFileSync(modelPath())), inner = (m as unknown as { kernel: Kernel }).kernel, alloc = inner.call.alloc;
   for (const at of [1, 60, 130]) {
