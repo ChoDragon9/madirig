@@ -4,9 +4,10 @@ import { mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** code가 null이면 끝까지 돌지 못한 것이다 (한도를 넘겨 끊었거나 신호로 죽음). node --test는 끊겨도 스스로 1을 내서, 끊은 쪽이 가려야 한다. */
 export interface Out { code: number | null; out: string; err: string }
 export const exec = (cmd: string, args: string[], cwd: string, more: { timeout?: number; env?: NodeJS.ProcessEnv } = {}): Promise<Out> => new Promise(done => {
-  execFile(cmd, args, { cwd, maxBuffer: 1 << 28, ...more }, (e, out, err) => done({ code: e ? (typeof e.code === 'number' ? e.code : null) : 0, out, err: err || (e && typeof e.code !== 'number' ? e.message : '') }));
+  execFile(cmd, args, { cwd, maxBuffer: 1 << 28, ...more }, (e, out, err) => done({ code: e ? (typeof e.code === 'number' && !e.killed ? e.code : null) : 0, out, err: err || (e && typeof e.code !== 'number' ? e.message : '') }));
 });
 /** 저장소에 설치된 도구를 Node로 바로 부른다 (Windows에서는 npx를 execFile로 부를 수 없다). */
 export const tool = (root: string, bin: string, args: string[], cwd = root): Promise<Out> => exec(process.execPath, [join(root, 'node_modules', bin), ...args], cwd);

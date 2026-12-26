@@ -33,6 +33,10 @@ export async function pictureDiff(before: string, after: string, image: string, 
 }
 
 const pngs = async (row: SmokeRow | undefined): Promise<string[]> => row ? (await readdir(join(row.out, 'parts')).catch(() => [])).filter(f => f.endsWith('.png')).sort() : [];
+/** 안마다의 조립 그림. */
+const posed = async (row: SmokeRow | undefined): Promise<string[]> => row ? (await readdir(row.out, { recursive: true }).catch(() => [] as string[])).map(f => f.replaceAll('\\', '/')).filter(f => /(^|\/)poses\.webp$/.test(f)) : [];
+/** 읽지 못한 그림을 같은 것으로 치지 않는다. */
+const seen = (before: string, after: string, image: string, box?: number): Promise<string | null> => pictureDiff(before, after, image, box).catch((e: Error) => `견주지 못함 (${e.message.split('\n')[0]})`);
 const text = (r: SmokeRow | undefined): string => r ? [r.status, r.reason, ...r.codes].filter(Boolean).join(' ') : '없음';
 
 /** 결과 폴더의 rig.json들. 앞뒤는 결과 폴더가 달라서, 글 안의 그 경로는 지우고 견준다. */
@@ -72,15 +76,16 @@ export async function compareRows(before: SmokeRow[], after: SmokeRow[], out: st
     const was = await rigs(a), is = await rigs(b), moved = [...new Set([...was.keys(), ...is.keys()])].filter(f => was.get(f) !== is.get(f));
     if (moved.length) res.rigs.push({ name, files: moved, how: moved.map(f => `${moved.length > 1 ? `${f}: ` : ''}${rigDiff(was.get(f), is.get(f))}`).join('; ') });
     const q = await asked(a), p = await asked(b), gone = q.filter(x => !p.includes(x)), fresh = p.filter(x => !q.includes(x)); if (gone.length || fresh.length) res.asks.push({ name, gone, fresh });
-    const poses: PartChange[] = [];
-    if (a && b) for (const f of [...is.keys()].filter(k => was.has(k)).map(k => k.replace(/rig\.json$/, 'poses.webp'))) {
-      const image = join(out, 'diff', name, f.replaceAll('/', '-').replace(/webp$/, 'png')), how = await pictureDiff(join(a.out, f), join(b.out, f), image, 512).catch(() => null); if (how) poses.push({ part: f, how, image });
+    const poses: PartChange[] = [], pa = await posed(a), pb = await posed(b);
+    if (a && b) for (const f of [...new Set([...pa, ...pb])].sort()) {
+      if (!pa.includes(f) || !pb.includes(f)) { poses.push({ part: f, how: pa.includes(f) ? '없어짐' : '새로 생김' }); continue; }
+      const image = join(out, 'diff', name, f.replaceAll('/', '-').replace(/webp$/, 'png')), how = await seen(join(a.out, f), join(b.out, f), image, 512); if (how) poses.push({ part: f, how, image });
     }
     if (poses.length) res.poses.push({ name, changes: poses });
     if (!a || !b || mark(a) !== mark(b)) res.status.push({ name, before: text(a), after: text(b) });
     for (const part of [...new Set([...old, ...now])].sort()) {
       if (!old.includes(part) || !now.includes(part)) { changes.push({ part, how: old.includes(part) ? '없어짐' : '새로 생김' }); continue; }
-      const image = join(out, 'diff', name, part), how = await pictureDiff(join(a!.out, 'parts', part), join(b!.out, 'parts', part), image); if (how) changes.push({ part, how, image });
+      const image = join(out, 'diff', name, part), how = await seen(join(a!.out, 'parts', part), join(b!.out, 'parts', part), image); if (how) changes.push({ part, how, image });
     }
     if (changes.length) res.parts.push({ name, changes });
   }

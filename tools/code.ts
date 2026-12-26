@@ -100,30 +100,38 @@ export function comments(f: ts.SourceFile): Map<number, string> {
   return got;
 }
 
-/** source는 가까운 주석이나 같은 묶음에 적힌 것: 출처, 임시라는 말, 없음. */
-export interface Limit { value: number; text: string; line: number; source: 'cited' | 'provisional' | 'none'; /** 이름이나 자리로 보아 합격을 가르는 값인가. 아니면(계산의 걸음, 세는 한도) 출처를 따져 묻지 않고 적기만 한다. */ judging: boolean }
+/** source는 가까운 주석이나 같은 묶음에 적힌 것: 출처, 임시라는 말, 없음.
+ * text의 앞머리는 수가 있는 곳의 이름이라, 숫자만 빼고 견주면 앞뒤의 같은 자리를 찾는다.
+ * judging은 새로 생기면 출처를 따져 물을 만한 합격선인가 (이름, 자리, 크기로 어림). 값이 바뀐 것은 이것과 상관없이 모두 보인다. */
+export interface Limit { value: number; text: string; line: number; source: 'cited' | 'provisional' | 'none'; judging: boolean }
 /** 문제 코드나 합격 여부를 정하는 코드. */
 export const DECIDES = /\b(?:pass|grade|verdict|blocking|provisional)\s*[:,}]|\bcode: ['"`][A-Z]/;
-/** 기준값으로 보이는 수: 견주는 수(x < 0.62)와, 파일 바깥쪽의 대문자 상수와 표 안의 수. 가까운 주석이나 같은 묶음에 출처나 임시라는 말이 있는지도 본다. */
+const wraps = (n: ts.Node): boolean => ts.isPropertyAssignment(n) || ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isParenthesizedExpression(n) || ts.isPrefixUnaryExpression(n) || (ts.isBinaryExpression(n) && !COMPARE.has(n.operatorToken.kind));
+/** 두 수가 모두 각도를 펴는 값이거나 모두 반올림을 봐주는 값이면, 바뀌어도 합격선이 바뀐 것이 아니다. */
+export const sameKind = (a: number, b: number): boolean => (TURN.has(Math.abs(a)) && TURN.has(Math.abs(b))) || (Math.abs(a) < 1e-3 && Math.abs(b) < 1e-3 && a !== 0 && b !== 0);
+/** 기준값일 수 있는 수: 견주는 수(x < 0.62), 파일 바깥쪽의 대문자 상수와 표 안의 수, 받는 값의 기본값(min = 7). 가까운 주석이나 같은 묶음에 출처나 임시라는 말이 있는지도 본다. */
 export function readLimits(text: string): Limit[] {
   const f = parse(text), notes = comments(f), got: Limit[] = [], decides = DECIDES.test(text);
   walk(f, n => {
-    if (!ts.isNumericLiteral(n) || PLAIN.has(Number(n.text))) return;
+    if (!ts.isNumericLiteral(n)) return;
     let top: ts.Node = n; while (ts.isPrefixUnaryExpression(top.parent)) top = top.parent;
-    const p = top.parent;
-    // 반올림을 봐주는 아주 작은 값과, 끝이 없다는 뜻의 큰 값은 기준값이 아니다.
-    const size = Math.abs(Number(n.text)); if (size < 1e-3 || size >= 1e4 || TURN.has(size)) return;
+    const p = top.parent, value = Number(n.text) * (top !== n && top.getText().startsWith('-') ? -1 : 1), size = Math.abs(value);
     const compared = ts.isBinaryExpression(p) && COMPARE.has(p.operatorToken.kind) && !(ts.isForStatement(p.parent) && p.parent.condition === p);
-    let owner: ts.Node = p; while (ts.isPropertyAssignment(owner) || ts.isObjectLiteralExpression(owner) || ts.isAsExpression(owner) || ts.isSatisfiesExpression(owner)) owner = owner.parent;
+    let owner: ts.Node = p; const keys: string[] = []; while (wraps(owner)) { if (keyName(owner)) keys.unshift(keyName(owner)); owner = owner.parent; }
     const constant = ts.isVariableDeclaration(owner) && ts.isIdentifier(owner.name) && /^[A-Z][A-Z0-9_]+$/.test(owner.name.text) ? owner.name.text : null;
-    if ((!compared && !constant) || (constant && NOT_LIMIT.test(constant)) || (compared && (size <= 4 && Number.isInteger(size) || /\.length$/.test((p.left === top ? p.right : p.left).getText())))) return;
+    const given = !compared && ts.isParameter(owner) && owner.initializer ? owner : null;
+    if ((!compared && !constant && !given) || (constant && NOT_LIMIT.test(constant))) return;
+    // 새로 생겨도 합격선으로 보지 않는 것: 개수를 세는 작은 수, 아주 작거나 큰 수, 각도, 셈 속의 상수와 기본값.
+    const plain = PLAIN.has(size) || size < 1e-3 || size >= 1e4 || TURN.has(size) || !!given || (compared && (size <= 4 && Number.isInteger(size) || /\.length$/.test((p.left === top ? p.right : p.left).getText()))) || (!compared && !ts.isPropertyAssignment(p) && !ts.isVariableDeclaration(p));
     const line = lineOf(f, n.getStart()), group = ts.isPropertyAssignment(p) ? p.parent.getText() : p.getText();
     const g = ts.isPropertyAssignment(p) ? p.parent : p, near = Array.from({ length: lineOf(f, g.getEnd()) - lineOf(f, g.getStart()) + 1 }, (_, i) => lineOf(f, g.getStart()) + i);
     const said = [line - 3, line - 2, line - 1, line, line + 1, ...near].map(l => notes.get(l) ?? '').join('\n');
-    got.push({ value: Number(n.text), text: constant ? `${constant}: ${p.getText()}` : p.getText(), line, source: PROVISIONAL.test(said) ? 'provisional' : SOURCED.test(said) || KEY.test(group) ? 'cited' : 'none', judging: (compared && decides) || LIMIT_NAME.test(constant!) || (!compared && keyName(p) === 'value') });
+    const where = constant ? [constant, ...keys.slice(0, -1)].join('.') : given ? `${callName(given.parent)}()` : '';
+    got.push({ value, text: `${where ? `${where}: ` : ''}${(given ?? p).getText().replace(/\s+/g, ' ')}`, line, source: PROVISIONAL.test(said) ? 'provisional' : SOURCED.test(said) || KEY.test(group) ? 'cited' : 'none', judging: !plain && ((compared && decides) || LIMIT_NAME.test(constant ?? '') || (!compared && keyName(p) === 'value')) });
   });
   return got;
 }
+const callName = (n: ts.Node): string => (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) && n.name ? n.name.getText() : ts.isVariableDeclaration(n.parent) ? n.parent.name.getText() : '';
 
 /** 돌아가는 코드가 있는 줄. 타입, import, 괄호만 있는 줄은 빼서, 지나가지 않았다고 잘못 알리지 않는다. */
 export function runnable(text: string): Set<number> {
@@ -137,12 +145,13 @@ export function runnable(text: string): Set<number> {
 }
 
 /** 줄이 든 함수(이름이 있는 것) 가운데 가장 바깥쪽의 이름과 자리. 함수 밖의 줄은 그 선언의 이름. */
-export interface Block { name: string; start: number; end: number; /** 돌아가는 문장이 시작하는 줄. 함수의 머리(이름과 받는 값)만 바뀐 것은 새로 도는 코드가 아니다. */ body: number; text: string }
+export interface Block { name: string; start: number; end: number; /** 돌아가는 문장이 시작하는 줄. 함수의 머리(이름과 받는 값)만 바뀐 것은 새로 도는 코드가 아니다. */ body: number; /** 받는 값의 기본값(min = 7)이 적힌 머리의 줄들. */ defaults: number[]; text: string }
 export function blocks(text: string): Block[] {
   const f = parse(text), got: Block[] = [];
   const add = (name: string, n: ts.Node): void => {
     const fn = ts.isVariableDeclaration(n) ? n.initializer : n, first = fn && ts.isFunctionLike(fn) && 'body' in fn && fn.body && ts.isBlock(fn.body as ts.Node) ? (fn.body as ts.Block).statements[0] : undefined;
-    got.push({ name, body: lineOf(f, (first ?? n).getStart(f)), start: lineOf(f, n.getStart(f)), end: lineOf(f, n.getEnd()), text: n.getText(f) });
+    const defaults = fn && ts.isFunctionLike(fn) ? fn.parameters.filter(p => p.initializer).map(p => lineOf(f, p.initializer!.getStart(f))) : [];
+    got.push({ name, defaults, body: lineOf(f, (first ?? n).getStart(f)), start: lineOf(f, n.getStart(f)), end: lineOf(f, n.getEnd()), text: n.getText(f) });
   };
   for (const s of f.statements) {
     if (ts.isImportDeclaration(s) || ts.isExportDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) continue;

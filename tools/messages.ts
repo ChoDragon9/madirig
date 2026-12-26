@@ -27,7 +27,9 @@ export function readMessages(code: string): Message[] {
     if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && /^\w*Error$/.test(n.expression.text)) { put('error', n.expression.text, n.arguments?.[0], n); return false; }
     if (ts.isPropertyAssignment(n)) {
       const key = keyOf(n), obj = n.parent;
-      if (key === 'error' && obj.properties.some(p => keyOf(p) === 'status')) { put('error', 'error', n.initializer, n); return false; }
+      // 오류가 없다는 뜻으로 비워 둔 error는 안내가 아니다. 비면 안 되는 것은 status가 'error'인 줄이다.
+      const status = obj.properties.find(p => keyOf(p) === 'status') as ts.PropertyAssignment | undefined, empty = ts.isStringLiteralLike(n.initializer) && !n.initializer.text;
+      if (key === 'error' && status && (!empty || (ts.isStringLiteralLike(status.initializer) && status.initializer.text === 'error'))) { put('error', 'error', n.initializer, n); return false; }
       // PROBLEMS = { CODE: { title, meaning, fix } }
       const table = obj.parent && ts.isPropertyAssignment(obj.parent) && ts.isObjectLiteralExpression(obj.parent.parent) ? obj.parent.parent.parent : undefined;
       if (['title', 'meaning', 'fix'].includes(key) && table && ts.isVariableDeclaration(table) && table.name.getText(f) === 'PROBLEMS') { put('doc', `${keyOf(obj.parent)}.${key}`, n.initializer, n); return false; }
@@ -44,8 +46,8 @@ export function usedCodes(code: string): Array<{ code: string; line: number; tol
   return got;
 }
 
-/** 다 쓰지 않은 글. */
-const UNDONE = /\b(?:TODO|FIXME|TBD|XXX|CHANGEME)\b|lorem ipsum|\?{3}|\[object Object\]/i;
+/** 다 쓰지 않은 글: 글 앞이나 쌍점 앞의 표시. 할 일을 뜻하는 낱말(todo 목록)이 든 온전한 글은 지나간다. */
+const UNDONE = /^\s*(?:TODO|FIXME|TBD|XXX|CHANGEME|\?{3})(?![\w가-힣])|\b(?:TODO|FIXME|XXX):|lorem ipsum|\[object Object\]/;
 /** 무엇을 하라거나 무엇을 받는지 말하는 글. Google의 오류 글 안내: 무엇이 잘못됐는지와 어떻게 고치는지에 답한다. 말의 꼴로 어림하는 것이라 알림에만 쓴다. */
 const FIX = /세요|(?:야|면) (?:해요|돼요)|만 [^.]*(?:요|다)[.)]|(?:있는|쓸 수 있는|없는) [^.:]*:|예:|\bmadirig |npm |--[a-z]/;
 /** 저장소의 문서가 이제 쓰지 않는다고 정한 말. 하나를 더할 때는 그렇게 정한 곳을 옆에 적는다. */

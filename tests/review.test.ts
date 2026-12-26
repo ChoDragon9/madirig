@@ -368,7 +368,7 @@ test('고친 내용: 떨어지던 테스트가 지나가지 않는 고침은 AI�
   assert.deepEqual(whole.unproved, []);
   // 있던 코드를 새 함수로 빼면, 새로 생긴 것은 함수의 머리뿐이다.
   const long = 'export function far(n: number): string {\n  if (n > 90) {\n    return "먼 곳";\n  }\n  return "가까운 곳";\n}\n', dir = await repo({ 'README.md': '# y\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, { 'src/core/far.ts': long }); await commit(dir, '거리');
-  await git(dir, 'checkout', '-qb', 'cut'); await put(dir, { 'src/core/far.ts': long.replace('n: number)', 'n: number, _why = "")'), ...swap('src/core/grade.ts', '> 10', '> 20'), 'tests/grade.test.ts': proof }); await commit(dir, '빼냄');
+  await git(dir, 'checkout', '-qb', 'cut'); await put(dir, { 'src/core/far.ts': long.replace('n: number)', 'n: number, _why?: string)'), ...swap('src/core/grade.ts', '> 10', '> 20'), 'tests/grade.test.ts': proof }); await commit(dir, '빼냄');
   assert.deepEqual((await review(dir, 'main', { only: ['against'] })).unproved, []);
   const wrong = await run(['against'], { ...swap('src/core/grade.ts', '> 10', '> 20'), ...swap('tests/grade.test.ts', 'grade(0), false', 'grade(15), null') });
   assert.equal(wrong.code, 2); assert.match(said(wrong.block).join(), /고친 뒤에도 떨어지는 테스트 .*0점은 떨어진다/);
@@ -390,7 +390,7 @@ test('합격 기준: 새 값과 바꾼 값을 앞의 값과 출처 표시와 함
   await put(dir, { 'src/core/rule.ts': `${main['src/core/rule.ts'].replace('= 22', '= 25').replace('pass: d < ARM', 'pass: Math.abs(d) < ARM').replace('d / 2', 'd / 3')}// 임시: 열 장으로 정함\nexport const TOE_LIMIT = 0.7;\n\n\n\n\nexport const HIP_LIMIT = 0.9;\n` }); await commit(dir, '팔 기준을 넓힘');
   const r = await review(dir, 'main', { only: ['limits', 'judges'] });
   assert.deepEqual(r.limits.map(l => [l.where, l.was, l.source]), [['src/core/rule.ts:2', 22, 'cited'], ['src/core/rule.ts:7', undefined, 'provisional'], ['src/core/rule.ts:12', undefined, 'none']]);
-  assert.deepEqual(r.note.map(n => n.where), ['src/core/rule.ts:12']); assert.deepEqual(r.judges, [{ where: 'src/core/rule.ts:3', name: 'arm', codes: ['ARM_BENT'] }], '바꾸지 않은 다리 검사와 합격을 정하지 않는 함수는 적지 않는다');
+  assert.deepEqual(r.note.map(n => n.where), ['src/core/rule.ts:12']); assert.deepEqual(r.judges.filter(j => j.kind === 'decides'), [{ where: 'src/core/rule.ts:3', name: 'arm', codes: ['ARM_BENT'], kind: 'decides', lost: [] }], '바꾸지 않은 다리 검사와 합격을 정하지 않는 함수는 적지 않는다');
   const ai = forAi(r); assert.equal(ai.length, 1); assert.match(ai[0], /arm: ARM_BENT[\s\S]*\(전에는 22\): 출처 적음[\s\S]*\(새 값\): 임시라고 적음/);
 });
 
@@ -402,14 +402,14 @@ test('검수 도구: AI가 볼 것은 바뀐 것만 적고, 바뀐 것이 없으
   await put(dir, { 'src/core/say.ts': say['src/core/say.ts'].replace('점수가 모자라요.', '점수가 조금 모자라요.') }); await commit(dir, '글을 고침');
   const r = await review(dir, 'main', { only: ['messages'] }), text = toMarkdown(r, 'main');
   assert.deepEqual(forAi(r), ['1. **바뀐 안내 글이 뜻이 통하는가.**\n   - `src/core/say.ts:1` 앞: "점수가 모자라요. 그림을 다시 그리세요." → "점수가 조금 모자라요. 그림을 다시 그리세요."']);
-  assert.ok(text.indexOf('## 막음') < text.indexOf('## 알림') && text.indexOf('## 알림') < text.indexOf('## AI가 볼 것')); assert.match(text, /합격 검사가 바뀌지 않아서, 피해 합격하는 길은 찾지 않아요/); assert.doesNotMatch(text, /그대로인 글/);
+  assert.ok(text.indexOf('## 막음') < text.indexOf('## 알림') && text.indexOf('## 알림') < text.indexOf('## AI가 볼 것')); assert.match(text, /도구가 찾은 합격 검사의 변경은 없어요/); assert.doesNotMatch(text, /그대로인 글/);
 });
 
 const nothing: Compared = { out: '', checked: 6, status: [], asks: [], parts: [], rigs: [], poses: [], unchecked: [], crashed: [], code: 0 };
 test('결과 변화: 코드가 그대로면 견주지 않고, 달라진 것이 없으면 없다고 하고, 있으면 그것만 AI에게 보이고, 멎으면 막는다', async () => {
   let calls = 0; const see = async (change: Files, r: Compared): Promise<Review> => review(await repo(change), 'main', { only: ['skipped'], drawn: () => { calls++; return Promise.resolve(r); } }), fix = swap('src/core/grade.ts', '> 10', '> 20');
   const doc = await see({ 'README.md': '# y\n', 'src/core/grade.ts': `// 설명\n${base('src/core/grade.ts')}` }, nothing); assert.deepEqual([calls, doc.drawn, doc.code], [0, 'same_code', 0]); assert.match(toMarkdown(doc, 'main'), /그대로라 견줄 것이 없어요/);
-  const same = await see(fix, nothing); assert.equal(calls, 1); assert.match(toMarkdown(same, 'main'), /달라진 것 없음/); assert.deepEqual(forAi(same), []);
+  const same = await see(fix, nothing); assert.equal(calls, 1); assert.match(toMarkdown(same, 'main'), /run의 결과는 같아요[\s\S]*animate, quad, export의 결과는 견주지 않았어요/); assert.deepEqual(forAi(same), []);
   const moved = await see(fix, { ...nothing, code: 2, status: [{ name: 'props', before: 'review', after: 'blocked' }], asks: [{ name: 'props', gone: ['view'], fresh: ['look_나9'] }] });
   assert.equal(moved.code, 0); assert.match(forAi(moved)[0], /달라진 결과[\s\S]*props: 판정 review → blocked\. 묻는 것 -view, \+look_나9/);
   const down = await see(fix, { ...nothing, code: 2, crashed: ['white'] }); assert.deepEqual([down.code, down.block.map(b => b.check)], [2, ['멎은 캐릭터']]);
@@ -450,7 +450,66 @@ test('고친 내용: 다른 파일로 옮기기만 한 테스트는 새 테스�
 
 test('검수 도구: 깨뜨려 둔 테스트 그림은 지나가고, 이름만 .hidden으로 바꾼 그림이나 다른 폴더의 것은 막는다', async () => {
   const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer(), broken = hide(png);
-  assert.deepEqual(said((await run(['personal'], { 'tests/images/a.png.hidden': broken })).block), []);
+  const fine = await run(['personal'], { 'tests/images/a.png.hidden': broken }); assert.deepEqual([said(fine.block), fine.note.map(n => n.check)], [[], ['깨뜨린 실제 그림']]);
   const wrong: Files[] = [{ 'tests/images/a.png.hidden': png }, { 'docs/a.png.hidden': broken }];
   for (const files of wrong) assert.equal((await run(['personal'], files)).code, 2, Object.keys(files)[0]);
+});
+
+/** before를 main에, after를 가지에 두고 견준다. */
+async function change(before: Files, after: Files, only: string[], limit?: number): Promise<Review> {
+  const dir = await repo({ 'README.md': '# y\n' }); await git(dir, 'checkout', '-q', 'main'); await put(dir, before); await commit(dir, '앞'); await git(dir, 'checkout', '-qb', 'after'); await put(dir, after); await commit(dir, '뒤');
+  return review(dir, 'main', { only, limit });
+}
+test('합격 기준: 바꾼 값은 이름, 크기, 자리를 따지지 않고 모두 보이고, 각도를 펴는 값과 반올림 값끼리 바꾼 것만 뺀다', async () => {
+  const at = (body: string): Files => ({ 'src/core/rule.ts': `${body}\n` }), STEP = 'export const STEP = 25;\n';
+  for (const [from, to, was] of [
+    ['export const ARM_LIMIT = 22;', 'export const ARM_LIMIT = 180;', 22], ['export const ARM_LIMIT = 22;', 'export const ARM_LIMIT = 99999;', 22], ['export const MAX_BEND = 40;', 'export const MAX_BEND = 90;', 40],
+    ['export const MISFIT = 0.25;', 'export const MISFIT = 0.9;', 0.25], ['export const MISFIT = 0.25;', 'export const MISFIT = 1;', 0.25], [`${STEP}export const ARM_LIMIT = 22;`, `${STEP}export const ARM_LIMIT = 25;`, 22],
+    ['export const ok = (n: number): object => ({ pass: n < 22.5 });', 'export const ok = (n: number): object => ({ pass: n < 4 });', 22.5], ['export const near = (n: number): boolean => n < 0.11;', 'export const near = (n: number): boolean => n < 0.6;', 0.11],
+    ['export function many(n: number, min = 7): boolean { return n > min; }', 'export function many(n: number, min = 3): boolean { return n > min; }', 7], ["export const TABLE = { arm: { value: 5 }, leg: { value: 5 } };", "export const TABLE = { arm: { value: 5 }, leg: { value: 9 } };", 5],
+  ] as const) { const r = await change(at(from), at(to), ['limits']); assert.deepEqual(r.limits.map(l => l.was), [was], to); }
+  assert.match((await change(at('export const TABLE = { arm: { value: 5 }, leg: { value: 5 } };'), at('export const TABLE = { arm: { value: 5 }, leg: { value: 9 } };'), ['limits'])).limits[0].text, /^TABLE\.leg: value: 9/);
+  for (const [from, to] of [['n > 180', 'n > 360'], ['n > 1e-9', 'n > 1e-6']]) assert.deepEqual((await change(at(`export const f = (n: number): boolean => ${from};`), at(`export const f = (n: number): boolean => ${to};`), ['limits'])).limits, [], to);
+});
+
+test('합격 검사: 없앤 검사와 문제 코드, 검사를 부르던 줄을 뺀 곳, 검사를 돕는 함수의 변경을 적고, 옮긴 것은 적지 않는다', async () => {
+  const rule = "const wide = (n: number): number => n * 2;\nexport function arm(n: number): object { return n > 1 ? { pass: false, code: 'ARM_BENT' } : { pass: wide(n) < 5, code: 'ARM_THIN' }; }\nexport function leg(n: number): object { return { pass: n < 5 }; }\n", all = "import { arm, leg } from './rule.js';\nexport const every = (n: number): object[] => [arm(n), leg(n)];\n";
+  const before = { 'src/core/rule.ts': rule, 'src/core/all.ts': all }, see = async (after: Files): Promise<string[]> => (await change(before, after, ['judges'])).judges.map(j => `${j.name} ${j.kind} ${j.lost.join()}`);
+  assert.deepEqual(await see({ 'src/core/all.ts': all.replace(', leg(n)', '') }), ['every calls leg']);
+  assert.deepEqual(await see({ 'src/core/rule.ts': rule.replace("n > 1 ? { pass: false, code: 'ARM_BENT' } : ", '') }), ['arm decides ARM_BENT']);
+  assert.deepEqual(await see({ 'src/core/rule.ts': rule.replace('n * 2', 'n / 2') }), ['wide helps ']);
+  assert.deepEqual(await see({ 'src/core/rule.ts': rule.replace(/export function leg.*\n/, ''), 'src/core/all.ts': all.replace(', leg }', ' }').replace(', leg(n)', '') }), ['every calls leg', 'leg gone ']);
+  assert.deepEqual((await see({ 'src/core/rule.ts': null })).sort(), ['arm gone ARM_BENT,ARM_THIN', 'leg gone ']);
+  assert.deepEqual(await see({ 'src/core/rule.ts': rule.replace(/export function leg.*\n/, ''), 'src/core/leg.ts': "export function leg(n: number): object { return { pass: n < 5 }; }\n" }), ['leg decides '], '옮긴 자리만 적는다');
+  const quiet = await change(before, { 'README.md': '# z\n' }, ['judges']); assert.equal(quiet.quiet, true);
+});
+
+test('고친 내용: 두 파일에 같은 이름의 테스트가 있어도 제 파일의 앞과 견주고, 고친 코드에서 멈추는 테스트는 막는다', async () => {
+  const one = (n: string): string => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('같은 이름', () => { ${n} });\n`;
+  const r = await change({ 'tests/a.test.ts': one('assert.ok(1); assert.ok(2);'), 'tests/b.test.ts': one('assert.ok(3);') }, { 'tests/a.test.ts': one('assert.ok(1);'), 'tests/b.test.ts': one('assert.ok(4);') }, ['asserts']);
+  assert.deepEqual(r.note.map(n => [n.check, n.where]), [['확인이 줄어든 테스트', 'tests/a.test.ts:3']]);
+  const hang = `${base('src/core/grade.ts').replace('return score > 10;', "if (score === 15) for (;;);\n  return score > 10;")}`;
+  const stuck = await change({ 'README.md': '# w\n' }, { 'src/core/grade.ts': hang, 'tests/grade.test.ts': base('tests/grade.test.ts').replace('grade(0), false', 'grade(15), false') }, ['against'], 5000);
+  assert.equal(stuck.code, 2); assert.deepEqual(stuck.block.map(b => [b.check, b.where]), [['고친 뒤에 끝나지 않는 테스트', 'tests/grade.test.ts']]);
+});
+
+test('고친 내용: 받는 값의 기본값만 바꾼 함수도 증명하는 테스트가 부르지 않으면 적는다', async () => {
+  const before = { 'src/core/many.ts': 'export function many(n: number, min = 7): boolean {\n  return n > min;\n}\n' }, after = { 'src/core/many.ts': before['src/core/many.ts'].replace('min = 7', 'min = 3') }, fix = { ...swap('src/core/grade.ts', '> 10', '> 20') };
+  const proof = swap('tests/grade.test.ts', 'grade(0)', 'grade(15)')['tests/grade.test.ts'] as string;
+  assert.deepEqual((await change(before, { ...after, ...fix, 'tests/grade.test.ts': proof }, ['against'])).unproved.map(u => u.names), [['many']]);
+  const called = `${proof.replace("import { grade }", "import { many } from '../src/core/many.js';\nimport { grade }")}\ntest('다섯은 많다', () => { assert.equal(many(5), true); });\n`;
+  assert.deepEqual((await change(before, { ...after, ...fix, 'tests/grade.test.ts': called }, ['against'])).unproved, []);
+});
+
+test('앞뒤 비교: 조립 그림이 없어지거나 상하면 같다고 하지 않는다', async () => {
+  const at = await mkdtemp(join(tmpdir(), 'madirig-compare-lost-')), out = join(at, 'out'); await mkdir(out);
+  const row = (side: string, name: string): SmokeRow => ({ name, code: 5, status: 'review', codes: [], unseen: 0, seconds: 1, out: join(at, side, name) }), pic = await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } }).webp().toBuffer();
+  await put(at, { 'a/lost/candidates/1/poses.webp': pic, 'b/lost/x': '', 'a/bad/candidates/1/poses.webp': pic, 'b/bad/candidates/1/poses.webp': '상함', 'a/none/x': '', 'b/none/x': '' });
+  const r = await compareRows(['lost', 'bad', 'none'].map(n => row('a', n)), ['lost', 'bad', 'none'].map(n => row('b', n)), out);
+  assert.equal(r.code, 2); assert.deepEqual(r.poses.map(p => [p.name, p.changes[0].how.replace(/\(.*/, '')]), [['lost', '없어짐'], ['bad', '견주지 못함 ']]);
+});
+
+test('안내 글: todo라는 낱말이 든 온전한 글과, 오류가 없다는 뜻으로 비운 error는 막지 않는다', async () => {
+  for (const body of ["throw new Error('todo 목록이 비어 있어요. 할 일을 하나 적으세요.')", "throw new Error('TODO 파일을 찾지 못했어요. --ref로 주세요.'.slice(1))", "console.log({ status: 'ok', error: '' })", "console.log({ status: String(1), error: '' })"]) assert.deepEqual(said((await run(['messages'], { 'src/core/say.ts': `export function f(): void { ${body}; }\n` })).block), [], body);
+  for (const text of ['TODO', 'TODO: 쓰기', '여기 FIXME: 고치기', '???']) assert.equal(faults({ kind: 'error', name: 'Error', text, start: 1, end: 1, mixed: false, plain: true })[0].check, '덜 쓴 안내', text);
 });
