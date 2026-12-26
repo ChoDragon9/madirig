@@ -2,8 +2,8 @@
 import { readdir, stat, access } from 'node:fs/promises';
 import { join, basename, extname, dirname, resolve } from 'node:path';
 import { Raster, newRaster, blit } from '../core/raster.js';
-import { SplitResult, PartPiece, splitSheet, SplitOptions } from '../core/split.js';
-import { readRaster, resizeRaster } from './image.js';
+import { SplitResult, PartPiece, ReceivedAs, splitSheet, SplitOptions } from '../core/split.js';
+import { readRaster, resizeRaster, rasterHash } from './image.js';
 import { readFile } from 'node:fs/promises';
 
 export interface LoadedInput {
@@ -24,6 +24,12 @@ export interface LoadedInput {
   /** 그 파츠마다 지운 배경색 (가10). */
   replacedKeys?: Record<string, [number, number, number]>;
 }
+
+/**
+ * parts.json에 적는, 받은 그림에서 잰 것. parts 폴더의 그림은 배경을 지우고 다시 적은 것이라, 적어 두지 않으면 다시 돌릴 때 배경과 잘린 끝이 통과로 바뀐다.
+ * 그 그림의 지문(hash)에 묶는다: 파일을 다른 그림으로 덮어쓰면 옛 값은 쓰지 않고 새로 잰다.
+ */
+export const receivedRecord = (p: PartPiece): { received?: ReceivedAs & { hash: string } } => (p.received ? { received: { ...p.received, hash: rasterHash(p.image) } } : {});
 
 async function exists(p: string): Promise<boolean> { try { await access(p); return true; } catch { return false; } }
 
@@ -55,9 +61,12 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   const maxRow = 2400;
   // 앞선 실행이 남긴 parts.json이 있으면, 다시 받은 그림(단색 배경)을 원래 파츠 크기에 맞춘다.
   const known = new Map<string, { w: number; h: number }>();
-  let sheetKey: [number, number, number] | null = null;
+  const measured = new Map<string, ReceivedAs & { hash: string }>();
+  let ours = false, sheetKey: [number, number, number] | null = null;
   try {
-    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; parts?: Array<{ name: string; box: { w: number; h: number } }> };
+    const meta = JSON.parse(await readFile(join(dir, 'parts.json'), 'utf8')) as { key?: [number, number, number] | null; parts?: Array<{ name: string; box: { w: number; h: number }; received?: ReceivedAs & { hash: string } }> };
+    ours = true;
+    for (const p of meta.parts ?? []) if (p.received) measured.set(p.name, p.received);
     for (const p of meta.parts ?? []) known.set(p.name, { w: p.box.w - pad * 2, h: p.box.h - pad * 2 });
     sheetKey = meta.key ?? null;
   } catch { /* 없으면 그대로 */ }
@@ -65,13 +74,14 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
   for (const f of files) {
     let r = await readRaster(join(dir, f));
     // 투명한 곳이 없는 그림은 단색 배경으로 보고 배경을 지운 뒤 가장 큰 조각을 쓴다.
-    let opaque = true;
+    let opaque = true, received: ReceivedAs | undefined;
     for (let p = 3; p < r.data.length; p += 4 * 97) if (r.data[p] < 250) { opaque = false; break; }
     if (opaque) {
       const sp = splitSheet(r, { minAreaRatio: 0.002 });
       for (const w of sp.warnings) if (/^BG_/.test(w.code)) warnings.push({ code: w.code, message: `${basename(f, extname(f))}: ${w.message}` });
       const big = sp.parts.slice().sort((x, y) => y.area - x.area)[0];
       if (!big) continue;
+      received = big.received;
       r = big.image;
       const want = known.get(basename(f, extname(f)));
       if (want) {
@@ -81,6 +91,9 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       }
       replaced.push(basename(f, extname(f)));
       if (sp.key) replacedKeys[basename(f, extname(f))] = sp.key;
+    } else {
+      const was = measured.get(basename(f, extname(f)));
+      if (was && was.hash === rasterHash(r)) received = { uniform: was.uniform, gap: was.gap };
     }
     let x0 = r.w, y0 = r.h, x1 = -1, y1 = -1, area = 0, sx = 0, sy = 0;
     for (let yy = 0; yy < r.h; yy++) for (let xx = 0; xx < r.w; xx++) if (r.data[(yy * r.w + xx) * 4 + 3] >= 128) {
@@ -88,6 +101,8 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
     }
     if (area < 40) continue;
+    // 앞선 실행의 parts 폴더에 덮어쓴 투명 그림: 도구가 적은 파츠에는 여백이 있으므로, 끝에 닿아 있으면 잘린 것일 수 있다. 사용자가 만든 폴더의 바싹 자른 PNG는 가릴 수 없어 재지 않는다.
+    if (!received && ours) received = { uniform: null, gap: Math.min(x0, y0, r.w - 1 - x1, r.h - 1 - y1) };
     const w = x1 - x0 + 1 + pad * 2, h = y1 - y0 + 1 + pad * 2;
     if (x + w + gap > maxRow && x > gap) { x = gap; y += rowH + gap; rowH = 0; }
     const img = newRaster(w, h), mask = new Uint8Array(w * h);
@@ -99,7 +114,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       if (r.data[s + 3] >= 128) mask[yy * w + xx] = 1;
     }
     const id = parts.length + 1;
-    parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0 });
+    parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0, ...(received ? { received } : {}) });
     nameHints[String(id)] = basename(f, extname(f));
     placed.push({ img, x, y });
     x += w + gap; rowH = Math.max(rowH, h); sheetW = Math.max(sheetW, x);

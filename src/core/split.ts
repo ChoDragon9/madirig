@@ -1,6 +1,6 @@
 // 파츠 시트를 배경에서 떼어 내고 파츠별로 나눈다. 파일 입출력 없음.
 import { Raster, newRaster } from './raster.js';
-import { RECEIVED_LIMITS } from './received.js';
+import { RECEIVED_LIMITS, edgeGap } from './received.js';
 
 export interface SplitOptions {
   /** 배경색과의 거리(|dr|+|dg|+|db|)가 이 값보다 크면 파츠로 본다. */
@@ -24,6 +24,16 @@ export interface PartPiece {
   /** 무게중심 (시트 좌표). */
   cx: number;
   cy: number;
+  /** 받은 그림에서 잰 것 (가1, 가2). 재지 못했으면 없다. */
+  received?: ReceivedAs;
+}
+
+/** 배경을 지우기 전의 그림에서만 잴 수 있는 것. 배경을 지워 parts 폴더에 적은 뒤에도 parts.json으로 따라간다. */
+export interface ReceivedAs {
+  /** 테두리 픽셀 가운데 배경색에 가까운 몫. 투명 배경이면 null. */
+  uniform: number | null;
+  /** 받은 그림의 끝까지 빈칸 (px). 바싹 잘라 둔 투명 그림이라 알 수 없으면 null. */
+  gap: number | null;
 }
 
 export interface SplitResult {
@@ -228,7 +238,7 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
       img.data[q * 4] = data[p * 4]; img.data[q * 4 + 1] = data[p * 4 + 1]; img.data[q * 4 + 2] = data[p * 4 + 2]; img.data[q * 4 + 3] = 255;
     }
     if (back) defringe(img, pm, inner, (xx, yy) => back.at(x + xx, y + yy));
-    return { id: idx + 1, box: { x, y, w, h }, image: img, mask: pm, area: c.area, cx: c.sx / c.area, cy: c.sy / c.area };
+    return { id: idx + 1, box: { x, y, w, h }, image: img, mask: pm, area: c.area, cx: c.sx / c.area, cy: c.sy / c.area, received: { uniform: back?.uniform ?? null, gap: edgeGap({ name: '', box: { x, y, w, h }, mask: pm, area: c.area }, { w: W, h: H }) } };
   });
 
   return { mode: alphaMode ? 'alpha' : 'key', key, sheet: { w: W, h: H }, parts, dropped, warnings, ...(back ? { uniform: back.uniform } : {}) };

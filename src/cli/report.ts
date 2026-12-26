@@ -23,6 +23,8 @@ export interface Question {
   allowed?: string[];
   answered: boolean;
   answer?: string;
+  /** 자리를 묻는 질문(place_...)이 어느 파츠의 것인지. */
+  part?: string;
 }
 
 export interface Answers {
@@ -146,7 +148,7 @@ export function buildReport(a: BuildArgs): RunReport {
   for (const m of a.names.missing) { const d = doc('ROLE_MISSING'); problems.push({ code: 'ROLE_MISSING', title: d.title, kind: d.kind, where: m, candidate: 0, detail: `${m} 역할의 파츠를 찾지 못했어요.`, fix: d.fix }); }
   // 사전 검수에서 가리지 못해 알리기만 한 것 (방향을 가리지 못한 파츠).
   for (const i of a.anatomy.items) if (!i.blocking && i.verdict === 'unknown' && i.code) put(i.code, partKo(i.part), i.why, i.grade === 'warn');
-  for (const n of a.place.notes) put(n.code, n.part ? partKo(n.part) : '자리 찾기', n.message, !!n.part && (a.pending.includes(`place_${n.part}`) || a.eyeFailed.some(f => f.startsWith(`${n.part}의 자리`))) || LOOK_AT.has(n.code));
+  for (const n of a.place.notes) put(n.code, n.part ? partKo(n.part) : '자리 찾기', n.message, !!n.part && (a.questions.some(q => q.part === n.part && a.pending.includes(q.id)) || a.eyeFailed.some(f => f.startsWith(`${n.part}의 자리`))) || LOOK_AT.has(n.code));
   for (const n of best.built.notes) put(n.code, '조립', n.message);
   const droppedProps = new Set(a.place.notes.filter(n => n.code === 'PROP_DROPPED').map(n => n.part));
   const lost = best.built.unplaced.filter(u => !droppedProps.has(u));

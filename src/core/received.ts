@@ -4,6 +4,7 @@
 // 출처 없는 값(임시)은 혼자서 불합격을 내지 않는다. 경고와 묻기는 그림을 보고 답해야 합격이다.
 import { CheckLine, Limit, checkLine } from './verdict.js';
 import { MAX_SCREEN_HEIGHT } from './screen.js';
+import type { ReceivedAs } from './split.js';
 
 export const RECEIVED_LIMITS = {
   bgUniform: { value: 0.9, unit: '몫', about: '테두리 픽셀 가운데 배경색과 색 거리 60 안인 몫' },
@@ -20,7 +21,7 @@ const NUMBERED = 'debug/numbered.webp';
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 const x2 = (v: number): string => `${v.toFixed(2)}배`;
 
-export interface SheetPiece { name: string; box: { x: number; y: number; w: number; h: number }; mask: Uint8Array; area: number }
+export interface SheetPiece { name: string; box: { x: number; y: number; w: number; h: number }; mask: Uint8Array; area: number; /** 파츠 폴더에서만 본다: 그 파츠를 받은 그림에서 잰 것. */ received?: ReceivedAs }
 export interface SheetInput {
   /** 시트 한 장인지. 파츠 폴더에는 시트 끝도 시트 넓이도 없다. */
   sheet: boolean;
@@ -43,18 +44,22 @@ export function edgeGap(p: SheetPiece, size: { w: number; h: number }): number {
 export function sheetLines(i: SheetInput, about = ''): CheckLine[] {
   const L = RECEIVED_LIMITS, out: CheckLine[] = [], base = { about, show: NUMBERED };
 
-  const u = i.uniform;
+  // 파츠 폴더에는 시트가 없지만, 파츠마다 받은 그림이 있다. 그 그림의 배경과 끝을 본다.
+  const from = i.sheet ? [] : i.parts.flatMap(p => (p.received ? [{ name: p.name, ...p.received }] : []));
+  const mixed = from.filter(p => p.uniform !== null && p.uniform < L.bgUniform.value);
+  const u = from.reduce((v, p) => (p.uniform === null ? v : v === null ? p.uniform : Math.min(v, p.uniform)), i.uniform);
   out.push(checkLine({
-    ...base, id: '가1', label: '배경이 한 가지 색인가', grade: 'warn', limits: L.bgUniform, pass: u === null || u >= L.bgUniform.value, ...(u === null ? {} : { value: u }),
+    ...base, id: '가1', label: '배경이 한 가지 색인가', grade: 'warn', limits: L.bgUniform, pass: u === null || u >= L.bgUniform.value, ...(u === null ? {} : { value: u }), ...(mixed.length ? { where: mixed.map(p => p.name).join(', ') } : {}),
     text: u === null ? '투명 배경이에요' : u >= L.bgUniform.value ? `테두리의 ${pct(u)}가 같은 색이에요` : `테두리의 ${pct(1 - u)}가 배경색과 달라요. 파츠가 뜯기거나 배경 조각이 붙었는지 번호 그림을 봐 주세요`,
   }));
 
-  const gaps = i.sheet ? i.parts.map(p => ({ name: p.name, gap: edgeGap(p, i.size) })) : [];
+  const gaps = i.sheet ? i.parts.map(p => ({ name: p.name, gap: edgeGap(p, i.size) })) : from.flatMap(p => (p.gap === null ? [] : [{ name: p.name, gap: p.gap }]));
+  const edge = i.sheet ? '시트 끝' : '받은 그림의 끝';
   const near = gaps.filter(g => g.gap < L.edgeGap.value), least = gaps.length ? Math.min(...gaps.map(g => g.gap)) : null;
   out.push(checkLine({
     ...base, id: '가2', label: '파츠가 시트 끝에 닿지 않는가', grade: 'warn', limits: L.edgeGap, pass: !near.length, ...(least === null ? {} : { value: least }),
     ...(near.length ? { where: near.map(g => g.name).join(', ') } : {}),
-    text: !i.sheet ? '파츠 폴더라 시트 끝이 없어요' : near.length ? `시트 끝까지 빈칸이 ${L.edgeGap.value}px보다 좁아요 (${near.map(g => `${g.name} ${g.gap}px`).join(', ')}). 잘린 그림인지 봐 주세요` : `시트 끝까지 가장 좁은 빈칸이 ${least}px이에요`,
+    text: !gaps.length ? '파츠 폴더라 시트 끝이 없어요' : near.length ? `${edge}까지 빈칸이 ${L.edgeGap.value}px보다 좁아요 (${near.map(g => `${g.name} ${g.gap}px`).join(', ')}). 잘린 그림인지 봐 주세요` : `${edge}까지 가장 좁은 빈칸이 ${least}px이에요`,
   }));
 
   const total = i.size.w * i.size.h, big = i.sheet ? i.parts.map(p => ({ name: p.name, share: p.area / total })).sort((a, b) => b.share - a.share)[0] : undefined;

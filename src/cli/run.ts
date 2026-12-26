@@ -1,7 +1,7 @@
 // run: 분리 → 이름 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 보고서.
 import { join, resolve } from 'node:path';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { loadInput } from '../io/input.js';
+import { loadInput, receivedRecord } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
 import { readParts, applyNameAnswers, NamingResult, roster, RosterEntry, extraParts, hiddenHands, mayHideHand, HiddenHand } from '../core/naming.js';
@@ -55,21 +55,32 @@ export function lookAbout(inputShas: string[], refSha: string): string {
   return fingerprint([...inputShas].sort().join(',') + '|' + refSha);
 }
 
-/** 지금 상황에서 물어볼 것들을 만든다. */
+/**
+ * 눈 확인 질문(앞뒤 머리, 시점, 자리)의 이름. look_ 질문처럼 본 그림의 지문을 붙여, 그림이 바뀌면 옛 답이 쓰이지 않는다.
+ * hair는 어느 조각이 앞머리이고 뒷머리인지, place는 그 파츠와 붙는 파츠의 조각, 그리고 옮긴 값(nudge)에도 묶는다.
+ */
+const eyeId = (name: string, about: string): string => `${name}_${fingerprint(`${name}|${about}`).slice(0, 8)}`;
+export const viewId = (about: string): string => eyeId('view', about);
+export const hairId = (about: string, front: number, back: number): string => eyeId('hair', `${about}#${front}-${back}`);
+export const placeId = (about: string, part: string, piece: number, anchor: number, moved?: Nudge): string => eyeId(`place_${part}`, `${about}#${piece}-${anchor}${moved ? `@${moved.dx},${moved.dy},${moved.scale}` : ''}`);
+interface Nudge { dx: number; dy: number; scale: number }
+/** 지금 그림과 이름에 맞는 눈 확인 질문의 이름과, 답 파일의 값으로 옮긴 파츠. */
+interface EyeKeys { about: string; hair: string; view: string; moved: Map<string, Nudge> }
+
 /**
  * 답을 받지 못한 이름: 확신이 낮게 붙인 몸 파츠와 이름 없는 소품. 답으로 적은 파츠는 확신이 1이 되어 빠진다.
  * 답 틀의 빈 parts({})는 답이 아니다. 남아 있으면 --no-ask로 끝까지 가도 합격으로 치지 않는다.
  */
-function openNames(names: NamingResult, answers: Answers): number[] {
+function openNames(names: NamingResult, answers: Answers, eye: EyeKeys): number[] {
   // 앞머리와 뒷머리는 제 질문(hair)에 답하면 확인한 것이다.
-  const hairSeen = answers.checks?.hair === 'ok' || answers.checks?.hair === 'swapped';
+  const hairSeen = answers.checks?.[eye.hair] === 'ok' || answers.checks?.[eye.hair] === 'swapped';
   return names.parts.filter(p => (p.role !== 'prop' && p.confidence < 0.6 && !(hairSeen && /^hair_/.test(p.name))) || (/^prop_\d+$/.test(p.name) && !String(answers.parts?.[String(p.id)] ?? '').trim())).map(p => p.id);
 }
 
-function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResult | null, askHands: Set<number>, looks: AnatomyItem[] = [], rosterBad: RosterEntry[] = []): Question[] {
+function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, place: PlaceResult | null, askHands: Set<number>, looks: AnatomyItem[] = [], rosterBad: RosterEntry[] = []): Question[] {
   const qs: Question[] = [];
   const has = (n: string): boolean => names.parts.some(p => p.name === n);
-  const open = openNames(names, answers);
+  const open = openNames(names, answers, eye);
   const unsure = names.missing.length > 0 || names.minConfidence < 0.6 || names.parts.some(p => p.role === 'prop' && /^prop_\d+$/.test(p.name)) || rosterBad.length > 0;
   const lost = rosterBad.filter(r => r.state === 'missing').map(r => r.name), twice = rosterBad.filter(r => r.state === 'duplicate').map(r => r.name);
   if (unsure) {
@@ -86,8 +97,10 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
       answered: !open.length,
     });
   }
-  const check = (id: string, ask: string, options: string[], show: string): void => {
-    qs.push({ id, type: 'choice', blocking: false, ask, options, show, answered: answers.checks?.[id] !== undefined, answer: answers.checks?.[id] });
+  const check = (id: string, was: string, ask: string, options: string[], show: string, part?: string): void => {
+    // 지문이 없던 옛 이름의 답은 어느 그림의 것인지 알 수 없다. 말없이 버리지 않고 왜 다시 묻는지 적는다.
+    if (answers.checks?.[was] !== undefined && answers.checks[id] === undefined) ask += ` 답 파일의 ${was}는 어느 그림을 보고 한 답인지 알 수 없어 쓰지 않았어요. 그림을 보고 ${id}에 답해 주세요.`;
+    qs.push({ id, type: 'choice', ...(part ? { part } : {}), blocking: false, ask, options, show, answered: answers.checks?.[id] !== undefined, answer: answers.checks?.[id] });
   };
   // 손: 윤곽이 좌우 대칭이 아닌 손 파츠마다 세 가지를 묻는다. 손등과 손바닥은 윤곽이 같아서 계산으로는 가릴 수 없다.
   // 이 답이 없으면 리깅을 시작하지 않는다 (--no-ask로도 건너뛸 수 없다).
@@ -109,8 +122,8 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
     const v = answers.checks?.[i.look];
     qs.push({ id: i.look, type: 'choice', blocking: i.line?.grade === 'ask', ask: i.ask, options: ['ok', 'problem', 'unsure'], show: gateShow(i.check), answered: v === 'ok' || v === 'problem', answer: v });
   }
-  if (has('hair_front') && has('hair_back')) check('hair', '앞머리(hair_front)와 뒷머리(hair_back)가 바뀌지 않았나요?', ['ok', 'swapped', 'unsure'], 'debug/numbered.webp');
-  check('view', '모든 파츠가 같은 시점(오른쪽을 보는 3/4 옆모습)으로 그려졌나요? 정면에서 본 파츠가 섞여 있으면 mixed라고 답해 주세요.', ['ok', 'mixed', 'unsure'], 'debug/numbered.webp');
+  if (has('hair_front') && has('hair_back')) check(eye.hair, 'hair', '앞머리(hair_front)와 뒷머리(hair_back)가 바뀌지 않았나요?', ['ok', 'swapped', 'unsure'], 'debug/numbered.webp');
+  check(eye.view, 'view', '모든 파츠가 같은 시점(오른쪽을 보는 3/4 옆모습)으로 그려졌나요? 정면에서 본 파츠가 섞여 있으면 mixed라고 답해 주세요.', ['ok', 'mixed', 'unsure'], 'debug/numbered.webp');
   // 소품을 붙일 곳: 기준 그림으로 믿을 만큼 가리지 못한 것은 답이 있어야 합격할 수 있다.
   if (place) for (const is of place.attachIssues) {
     const onlyNone = is.options.length === 1;
@@ -119,8 +132,9 @@ function buildQuestions(names: NamingResult, answers: Answers, place: PlaceResul
       ask: `${is.part}: ${is.why} debug/reference.webp와 기준 그림을 보고, answers.json의 attach에 { "${is.part}": "붙는 곳" } 꼴로 적어 주세요. ${onlyNone ? '이 소품 없이 리깅하려면 none이라고 적어 주세요. 꼭 있어야 하는 소품이면 이 소품이 또렷이 보이는 다른 기준 그림으로 바꿔 다시 실행하세요.' : `고를 수 있는 곳: ${is.options.join(', ')}. none은 이 소품을 리그에서 빼라는 뜻이에요.`}${is.guess ? ` 도구의 어림은 ${is.guess}예요. 그림을 보지 않고 어림을 그대로 적지 마세요.` : ''}`,
     });
   }
-  if (place) for (const pl of place.placements) if (pl.source === 'heuristic' || pl.confidence < 0.62) {
-    check(`place_${pl.part}`, `${pl.part}의 자리가 맞나요? 기준 그림에서 또렷이 찾지 못해 어림으로 놓았어요. 틀리면 answers.json의 nudge에 { "${pl.part}": { "dx": 0, "dy": 0, "scale": 1 } } 꼴로 옮길 값을 적어 주세요 (머리 파츠 그림의 px 단위).`, ['ok', 'wrong', 'unsure'], 'candidates/1/poses.webp');
+  if (place) for (const pl of place.placements) if (eye.moved.has(pl.part) || pl.source === 'heuristic' || pl.confidence < 0.62) {
+    const m = eye.moved.get(pl.part), piece = (n: string): number => names.parts.find(p => p.name === n)?.id ?? 0;
+    check(placeId(eye.about, pl.part, piece(pl.part), piece(pl.anchor), m), `place_${pl.part}`, `${pl.part}의 자리가 맞나요? ${m ? `answers.json의 nudge대로 옮겨 놓았어요 (dx ${m.dx}, dy ${m.dy}, scale ${m.scale}). 옮긴 자리를 보고 답해 주세요.` : '기준 그림에서 또렷이 찾지 못해 어림으로 놓았어요.'} 틀리면 answers.json의 nudge에 { "${pl.part}": { "dx": 0, "dy": 0, "scale": 1 } } 꼴로 옮길 값을 적어 주세요 (머리 파츠 그림의 px 단위).${m ? ' 값을 바꾸면 다시 물어요.' : ''}`, ['ok', 'wrong', 'unsure'], 'candidates/1/poses.webp', pl.part);
   }
   return qs;
 }
@@ -284,7 +298,10 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   if (anatomyGate(handInputs().map(h => ({ ...h, pointing: undefined })), [], [], answers.checks, { human }).handsSwapped) { swap('hand_R', 'hand_L'); handsSwapped = true; }
   /** 눈 확인이 꼭 필요한 손: 윤곽이 좌우 대칭이 아니고, 손 인식 모델이 판정하지 못한 손. */
   const askHands = new Set<number>([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC && !handModel.get(id)?.side && !human[id]).map(([id]) => id));
-  if (answers.checks?.hair === 'swapped') swap('hair_front', 'hair_back');
+  // 앞뒤 머리의 답은 바꿔 붙이기 전의 이름에 묶는다: 바뀌었다고 답한 뒤 parts에서 이름까지 고치면 두 번 뒤집히지 않고 다시 묻는다.
+  const idOf = (n: string): number => names.parts.find(p => p.name === n)?.id ?? 0;
+  const eye: EyeKeys = { about, hair: hairId(about, idOf('hair_front'), idOf('hair_back')), view: viewId(about), moved: new Map() };
+  if (answers.checks?.[eye.hair] === 'swapped') swap('hair_front', 'hair_back');
   // 손일 수 있는데 다른 이름이 붙은 조각 (나1). 답 파일로 이름을 바꾸거나 손이 없다고 적어 손 검사를 빠져나가지 못하게 한다.
   const checkedHands = new Set([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC || human[id]).map(([id]) => id));
   const seenHands = new Set([...handPoint].filter(([, p]) => p.presence >= HAND_SEEN).map(([id]) => id));
@@ -313,7 +330,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   await writeFile(join(dir, 'parts', 'parts.json'), JSON.stringify({
     sheet: split.sheet, mode: split.mode, key: split.key,
-    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3) }; }),
+    parts: split.parts.map(p => { const f = feats.find(q => q.id === p.id)!, n = names.parts.find(q => q.id === p.id)!; return { id: p.id, name: n.name, role: n.role, confidence: +n.confidence.toFixed(2), why: n.why, box: p.box, area: p.area, length: f.length, width: +f.maxWidth.toFixed(1), skin: +f.skin.toFixed(3), ...receivedRecord(p) }; }),
     dropped: split.dropped, warnings: split.warnings,
   }, null, 1));
 
@@ -340,7 +357,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const rosterBad = bodyRoster.filter(r => r.state === 'missing' || r.state === 'duplicate');
 
   // 답이 꼭 필요한지.
-  const firstQs = buildQuestions(names, answers, null, askHands, [], rosterBad);
+  const firstQs = buildQuestions(names, answers, eye, null, askHands, [], rosterBad);
   const hints = backgroundHints(split, names.missing.length > 0 || rosterBad.some(r => r.state === 'missing')), warned = hints.length ? { warnings: hints } : {};
   if (hints.length) for (const q of firstQs) if (q.type === 'name_parts') q.ask += ` ${hints.join(' ')}`;
   /** 답 틀. 빠진 부위는 absent에 자리를 만들어 둔다. 까닭이 비어 있으면 여전히 빠진 것으로 친다. */
@@ -406,7 +423,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const stopAtGate = async (gate: AnatomyResult, anatomy: { verdict: AnatomyResult['verdict']; hands_swapped: boolean; items: AnatomyResult['items'] }, extraShow: string[], placed: PlaceResult | null = null): Promise<number> => {
     // 모델과 답이 다르거나 다른 손을 기다리는 손도 물어본다.
     for (const i of gate.items) if (i.check === 'hand_side' && i.verdict === 'unknown') askHands.add(i.id);
-    const firstQs = beforeRig(buildQuestions(names, answers, placed, askHands, gate.items.filter(i => i.look)));
+    const firstQs = beforeRig(buildQuestions(names, answers, eye, placed, askHands, gate.items.filter(i => i.look)));
     await writeFile(join(dir, 'questions.json'), JSON.stringify({ version: 1, questions: firstQs, how: 'answers.template.json을 고쳐 answers.json으로 저장하고 --answers로 넘겨 다시 실행하세요. 손 질문은 --no-ask로 건너뛸 수 없어요.' }, null, 1));
     await writeFile(join(dir, 'answers.template.json'), JSON.stringify(answerTemplate(firstQs, answers), null, 1));
     const show = [...(hasHands ? ['debug/hands.webp'] : []), 'debug/numbered.webp', ...extraShow];
@@ -533,18 +550,12 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     await writeFile(join(dir, 'anatomy.json'), JSON.stringify({ version: 1, ...anatomy }, null, 1));
     if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp'], place);
   } else if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, [], place);
-  // 답 파일의 미세 이동.
-  for (const [part, n] of Object.entries(answers.nudge ?? {})) {
-    const pl = place.placements.find(p => p.part === part);
-    if (!pl || pl.mode !== 'relative') continue;
-    pl.tx += n.dx ?? 0; pl.ty += n.dy ?? 0; pl.scale *= n.scale ?? 1; pl.source = 'answer'; pl.confidence = 1;
-  }
   lap('reference', t);
 
   // 눈 확인 상태.
   // 경고로 남은 것(리깅은 하되 답이 있어야 합격)은 질문으로 같이 낸다.
   const reviewOpen = gate.items.filter(i => i.grade === 'warn' && i.verdict === 'unknown');
-  const qs = buildQuestions(names, answers, place, askHands, gate.items.filter(i => i.look));
+  let qs = buildQuestions(names, answers, eye, place, askHands, gate.items.filter(i => i.look));
   // 3) 소품을 붙일 곳을 믿을 만큼 가리지 못했으면 묻는다. 엉뚱한 데 붙은 채로 합격이 나가면 안 된다.
   //    --no-ask면 어림대로 끝까지 가되, 합격으로 치지 않는다.
   const attachOpen = place.attachIssues;
@@ -561,10 +572,19 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     out({ status: 'needs_input', reason: 'ATTACH_UNSURE', out: dir, message: verdict, questions: join(dir, 'questions.json'), answer_template: join(dir, 'answers.template.json'), attach: attachOpen.map(i => ({ part: i.part, code: i.code, guess: i.guess, options: i.options, why: i.why })), show: show.map(x => join(dir, x)), report: join(dir, 'REPORT.md') });
     return EXIT.NEEDS_INPUT;
   }
+  // 답 파일의 미세 이동. 옮긴 자리는 아직 아무도 보지 않았으니, 옮긴 값에 묶어 다시 묻는다. 제자리(0, 0, 1배)인 값은 옮긴 것이 아니다.
+  // 조립한 그림이 있어야 볼 수 있어서, 리깅하지 않고 멈추는 길에서는 묻지 않는다.
+  for (const [part, n] of Object.entries(answers.nudge ?? {})) {
+    const pl = place.placements.find(p => p.part === part), m: Nudge = { dx: n.dx ?? 0, dy: n.dy ?? 0, scale: n.scale ?? 1 };
+    if (!pl || pl.mode !== 'relative' || (m.dx === 0 && m.dy === 0 && m.scale === 1)) continue;
+    pl.tx += m.dx; pl.ty += m.dy; pl.scale *= m.scale; pl.source = 'answer'; pl.confidence = 1;
+    eye.moved.set(part, m);
+  }
+  if (eye.moved.size) qs = buildQuestions(names, answers, eye, place, askHands, gate.items.filter(i => i.look));
   const choice = qs.filter(q => q.type === 'choice');
   const eyeFailed: string[] = [];
-  if (answers.checks?.view === 'mixed') eyeFailed.push('시점이 다른 파츠가 섞여 있다고 답함');
-  for (const q of choice) if (q.id.startsWith('place_') && q.answer === 'wrong' && !answers.nudge?.[q.id.slice(6)]) eyeFailed.push(`${q.id.slice(6)}의 자리가 틀렸다고 답함 (nudge 값이 필요해요)`);
+  if (answers.checks?.[eye.view] === 'mixed') eyeFailed.push('시점이 다른 파츠가 섞여 있다고 답함');
+  for (const q of choice) if (q.part && q.answer === 'wrong') eyeFailed.push(`${q.part}의 자리가 틀렸다고 답함 (${eye.moved.has(q.part) ? 'nudge 값을 고쳐야 해요' : 'nudge 값이 필요해요'})`);
   const pending = choice.filter(q => !q.blocking && (!q.answered || q.answer === 'unsure')).map(q => q.id);
 
   // 풀기.
@@ -604,15 +624,15 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 받은 그림 검사 (가1, 2, 3, 5, 7). 배율(가8, 가9)은 리그마다 솔버가 잰다.
   const sure = names.parts.filter(p => p.role !== 'prop').map(p => p.confidence);
   const received = [
-    ...sheetLines({ sheet: input.kind === 'sheet', size: split.sheet, uniform: split.uniform ?? null, parts: split.parts.map(p => ({ name: labels.get(p.id)!, box: p.box, mask: p.mask, area: p.area })) }, about),
-    ...nameLines(openNames(names, answers).length, Math.min(1, ...sure), about),
+    ...sheetLines({ sheet: input.kind === 'sheet', size: split.sheet, uniform: split.uniform ?? null, parts: split.parts.map(p => ({ name: labels.get(p.id)!, box: p.box, mask: p.mask, area: p.area, received: p.received })) }, about),
+    ...nameLines(openNames(names, answers, eye).length, Math.min(1, ...sure), about),
     ...layerLines(place.layerConflicts, about),
   ];
   const solver = new Solver({
     received,
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: await sha256File(input.hashPath).catch(() => ''),
-    namesOpen: openNames(names, answers).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen,
+    namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen,
     // 팔은 방향을 견주며 찾은 자리를 쓴다. 이것이 없으면 어깨에 걸친 소매 끝의 외곽선이 원래 있던 선인지 견줄 수 없다.
     refView: { ref: refRaster, found: { ...Object.fromEntries([...(place.ctx?.arms ?? [])].map(([n, m]) => [n, m.xf])), ...place.found }, score: Object.fromEntries([...(place.ctx?.arms ?? []), ...Object.entries(place.matches)].map(([n, m]) => [n, m.score])) },
     sheetKey: { key: split.key, own: input.replacedKeys },

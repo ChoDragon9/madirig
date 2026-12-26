@@ -43,7 +43,7 @@ madirig는 계산을 하고, 눈으로 봐야 하는 판단은 비서에게 물�
   "checks": {
     "hand_8_surface": "palm", "hand_8_thumb": "left",  "hand_8_is": "left",
     "hand_9_surface": "back", "hand_9_thumb": "left",  "hand_9_is": "right",
-    "hair": "ok", "view": "ok", "place_hair_back": "ok"
+    "hair_0abc1234": "ok", "view_0def5678": "ok", "place_hair_back_0ghi9012": "wrong"
   },
   "nudge":  { "hair_back": { "dx": 0, "dy": -10, "scale": 1 } }
 }
@@ -53,14 +53,14 @@ madirig는 계산을 하고, 눈으로 봐야 하는 판단은 비서에게 물�
 - `same_as`: 없는 부위에 반대쪽 그림을 같이 쓰려면 적어요. 예: `"same_as": { "hand_L": "hand_R" }`. 손은 주먹처럼 좌우 구별이 없는 모양일 때만 같이 쓸 수 있어요. 엄지가 보이는 등 좌우가 있는 손이면 한쪽 팔에 반대쪽 손이 붙게 돼서 리깅하지 않아요 (종료 코드 4, `HAND_SHARED_TWO_SIDES`).
 - `parts`: 번호 그림의 번호에 이름을 붙여요. 몸 파츠 이름은 `head, torso, arm_R, arm_L, hand_R, hand_L, leg_R, leg_L, hair_front, hair_back`. R은 화면 앞쪽(가까운 쪽), L은 뒤쪽이에요. 그 밖의 이름은 소품이에요.
 - `attach`: 소품이 붙는 곳 (`head`, `torso`, `hand_R`, `hand_L`, 다른 소품 이름). 비워 두면 기준 그림에서 찾아요. 도구가 가리지 못해 물었을 때는 꼭 답해요. 기준 그림에서 그 소품이 닿아 있는 파츠를 적고, 기준 그림에 없는 소품이라 리그에서 빼려면 `none`을 적어요. 모르겠으면 `unsure`로 두고 사용자에게 물어요. 질문의 `options`에 있는 이름만 쓸 수 있어요. 없는 이름(`hand_r` 같은 오타)이나 리그에서 뺀 소품을 적으면 다시 물어요. 질문에 적힌 어림(`guess`)은 도구도 확신하지 못한 것이니 그대로 옮겨 적지 말고 그림을 보고 답해요.
-- `checks`: 손 질문은 손 파츠마다 세 가지예요. `hand_<번호>_surface`는 `palm | back | unsure`, `hand_<번호>_thumb`는 `left | right | hidden | unsure`, `hand_<번호>_is`는 `right | left | unsure`. 그 밖에 `hair`는 `ok | swapped | unsure`, `view`는 `ok | mixed | unsure`, `place_<파츠>`는 `ok | wrong | unsure`.
+- `checks`: 손 질문은 손 파츠마다 세 가지예요. `hand_<번호>_surface`는 `palm | back | unsure`, `hand_<번호>_thumb`는 `left | right | hidden | unsure`, `hand_<번호>_is`는 `right | left | unsure`. 그 밖에 `hair_<지문>`은 `ok | swapped | unsure`, `view_<지문>`은 `ok | mixed | unsure`, `place_<파츠>_<지문>`은 `ok | wrong | unsure`. 지문은 그림마다 다르니 직접 짓지 말고 `answers.template.json`에 있는 이름을 써요. 파츠 그림이나 기준 그림, 앞뒤 머리의 이름이 바뀌면 다시 물어요. 지문이 없는 옛 이름(`hair`, `view`, `place_hair_back`)의 답은 쓰이지 않아요: 그림을 보고 새 이름에 한 번 다시 답해요.
   - 손 질문은 손 인식 모델이 판정하지 못한 손에만 나와요. 리깅을 막는 질문이에요 (`blocking: true`). 윤곽이 좌우 대칭이라 오른손과 왼손의 구별이 없는 손 모양이면 묻지 않아요.
   - 손 답은 도움말일 뿐이에요. 맞는 손이라고 답해도 사용자의 `--human-hand`가 있어야 리깅해요. `--human-hand`는 모델과 답보다 앞서요. 예전의 `hand_<번호>_by: "human"`은 이제 쓰지 않아요 (적어도 통과하지 않아요).
   - 손을 다른 이름으로 부르거나 `absent`에 손이 없다고 적어도 손 검사를 건너뛸 수 없어요. 손일 수 있는 조각에 손이 아닌 이름이 붙어 있으면 멈춰요 (종료 코드 3, `HAND_RENAMED`). 손이 맞으면 `parts`에서 이름을 고치고, 아니면 사용자에게 `debug/hands.webp`를 보여 주고 물어, 손이 아니라고 한 조각만 `--human-hand <번호>=none`으로 줘요. 사용자가 말해 주지 않은 `none`을 비서가 적으면 안 돼요.
   - 앞쪽 팔(`hand_R`, 캐릭터의 오른팔)에는 오른손, 뒤쪽 팔(`hand_L`)에는 왼손이 붙어야 해요. 두 손이 서로 반대면 도구가 바꿔 붙이고, 같은 쪽 손이 둘이면 그림 문제라 리깅하지 않고 요청서를 내요 (종료 코드 4).
   - 보이는 면과 엄지 쪽으로 따진 결과가 `hand_<번호>_is`와 다르면 다시 물어요 (종료 코드 3). 엄지가 안 보여(`hidden`) 면과 엄지로 따질 수 없으면 `hand_<번호>_is`만으로 판정하고, 보고서에 근거가 약하다고 적혀요.
   - `hair`의 `swapped`는 도구가 이름을 바꿔 붙여요. `mixed`는 그림 문제예요.
-- `nudge`: 어림으로 놓은 파츠(`place_<파츠>`가 `wrong`)의 자리를 옮겨요.
+- `nudge`: 어림으로 놓은 파츠(`place_<파츠>_<지문>`이 `wrong`)의 자리를 옮겨요. 옮기면 그 자리를 새 이름의 `place_...` 질문으로 다시 물어요. `candidates/1/poses.webp`에서 옮긴 자리를 보고 `ok`라고 답해야 합격이고, 값을 또 바꾸면 또 물어요.
 
 형식 전체는 `node bin/madirig.js schema answers` 로 볼 수 있어요.
 
@@ -111,6 +111,8 @@ madirig는 계산을 하고, 눈으로 봐야 하는 판단은 비서에게 물�
 ```sh
 node bin/madirig.js run out/<이름>/parts --ref <전신 그림>
 ```
+
+받은 그림의 배경이 한 색이 아니거나(가1) 파츠가 그림 끝에 2px보다 가까우면(가2) 시트처럼 물어요. 잘린 그림이 아닌지 `debug/numbered.webp`를 보고 답해요. 잰 값은 `parts/parts.json`에 남아서, 배경이 지워진 폴더로 다시 돌려도 질문이 없어지지 않아요. 답을 피하려고 `parts.json`을 고치거나 지우지 마세요.
 
 같은 출력 폴더에 다시 실행하면 앞선 결과는 시작할 때 지워져요. 답 파일과 `parts` 폴더는 남아요.
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { drawPuppetSheet, drawPuppetReference, puppetAt, PuppetOptions, PuppetRefOptions, SEEN } from './puppet.js';
 import { writePng } from '../../src/io/image.js';
 import { cmdRun, RunOptions } from '../../src/cli/run.js';
-import { LOOKS_OK, lookNames, seeScale, Looks } from './looks.js';
+import { LOOKS_OK, eyeNames, lookNames, seeScale, Looks } from './looks.js';
 import type { RunReport } from '../../src/cli/report.js';
 
 export const exists = async (p: string): Promise<boolean> => { try { await access(p); return true; } catch { return false; } };
@@ -28,7 +28,7 @@ export async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, 
   if (looks) {
     const given = extra.answers ? JSON.parse(await readFile(extra.answers, 'utf8')) as { checks?: Record<string, string> } : {};
     const file = extra.answers ?? join(base, 'answers.json');
-    await writeFile(file, JSON.stringify({ ...given, checks: { ...(await lookNames(looks, sheet, refPath)), ...(given.checks ?? {}) } }));
+    await writeFile(file, JSON.stringify({ ...given, checks: { ...(await lookNames(looks, sheet, refPath)), ...(await eyeNames(given.checks ?? {}, sheet, refPath)) } }));
     extra = { ...extra, answers: file };
   }
   // into를 주면 앞선 실행의 결과 폴더에 다시 쓴다 (옛 결과가 남지 않는지 보려고).

@@ -68,6 +68,7 @@ npm test    # tsc로 빌드한 뒤 examples/test.mjs가 dist/tests/**/*.test.js�
 | 계속 시도와 안 고르기: 굽는 관절 옮기기, 점수 묶기, 서로 다른 안, 모자란 까닭, 다음에 할 일 (`src/solve/candidates.ts`) | `tests/candidates.test.ts` |
 | 몸 비율: 위아래 뼈, 좌우 길이, 발 높이, 등신, 기준 그림과 닮음의 기준값 (`src/solve/bodycheck.ts`) | `tests/bodycheck.test.ts` (값만 넣는 시험) |
 | 받은 그림 검사: 배경, 시트 끝, 큰 조각, 이름, 앞뒤 순서, 파츠 배율 (`src/core/received.ts`) | `tests/received.test.ts` |
+| 답을 본 그림에 묶기: 앞뒤 머리, 시점, 자리, 옮긴 자리(`nudge`)의 질문 이름 (`src/cli/run.ts`), 다시 받은 파츠의 배경과 잘린 끝 (`src/io/input.ts`, `parts.json`의 `received`) | `tests/answers.test.ts` |
 | 가장자리에 남은 배경색(가10), 관절을 가로지르는 선(다8) (`src/solve/edgeline.ts`) | `tests/edgeline.test.ts` |
 | 붙인 소품이 몸에 닿는지 (`src/solve/contact.ts`) | `tests/contact.test.ts` |
 | macOS와 Windows에서도 도는지: 실행 파일(`bin/`), 남기는 경로(`src/io/paths.ts`), 그림 파일을 잡아 두지 않기, 줄 끝(`.gitattributes`) | `tests/portable.test.ts` |

@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drawPuppetSheet, drawPuppetReference, PuppetOptions, SEEN } from './helpers/puppet.js';
-import { LOOKS_OK, lookNames } from './helpers/looks.js';
+import { LOOKS_OK, eyeNames, lookNames } from './helpers/looks.js';
 import { EXIT } from '../src/cli/main.js';
 import { imageInfo, readRaster, writePng } from '../src/io/image.js';
 import { markdownHtml } from '../src/io/markdown.js';
@@ -26,7 +26,7 @@ function cli(...argv: string[]): Promise<{ code: number; out: Out }> {
 async function rig(base: string, name: string, opts: PuppetOptions, o: { preview?: boolean; seen?: boolean } = {}): Promise<string> {
   const sheet = join(base, 'in', `${name}_parts.png`), ref = join(base, 'in', `${name}_ref.png`), dir = join(base, 'out', name), ans = join(base, 'in', `${name}.json`);
   await writePng(sheet, drawPuppetSheet(opts)); await writePng(ref, drawPuppetReference(opts, {}));
-  await writeFile(ans, JSON.stringify({ checks: { ...(await lookNames(LOOKS_OK, sheet, ref)), ...(o.seen ? SEEN : {}) } }));
+  await writeFile(ans, JSON.stringify({ checks: { ...(await lookNames(LOOKS_OK, sheet, ref)), ...(o.seen ? await eyeNames(SEEN, sheet, ref) : {}) } }));
 await cli('run', sheet, '--ref', ref, '--answers', ans, '--out', dir, '--name', name, '--no-ask', '--no-vision', '--max-refine', '10', ...(o.preview ? [] : ['--no-preview']));
   assert.ok(await exists(join(dir, 'report.json')), `${name}: run이 결과를 내야 한다`);
   return dir;
@@ -108,8 +108,8 @@ test('묶음: 방향이나 소품에 답이 필요해 멈춘 결과도 묶이고
 
 test('묶음: 모르겠다(unsure)고 답한 질문도 답할 것에 남는다', async () => {
   const d = await copy(bareSeen, 'unsure'), f = join(d, 'questions.json'), q = JSON.parse(await readFile(f, 'utf8')) as { questions: Question[] };
-  await writeFile(f, JSON.stringify({ questions: q.questions.map(x => (x.id === 'view' ? { ...x, answered: true, answer: 'unsure' } : { ...x, answered: true, answer: 'ok' })) }));
-  await cli('bundle', d); const html = await readFile(join(d, 'bundle.html'), 'utf8'); assert.match(html, /보고 답할 것 1건/); assert.match(html, /<code>view<\/code>/);
+  await writeFile(f, JSON.stringify({ questions: q.questions.map(x => (x.id.startsWith('view_') ? { ...x, answered: true, answer: 'unsure' } : { ...x, answered: true, answer: 'ok' })) }));
+  await cli('bundle', d); const html = await readFile(join(d, 'bundle.html'), 'utf8'); assert.match(html, /보고 답할 것 1건/); assert.match(html, /<code>view_[0-9a-z]{8}<\/code>/);
 });
 
 test('묶음: 결과 폴더 밖을 가리키는 보고서, 결과가 아닌 폴더, 없는 안, 모르는 옵션은 받지 않는다', async () => {

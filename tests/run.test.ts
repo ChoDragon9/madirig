@@ -22,7 +22,7 @@ test('눈 확인: 아무도 보지 않은 리그는 합격이 아니라 확인 �
   assert.equal(r.code, EXIT.REVIEW); assert.equal(r.report!.status, 'review'); assert.ok(r.report!.candidates.every(c => !c.pass && c.verdict === 'review'));
   assert.ok(r.report!.problems.some(p => p.code === 'EYE_CHECK_PENDING'));
   const q = JSON.parse(await readFile(join(r.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; answered: boolean }> };
-  assert.deepEqual(q.questions.filter(x => !x.answered).map(x => x.id).sort(), Object.keys(SEEN).sort());
+  assert.deepEqual(q.questions.filter(x => !x.answered).map(x => x.id.replace(/_[0-9a-z]{8}$/, '')).sort(), Object.keys(SEEN).sort());
   const md = await readFile(join(r.dir, 'REPORT.md'), 'utf8'); assert.match(md, /확인 필요/);
   // 합격한 안이 셋이 안 되는 까닭과 다음에 할 일이 결과에 적힌다.
   assert.equal(r.report!.shortage!.passing, 0); assert.match(md, /서로 다른 합격 안이 0개예요.*눈 확인/); assert.ok(r.report!.next.length > 0);

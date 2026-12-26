@@ -6,7 +6,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sha256File } from '../../src/io/image.js';
-import { lookAbout } from '../../src/cli/run.js';
+import { hairId, lookAbout, placeId, viewId } from '../../src/cli/run.js';
 import { gateLookId, limbsWhere } from '../../src/core/anatomy.js';
 
 /** 키는 '<표 번호>:<어디>', 값은 ok, problem, unsure. 어디는 파츠 이름이고, 두 발끝(나4)은 feet, 시트가 보는 쪽(나7)은 sheet다. */
@@ -67,9 +67,25 @@ export async function seeScale(dir: string, answers: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * 눈 확인의 짧은 이름(hair, view, place_<파츠>)을 이 그림을 본 답의 이름으로 바꾼다. 다른 이름은 그대로 둔다.
+ * run은 이 답을 본 그림과 조각 번호에 묶는다. 인형의 조각 번호는 시트마다 달라서 있을 만한 번호(1~24)를 모두 넣는다. 옮긴 자리(nudge)의 답은 넣지 않는다.
+ */
+export async function eyeNames(checks: Record<string, string>, sheet: string, refPath: string | null): Promise<Record<string, string>> {
+  const about = lookAbout([await sha256File(sheet)], refPath ? await sha256File(refPath) : ''), ids = Array.from({ length: 24 }, (_, i) => i + 1), out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(checks)) {
+    if (k === 'view') out[viewId(about)] = v;
+    else if (k === 'hair') { for (const a of ids) for (const b of ids) out[hairId(about, a, b)] = v; }
+    else if (/^place_/.test(k) && !/_[0-9a-z]{8}$/.test(k)) { // 이미 바꾼 이름은 그대로 둔다 (같은 답 파일을 여러 번 쓰는 테스트)
+      for (const a of ids) for (const b of ids) out[placeId(about, k.slice(6), a, b)] = v;
+    } else out[k] = v;
+  }
+  return out;
+}
+
 /** 답 파일을 dir에 쓰고 그 경로를 돌려준다. --answers로 넘긴다. more는 이름을 아는 질문(눈 확인)의 답이다. */
 export async function writeLookAnswers(dir: string, sheet: string, refPath: string | null, looks: Looks = LOOKS_OK, more: Record<string, string> = {}): Promise<string> {
   const file = join(dir, 'look-answers.json');
-  await writeFile(file, JSON.stringify({ checks: { ...(await lookNames(looks, sheet, refPath)), ...more } }));
+  await writeFile(file, JSON.stringify({ checks: { ...(await lookNames(looks, sheet, refPath)), ...(await eyeNames(more, sheet, refPath)) } }));
   return file;
 }
