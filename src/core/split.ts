@@ -20,6 +20,8 @@ export interface PartPiece {
   image: Raster;
   /** 잘라낸 상자 크기의 0/1 마스크. */
   mask: Uint8Array;
+  /** 투명 배경 시트에서 부드러운 가장자리(반투명)를 살린 그림. 내보내는 게임 그림에만 쓰고, 재기와 검수는 image를 쓴다. */
+  soft?: Raster;
   area: number;
   /** 무게중심 (시트 좌표). */
   cx: number;
@@ -241,10 +243,48 @@ export function splitSheet(sheet: Raster, opts: SplitOptions = {}): SplitResult 
       img.data[q * 4] = data[p * 4]; img.data[q * 4 + 1] = data[p * 4 + 1]; img.data[q * 4 + 2] = data[p * 4 + 2]; img.data[q * 4 + 3] = 255;
     }
     if (back) defringe(img, pm, inner, (xx, yy) => back.at(x + xx, y + yy));
-    return { id: idx + 1, box: { x, y, w, h }, image: img, mask: pm, area: c.area, cx: c.sx / c.area, cy: c.sy / c.area, received: { uniform: back?.uniform ?? null, gap: edgeGap({ name: '', box: { x, y, w, h }, mask: pm, area: c.area }, { w: W, h: H }) } };
+    const soft = back ? undefined : softEdges(img, data, label, c.id, { x, y }, W);
+    return { id: idx + 1, box: { x, y, w, h }, image: img, mask: pm, area: c.area, cx: c.sx / c.area, cy: c.sy / c.area, ...(soft ? { soft } : {}), received: { uniform: back?.uniform ?? null, gap: edgeGap({ name: '', box: { x, y, w, h }, mask: pm, area: c.area }, { w: W, h: H }) } };
   });
 
   return { mode: alphaMode ? 'alpha' : 'key', key, sheet: { w: W, h: H }, parts, dropped, warnings, ...(back ? { uniform: back.uniform } : {}) };
+}
+
+/** 반투명 가장자리가 조각에서 뻗는 거리 (px). 출처 없는 임시 값이고, 내보내는 그림에만 쓴다. */
+const SOFT_REACH = 3;
+
+/** image는 알파를 0과 255로만 자른다. 받은 알파를 되살리고, 조각에서 SOFT_REACH px 안의 옅은 점(알파 128 미만)도 담는다. 되살릴 것이 없으면 undefined. */
+function softEdges(img: Raster, sheet: Uint8ClampedArray, label: Int32Array, id: number, at: { x: number; y: number }, W: number): Raster | undefined {
+  const { w, h } = img, out = newRaster(w, h);
+  let near = new Uint8Array(w * h), changed = false;
+  for (let q = 0; q < w * h; q++) near[q] = img.data[q * 4 + 3] ? 1 : 0;
+  for (let step = 0; step < SOFT_REACH; step++) {
+    const next = near.slice();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const q = y * w + x, p = (at.y + y) * W + (at.x + x);
+      if (near[q] || label[p] || !sheet[p * 4 + 3]) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h && near[(y + dy) * w + x + dx]) next[q] = 1;
+    }
+    near = next;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const q = y * w + x, i = ((at.y + y) * W + (at.x + x)) * 4;
+    if (!near[q]) continue;
+    for (let c = 0; c < 4; c++) out.data[q * 4 + c] = sheet[i + c];
+    if (sheet[i + 3] !== img.data[q * 4 + 3]) changed = true;
+  }
+  return changed ? out : undefined;
+}
+
+/** soft가 지금의 파츠 그림에서 나온 것인지. 파츠 그림을 고치거나 바꿨으면 거짓이라, 옛 가장자리 그림을 쓰지 않는다. */
+export function softMatches(hard: Raster, soft: Raster): boolean {
+  if (hard.w !== soft.w || hard.h !== soft.h) return false;
+  for (let i = 0; i < hard.data.length; i += 4) {
+    const a = hard.data[i + 3];
+    if (a === 255) { if (soft.data[i + 3] < 128 || hard.data[i] !== soft.data[i] || hard.data[i + 1] !== soft.data[i + 1] || hard.data[i + 2] !== soft.data[i + 2]) return false; }
+    else if (a !== 0 || soft.data[i + 3] >= 128) return false;
+  }
+  return true;
 }
 
 /** 마스크 안쪽으로의 거리 (체스판 거리 근사, 최대 cap). */

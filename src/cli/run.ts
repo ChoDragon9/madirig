@@ -333,6 +333,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   // 입력이 바로 이 결과의 parts 폴더면 지우지 않는다 (다시 받은 파츠를 덮어쓴 뒤 다시 돌리는 경우).
   if (resolve(o.input) !== resolve(join(dir, 'parts'))) await rm(join(dir, 'parts'), { recursive: true, force: true });
   for (const p of split.parts) await writePng(join(dir, 'parts', `${labels.get(p.id)}.png`), p.image);
+  for (const p of split.parts) if (p.soft) await writePng(join(dir, 'parts', 'soft', `${labels.get(p.id)}.png`), p.soft);
   await writeWebp(join(dir, 'debug', 'numbered.webp'), numberedSheet(input.sheet, split, labels));
   // 손을 크게 보는 그림 (눈 확인용): 손 파츠와 기준 그림을 나란히.
   const handParts = names.parts.filter(p => p.role === 'hand' || hidden.some(h => h.id === p.id));

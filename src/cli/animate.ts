@@ -16,6 +16,7 @@ import { Fitter } from '../motion/fit.js';
 import { checkContext, checkMotions, openLines } from '../motion/check.js';
 import { judge, lineText, looksOf } from '../motion/look.js';
 import { packCharacter } from '../motion/pack.js';
+import { softMatches } from '../core/split.js';
 import { FACES, guessStyle, mergeMotions, motionsOf, STYLES } from '../motion/library.js';
 import { validateSetup } from '../motion/setup.js';
 import { Motion } from '../motion/format.js';
@@ -101,6 +102,13 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   const partsDir = dirname(resolve(dirname(found.rig), base.parts[0].image));
   for (const f of (await readdir(partsDir)).sort()) if (/\.(png|webp)$/i.test(f) && !images.has(basename(f, extname(f)))) images.set(basename(f, extname(f)), await readRaster(join(partsDir, f)));
 
+  // 투명 배경 시트에서 살려 둔 부드러운 가장자리. 게임에 넘기는 그림에만 쓰고, 재기와 검수는 images 그대로다.
+  const softOf = new Map<string, Raster>();
+  for (const [n, file] of [...base.parts.map(p => [p.name, resolve(dirname(found.rig), p.image)]), ...[...images.keys()].map(n => [n, join(partsDir, `${n}.png`)])]) {
+    const soft = softOf.has(n) ? null : await readRaster(join(dirname(file), 'soft', basename(file))).catch(() => null);
+    if (soft) softOf.set(n, soft);
+  }
+
   // 검수를 통과한 바로 그 그림인지. 손이나 팔을 바꿔 그려 놓고 검수를 건너뛰지 못하게, 하나라도 다르면 입히지 않는다.
   const seal = (meta.parts ?? null) as Record<string, string> | null, changed = seal ? [...new Set([...Object.keys(seal), ...base.parts.map(p => p.name)])].filter(n => !images.has(n) || rasterHash(images.get(n)!) !== seal[n]) : [];
   if (!seal || changed.length) {
@@ -144,13 +152,16 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   const main = setup.main ?? (x.rig.weapons?.length && !x.rig.weapons.some(w => w.hand === 'R') ? 'L' : 'R');
   const fits = motions.map(m => fitter.fit(m, { main })), clips: RigClip[] = fits.map(f => f.clip);
   const pk = packCharacter(name, x.rig, clips, images, o.height, `${name}.webp`), ch = new Character(pk.data);
+  // 그 뒤에 고치거나 새로 만든 그림에는 옛 가장자리를 쓰지 않는다. 놓는 자리는 pk와 같다.
+  const draw = new Map(images); for (const [n, soft] of softOf) if (images.has(n) && softMatches(images.get(n)!, soft)) draw.set(n, soft);
+  const soft = [...draw].some(([n, r]) => r !== images.get(n)) ? packCharacter(name, x.rig, clips, draw, o.height, `${name}.webp`).atlas : null;
 
   // 게임 폴더.
-  const game = join(dir, 'game'), atlas = await encodeWebp(pk.atlas, 90), bundle = await bundlePlayer(ver);
+  const game = join(dir, 'game'), plain = await encodeWebp(pk.atlas, 90), atlas = soft ? await encodeWebp(soft, 90) : plain, bundle = await bundlePlayer(ver);
   await mkdir(game, { recursive: true });
   await writeFile(join(game, `${name}.json`), JSON.stringify(pk.data)); await writeFile(join(game, `${name}.webp`), atlas);
   // 게임에 넘길 파일을 다시 읽어서 검사한다. 적는 동안 달라진 것도 잡게.
-  const shipped = { data: JSON.parse(await readFile(join(game, `${name}.json`), 'utf8')) as CharacterData, atlas: await decodeImage(await readFile(join(game, `${name}.webp`))), ...(setup.flip ? { flip: setup.flip } : {}) };
+  const shipped = { data: JSON.parse(await readFile(join(game, `${name}.json`), 'utf8')) as CharacterData, atlas: await decodeImage(soft ? plain : await readFile(join(game, `${name}.webp`))), ...(setup.flip ? { flip: setup.flip } : {}) };
   const cx = checkContext(x.rig, ch, solids, images, fitter.ground); if (setup.heightM) cx.heightM = setup.heightM;
   const set = checkMotions(cx, fits, shipped), reports = set.motions;
   log(`[animate] 동작 ${clips.length}개를 입히고 검사했어요 (${((Date.now() - t0) / 1000).toFixed(1)}초)`);

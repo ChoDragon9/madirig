@@ -8,7 +8,7 @@ import { cmdSplit } from '../src/cli/split.js';
 import { readRaster, writePng } from '../src/io/image.js';
 import { newRaster } from '../src/core/raster.js';
 import { quiet } from './helpers/rigged.js';
-import { splitSheet, estimateKey } from '../src/core/split.js';
+import { splitSheet, estimateKey, softMatches } from '../src/core/split.js';
 import { findSkinReference, measurePart, SKIN_MIN_REDNESS } from '../src/core/measure.js';
 import { nameParts, readParts, applyNameAnswers, BODY_NAMES, HAND_SLENDER } from '../src/core/naming.js';
 import { rgbToLab, deltaE } from '../src/core/color.js';
@@ -130,4 +130,27 @@ test('parts.json: 비스듬히 나란한 파츠는 상자로 다시 오리면 �
     }
     assert.ok(cropped.size > 1, '상자로 오리면 이웃이 섞이는 입력이어야 한다'); assert.equal(own.size, 1, p.image); assert.equal(area, p.area, '알파가 마스크와 같다');
   }
+});
+
+test('투명 배경의 반투명 가장자리는 내보내는 그림에만 살리고, 재는 그림은 그대로다', () => {
+  const sheet = newRaster(120, 120);
+  const put = (x: number, y: number, a: number): void => { sheet.data.set([200, 100, 50, a], (y * 120 + x) * 4); };
+  for (let y = 40; y < 80; y++) for (let x = 40; x < 80; x++) put(x, y, x === 40 ? 180 : 255);
+  for (let y = 40; y < 80; y++) put(80, y, 60);
+  const [p] = splitSheet(sheet).parts;
+  assert.ok(p.soft, '반투명 가장자리를 살린 그림이 있어야 해요');
+  assert.deepEqual([...new Set(p.image.data.filter((_, i) => i % 4 === 3))].sort((a, b) => a - b), [0, 255]);
+  const alpha = new Set(p.soft.data.filter((_, i) => i % 4 === 3));
+  assert.ok(alpha.has(180) && alpha.has(60));
+  assert.ok(softMatches(p.image, p.soft));
+  // 파츠 그림을 고치면 옛 가장자리 그림은 쓰지 않는다.
+  const edited = { ...p.image, data: p.image.data.slice() };
+  edited.data[(Math.floor(edited.h / 2) * edited.w + Math.floor(edited.w / 2)) * 4] ^= 255;
+  assert.ok(!softMatches(edited, p.soft));
+});
+
+test('가장자리가 또렷한 투명 시트에는 따로 만들 그림이 없다', () => {
+  const sheet = newRaster(120, 120);
+  for (let y = 40; y < 80; y++) for (let x = 40; x < 80; x++) sheet.data.set([200, 100, 50, 255], (y * 120 + x) * 4);
+  assert.equal(splitSheet(sheet).parts[0].soft, undefined);
 });
