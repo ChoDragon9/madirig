@@ -249,8 +249,8 @@ export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p 
   const base = { key: 'refplace', id: '나18', kind: 'fail' as const, grade: 'warn' as const, code: 'REF_PLACE_OFF', provisional: true as const }, L = SPOT_LIMITS.leg, A = SPOT_LIMITS.arm;
   const blind = (where: string, why: string): GlobalItem => ({ ...base, label: '기준 그림과 견준 자리', where, value: '재지 못함', pass: false, grade: 'ask', code: 'REF_PLACE_UNMEASURED', detail: `${why} candidates/1의 그림을 기준 그림과 나란히 놓고, 다리 길이와 옷 밑단의 자리, 어깨와 팔 길이가 같은지 보고 답해 주세요.` });
   if (!g) return [blind('다리와 옷', '기준 그림에서 몸통을 또렷이 찾지 못해서, 다리와 팔이 기준 그림과 같은 자리에 있는지 잴 수 없어요.')];
-  // 안마다 소수점 아래만 다른 값을 따로 묻지 않는다: 1% 단위로 같으면 같은 질문이다 (verdict.ts의 same).
-  const near = (v: number | undefined): string => (v === undefined ? '-' : String(Math.round(v * 100)));
+  // 같은 그림에서 같은 쪽으로 어긋난 것은 안마다 따로 묻지 않는다: 어긋난 쪽과, 크게(키의 10% 넘게) 어긋났는지만 같으면 같은 질문이다 (verdict.ts의 same).
+  const way = (what: string, v: number): string => `${what}${v < 0 ? '-' : '+'}${Math.abs(v) > 0.1 ? '크게' : ''}`;
   const out: GlobalItem[] = [], { leg, hem } = g;
   if (!leg) out.push(blind('다리와 옷', '기준 그림에서 다리를 또렷이 찾지 못해서, 다리와 옷이 기준 그림과 같은 자리에 있는지 잴 수 없어요.'));
   else {
@@ -267,7 +267,7 @@ export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p 
       say.push(`${ko(hem.by)} 그림의 옷 밑단이 기준 그림보다 키의 ${pct(rest)}만큼 ${rest > 0 ? '아래로 내려와 다리를 더 가려요' : '위에 있어 다리가 더 드러나요'}. 밑단을 약 ${Math.abs(px)}px ${rest > 0 ? '올려서' : '내려서'} 다시 받으세요`);
     } else if (offHem) say.push(`그래서 옷이 다리를 키의 ${pct(hem.v)}만큼 ${hem.v > 0 ? '더' : '덜'} 가려요`);
     out.push({
-      ...base, label: '다리와 옷 (기준 그림 대비)', where: '다리와 옷', same: `${near(leg.v)} ${near(hem?.v)}`, value: `다리 ${sign(leg.v)}, 옷 밑단 ${hem ? `${pct(hem.v)} ${hem.v >= 0 ? '낮음' : '높음'}` : '재지 못함'}`, pass: !offLeg && !offHem, limits: [L], share: Math.min(share(leg.v, L.value), hem ? share(hem.v, L.value) : 100), redraw,
+      ...base, label: '다리와 옷 (기준 그림 대비)', where: '다리와 옷', same: offLeg ? way('leg', leg.v) : offHem ? way('hem', hem!.v) : 'ok', value: `다리 ${sign(leg.v)}, 옷 밑단 ${hem ? `${pct(hem.v)} ${hem.v >= 0 ? '낮음' : '높음'}` : '재지 못함'}`, pass: !offLeg && !offHem, limits: [L], share: Math.min(share(leg.v, L.value), hem ? share(hem.v, L.value) : 100), redraw,
       detail: `키에 견준 차이이고, 임시 기준은 ${pct(L.value)} 이하예요.${say.length ? ` ${say.join('. ')}. 그림이 아니라 관절 자리가 틀린 것인지도 기준 그림과 나란히 놓고 봐 주세요.` : ''}${g.blur ? ' 옷과 다리의 색이 같아서 밑단의 자리는 재지 못했어요.' : ''}`,
     });
   }
@@ -275,7 +275,7 @@ export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p 
   const said = [...shOff.map(x => `${SIDE[x.side]} 어깨가 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '높아요' : '낮아요'}. 몸통 그림의 어깨(소매 구멍)가 기준 그림과 같은 높이인지 봐 주세요`), ...armOff.map(x => `${SIDE[x.side]} 팔이 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '짧아요' : '길어요'}. 어깨와 손목의 자리가 맞으면, 팔 그림을 지금의 약 ${x.times.toFixed(2)}배 길이로 다시 받으세요`)];
   const worst = Math.max(0, ...g.shoulders.map(x => Math.abs(x.v)), ...g.arms.filter(x => x.sure || armOff.includes(x)).map(x => Math.abs(x.v)));
   out.push({
-    ...base, ...(g.arms.length || g.shoulders.length ? { share: share(worst, A.value) } : { kind: 'info' as const, grade: 'info' as const }), label: '어깨와 팔 (기준 그림 대비)', where: '어깨와 팔', same: [...shOff, ...armOff].map(x => `${x.side}${near(x.v)}`).join(' '),
+    ...base, ...(g.arms.length || g.shoulders.length ? { share: share(worst, A.value) } : { kind: 'info' as const, grade: 'info' as const }), label: '어깨와 팔 (기준 그림 대비)', where: '어깨와 팔', same: [...shOff.map(x => way(`shoulder_${x.side}`, x.v)), ...armOff.map(x => way(`arm_${x.side}`, x.v))].join(' '),
     value: [...g.shoulders.map(x => `${SIDE[x.side]} 어깨 ${pct(x.v)} ${x.v < 0 ? '높음' : '낮음'}`), ...g.arms.map(x => `${SIDE[x.side]} 팔 ${sign(x.v)}`)].join(', ') || '재지 못함', pass: !said.length, limits: [A],
     redraw: armOff.map(x => ({ part: `arm_${x.side}`, what: 'length' as const, times: x.times })),
     detail: `키에 견준 차이이고, 임시 기준은 ${pct(A.value)} 이하예요.${said.length ? ` ${said.join('. ')}.` : ''}${missing.length ? ` ${missing.map(s => SIDE[s]).join('과 ')} 팔 길이는 기준 그림에서 손이나 팔이 가려지거나 굽어 있어 재지 못했어요.` : ''}`,

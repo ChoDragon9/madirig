@@ -43,9 +43,9 @@ test('나18: 기준 그림에서 몸통이나 다리를 찾지 못하면 합격�
   for (const g of [null, gaps({ leg: undefined, hem: undefined })]) { const gs = spotChecks(g); assert.equal(verdict(gs), 'review'); assert.equal(gs[0].code, 'REF_PLACE_UNMEASURED'); }
 });
 
-test('나18: 1% 단위로 같은 값은 같은 질문이라, 거의 같은 안마다 또 묻지 않는다', () => {
-  const same = (v: number): string | undefined => of(spotChecks(gaps({ leg: { v, side: 'R', lift: 40, times: 1.1 } })), '다리와 옷').same;
-  assert.equal(same(-0.051), same(-0.054)); assert.notEqual(same(-0.051), same(-0.071));
+test('나18: 같은 쪽으로 비슷하게 어긋난 안들은 한 번만 묻고, 다른 쪽이거나 훨씬 크게 어긋난 안은 따로 묻는다', () => {
+  const same = (v: number, h = 0): string | undefined => of(spotChecks(gaps({ leg: { v, side: 'R', lift: 40, times: 1.1 }, hem: { v: h, side: 'R', by: 'torso', px: 0 } })), '다리와 옷').same;
+  assert.equal(same(-0.035), same(-0.07, 0.05)); assert.notEqual(same(-0.05), same(0.05)); assert.notEqual(same(-0.05), same(-0.13)); assert.notEqual(same(0, 0.05), same(0, -0.05)); assert.notEqual(same(-0.05), same(0, 0.05));
 });
 
 /** 어깨와 고관절을 기준 그림의 자리에 둔 조립. move만큼 다리나 팔을 옮긴다. */
