@@ -24,7 +24,7 @@ try {
   // 타입 오류가 있어도 검수 도구는 만들어진다. 오류는 검수가 막음으로 알린다.
   spawnSync(process.execPath, [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', root], { stdio: 'ignore' });
   const { parseArgs, checkArgs, str } = await import('../dist/src/cli/args.js'), { review, summary, toMarkdown } = await import('../dist/tools/review.js');
-  const a = parseArgs(['review', ...process.argv.slice(2)]); checkArgs(a, ['coverage', 'ci']);
+  const a = parseArgs(['review', ...process.argv.slice(2)]); checkArgs(a, ['coverage', 'ci'], ['ci']);
   if (a.positional.length > 1) throw new Error('견줄 가지나 커밋은 하나만 주세요: npm run review -- main');
   const lcov = str(a.options.coverage), base = a.options.ci === true ? await ci() : a.positional[0] ?? 'main', r = await review(root, base, { lcov }), path = join(root, 'out', lcov ? 'review-coverage.md' : 'review.md');
   mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, toMarkdown(r, base, !!lcov));

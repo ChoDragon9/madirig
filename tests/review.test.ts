@@ -1,7 +1,9 @@
 // 검수 도구(npm run review, npm run compare). 검사마다 틀린 변경은 잡고 맞는 변경은 지나가는지, 임시 git 저장소를 만들어 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +11,7 @@ import sharp from 'sharp';
 import { compareRows, pictureDiff } from '../tools/compare.js';
 import { behaviour, korean, readLimits, readTests } from '../tools/code.js';
 import { instrument, lineHits } from '../tools/cover.js';
-import { ciBase, git } from '../tools/git.js';
+import { ciBase, exec, git } from '../tools/git.js';
 import { ranges, review, split, toMarkdown, type Finding, type Review } from '../tools/review.js';
 import { smoke, type SmokeRow } from '../src/cli/smoke.js';
 
@@ -306,4 +308,27 @@ test('앞뒤 비교: 뼈대가 달라진 캐릭터와 견주지 못한 캐릭터
   assert.deepEqual([r.code, r.rigs, r.checked], [2, [{ name: 'moved', files: ['candidates/1/rig.json'] }], 2]);
   const none = await compareRows([row('a', 'x', { status: 'no_reference' })], [row('b', 'x', { status: 'no_reference' })], out);
   assert.deepEqual([none.code, none.unchecked, none.checked], [2, ['x'], 0]);
+});
+
+/** 저장소에 examples/review.mjs와 만들어 둔 도구를 넣고, 사람이나 GitHub이 부르는 그대로 돌린다. */
+async function command(dir: string, args: string[], env: Record<string, string> = {}): Promise<{ code: number | null; out: string; err: string; md: string }> {
+  await mkdir(join(dir, 'examples'), { recursive: true }); await copyFile(join(ROOT, 'examples', 'review.mjs'), join(dir, 'examples', 'review.mjs'));
+  for (const d of ['src', 'tools']) await cp(join(ROOT, 'dist', d), join(dir, 'dist', d), { recursive: true });
+  const r = await exec(process.execPath, [join(dir, 'examples', 'review.mjs'), ...args], dir, { env: { ...process.env, ...env } });
+  return { ...r, md: await readFile(join(dir, 'out', 'review.md'), 'utf8').catch(() => '') };
+}
+
+test('검수 도구: GitHub이 부르는 --ci는 값 없이 돌아서, 가지는 main과, main은 마지막으로 통과한 커밋과 견준다', async () => {
+  const dir = await repo({ ...swap('src/core/grade.ts', '> 10', '> 20'), ...swap('tests/grade.test.ts', 'grade(0)', 'grade(15)') });
+  await git(dir, 'update-ref', 'refs/remotes/origin/main', 'main');
+  const branch = await command(dir, ['--ci'], { GITHUB_REF_NAME: 'work', GITHUB_BASE_REF: '' });
+  assert.equal(branch.code, 0, branch.err || branch.out); assert.match(branch.md, /^# 검수 결과: origin\/main와 견줌/);
+
+  const green = (await git(dir, 'rev-parse', 'main')).trim(), asked: string[] = [];
+  const api = createServer((q, a) => { asked.push(q.url ?? ''); a.end(JSON.stringify({ check_runs: [{ conclusion: q.url?.includes(green) ? 'success' : 'failure' }] })); });
+  await new Promise<void>(done => { api.listen(0, '127.0.0.1', done); });
+  try {
+    const main = await command(dir, ['--ci'], { GITHUB_REF_NAME: 'main', GITHUB_BASE_REF: '', GITHUB_REPOSITORY: 'a/b', GH_TOKEN: 'x', GITHUB_API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}` });
+    assert.equal(main.code, 0, main.err || main.out); assert.ok(main.md.startsWith(`# 검수 결과: ${green}와 견줌`)); assert.equal(asked.length, 1);
+  } finally { api.close(); }
 });
