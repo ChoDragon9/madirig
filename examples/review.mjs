@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), t0 = Date.now();
 /** 검수를 넣기 전의 main. main에서 통과한 커밋이 아직 없으면 여기부터 본다. */
 const START = '4ab4b30173c98c6857367a8c57b516c4ef25aaa6';
+/** GitHub에서 테스트를 돌리는 일마다의 한도: 8분. 작업 한도 20분 안에 두 번(고치기 전과 뒤)과 그림 견주기가 들어가게 정한 임시 값이다. */
+const CI_LIMIT = 480_000;
 async function ci() {
   const { ciBase } = await import('../dist/tools/git.js'), env = process.env;
   const passed = async sha => {
@@ -32,7 +34,7 @@ try {
   if (a.positional.length > 1) throw new Error('견줄 가지나 커밋은 하나만 주세요: npm run review -- main');
   const lcov = str(a.options.coverage), base = a.options.ci === true ? await ci() : a.positional[0] ?? 'main', drawn = a.options.ci === true || a.options.drawn === true
     ? () => compareDrawn(root, base, {}, m => process.stderr.write(`${m}\n`)) : undefined;
-  const r = await review(root, base, { lcov, drawn }), path = join(root, 'out', lcov ? 'review-coverage.md' : 'review.md');
+  const r = await review(root, base, { lcov, drawn, limit: a.options.ci === true ? CI_LIMIT : undefined }), path = join(root, 'out', lcov ? 'review-coverage.md' : 'review.md');
   mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, toMarkdown(r, base, !!lcov));
   process.stdout.write(`${summary(r, path, root, (Date.now() - t0) / 1000)}\n`);
   process.exitCode = r.code;

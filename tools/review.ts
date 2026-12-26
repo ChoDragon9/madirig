@@ -1,6 +1,7 @@
 // 검수에서 기계가 할 몫 (npm run review -- [base]). base와 갈라진 곳부터 HEAD까지의 차이만 본다.
 // 막음은 고쳐야 하는 것(종료 코드 2), 알림은 볼 것, "AI가 볼 것"은 기계가 가리지 못해 사람이나 비서가 읽을 것이다.
 import { appendFile, readFile, realpath, stat } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { DECIDES, behaviour, blocks, comments, parse, readAsserts, readLimits, readTests, runnable, type Limit, type TestBlock } from './code.js';
 import { changed, changes, type Compared } from './compare.js';
@@ -20,7 +21,7 @@ export interface Seen { said: Said[]; limits: NewLimit[]; judges: Judge[]; expec
 export interface Part extends Partial<Seen> { block?: Finding[]; note?: Finding[]; proof?: Proof[] }
 export interface Proof { file: string; name: string; before: 'fails' | 'passes' | 'cannot_load' | 'not_run'; why?: string }
 export interface Review extends Seen { diff: Diff; block: Finding[]; note: Finding[]; proof: Proof[]; drawn?: Compared | 'same_code'; seconds: Record<string, number>; code: number }
-interface Cx { root: string; diff: Diff; head: (path: string) => Promise<string>; base: (path: string) => Promise<string | null> }
+interface Cx { root: string; diff: Diff; /** 테스트를 돌리는 일마다의 한도 (밀리초). */ limit: number; head: (path: string) => Promise<string>; base: (path: string) => Promise<string | null> }
 
 const CODE = /^(src|bin|examples|tools)\/.*\.(ts|mjs|js)$/, TEST = /^tests\/.*\.ts$/;
 /** 실행기(examples/test.mjs)가 돌리는 파일. */
@@ -65,6 +66,19 @@ async function knip(root: string, cwd: string): Promise<Map<string, Finding>> {
   return got;
 }
 
+/** 고른 테스트를 파일마다 따로, 코어 수만큼 동시에 돌린다. 한도를 넘기면 그때까지 끝난 파일의 결과만 쓴다 (한 파일이 오래 걸려도 나머지의 결과를 잃지 않는다). */
+async function runTests(dir: string, runs: Array<{ file: string; tests: TestBlock[] }>, limit: number, args: string[], env: NodeJS.ProcessEnv): Promise<Array<{ file: string; code: number | null; out: string; err: string }>> {
+  const until = Date.now() + limit, left = [...runs], got: Array<{ file: string; code: number | null; out: string; err: string }> = [];
+  await Promise.all(Array.from({ length: Math.min(availableParallelism(), runs.length) }, async () => {
+    for (let r = left.shift(); r; r = left.shift()) {
+      const rest = until - Date.now();
+      got.push({ file: r.file, ...(rest > 0 ? await exec(process.execPath, ['--test', ...args, ...r.tests.map(t => `--test-name-pattern=/^${t.name}$/`), join(dir, 'dist', r.file.replace(/\.ts$/, '.js'))], dir, { timeout: rest, env }) : { code: null, out: '', err: '' }) });
+    }
+  }));
+  return got;
+}
+const minutes = (cx: Cx): number => Math.round(cx.limit / 6e3) / 10;
+
 const NEW_NAME = '고치기 전에는 없던 이름';
 /** 새로 쓰거나 고친 테스트를 고치기 전 코드에서 돌린다. 하나도 떨어지지 않으면 그 테스트들은 고침을 증명하지 못한다. */
 async function prove(cx: Cx, dir: string, picked: Array<{ file: string; tests: TestBlock[] }>): Promise<Proof[]> {
@@ -82,10 +96,9 @@ async function prove(cx: Cx, dir: string, picked: Array<{ file: string; tests: T
   }
   const reporter = 'data:text/javascript,' + encodeURIComponent('export default async function*(s){for await(const e of s)if(e.type==="test:pass"||e.type==="test:fail")yield JSON.stringify({ok:e.type==="test:pass",name:e.data.name,file:e.data.file,nesting:e.data.nesting,why:String(e.data.details?.error?.cause?.message??e.data.details?.error?.message??"").split("\\n")[0]})+"\\n"}');
   const js = (f: string): string => join(dir, 'dist', f.replace(/\.ts$/, '.js')), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  // 4분: 검수 전체를 5분 안에 마치려는 임시 한도. 넘긴 테스트는 막지 않고 돌리지 못했다고 적는다.
-  const r = await exec(process.execPath, ['--test', `--test-reporter=${reporter}`, '--test-reporter-destination=stdout', ...named.flatMap(p => p.tests.map(t => `--test-name-pattern=/^${t.name}$/`)), ...named.map(p => js(p.file))], dir, { timeout: 240_000, env });
-  const rows = r.out.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l) as { ok: boolean; name: string; file?: string; nesting: number; why: string });
-  if (!rows.length && r.code !== null) throw new Error(`고치기 전 코드에서 테스트를 돌리지 못했어요: ${r.err.slice(-500) || built.out.slice(-500)}`);
+  const ran = await runTests(dir, named, cx.limit, [`--test-reporter=${reporter}`, '--test-reporter-destination=stdout'], env);
+  const rows = ran.flatMap(r => r.out.split('\n')).filter(l => l.startsWith('{') && l.endsWith('}')).map(l => JSON.parse(l) as { ok: boolean; name: string; file?: string; nesting: number; why: string });
+  if (!rows.length && ran.every(r => r.code !== null)) throw new Error(`고치기 전 코드에서 테스트를 돌리지 못했어요: ${ran.map(r => r.err).join('').slice(-500) || built.out.slice(-500)}`);
   return [...unnamed, ...named.flatMap(p => p.tests.map((t): Proof => {
     const is = (name: string | null, got: string): boolean => new RegExp(`^${name}$`).test(got);
     const own = rows.filter(x => x.nesting === 0 && x.file === js(p.file)), hit = own.filter(x => is(t.name, x.name)), broken = own.find(x => !x.ok && !p.tests.some(q => is(q.name, x.name)));
@@ -103,11 +116,9 @@ async function reach(cx: Cx, changed: string[], picked: Array<{ file: string; te
   return withWorktree(cx.root, cx.diff.head, async dir => {
     await tool(cx.root, 'typescript/bin/tsc', ['-p', dir], dir); // 타입 오류는 types가 알린다
     const cover = startCover(dir), { NODE_TEST_CONTEXT: _, ...env } = { ...process.env, ...cover.env } as NodeJS.ProcessEnv;
-    // 4분: 위와 같은 임시 한도.
-    const r = await exec(process.execPath, ['--test', '--test-reporter=tap', ...runs.flatMap(p => p.tests.map(t => `--test-name-pattern=/^${t.name}$/`)), ...runs.map(p => join(dir, 'dist', p.file.replace(/\.ts$/, '.js')))], dir, { timeout: 240_000, env });
-    const hits = readLcov(cover.finish(true)), check = '증명하는 테스트가 지나가지 않는 변경';
-    if (r.code === null) return { note: [{ check, where: 'tests/', text: '4분 안에 다 돌지 못해, 새 테스트가 바뀐 곳을 지나가는지 재지 못했어요.' }] };
-    const note: Finding[] = [], block = [...r.out.matchAll(/^not ok \d+ - (.+)$/gm)].map(m => ({ check: '고친 뒤에도 떨어지는 테스트', where: 'tests/', text: `"${m[1]}"이 고친 코드에서 떨어져요.` }));
+    const ran = await runTests(dir, runs, cx.limit, ['--test-reporter=tap'], env), hits = readLcov(cover.finish(true)), check = '증명하는 테스트가 지나가지 않는 변경';
+    if (ran.some(r => r.code === null)) return { note: [{ check, where: 'tests/', text: `${minutes(cx)}분 안에 다 돌지 못해, 새 테스트가 바뀐 곳을 지나가는지 재지 못했어요.` }] };
+    const note: Finding[] = [], block = ran.flatMap(r => [...r.out.matchAll(/^not ok \d+ - (.+)$/gm)].map(m => ({ r, m }))).map(({ r, m }) => ({ check: '고친 뒤에도 떨어지는 테스트', where: r.file, text: `"${m[1]}"이 고친 코드에서 떨어져요.` }));
     for (const f of cx.diff.files.filter(x => !x.gone && mine.includes(x.path))) {
       const text = await cx.head(f.path), code = runnable(text), hit = hits.get(f.path);
       const lost = blocks(text).filter(b => { const lines = [...f.added.keys()].filter(l => l >= b.start && l <= b.end && code.has(l)); return lines.length && !lines.some(l => hit?.get(l)); });
@@ -120,15 +131,19 @@ async function reach(cx: Cx, changed: string[], picked: Array<{ file: string; te
 /** 고치기 전 코드가 필요한 두 검사와, 증명한 테스트가 바뀐 곳을 지나가는지. 작업 폴더 하나를 차례로 쓴다. */
 export async function against(cx: Cx): Promise<Part> {
   const changed = await codeChanged(cx), picked: Array<{ file: string; tests: TestBlock[] }> = [];
-  for (const f of live(cx, /^tests\/.*\.test\.ts$/)) { const tests = readTests(await cx.head(f.path)).tests.filter(t => has(f, t.start, t.end)); if (tests.length) picked.push({ file: f.path, tests }); }
+  // 다른 파일로 옮기기만 한 테스트는 새 테스트가 아니다.
+  const cut = (text: string, t: TestBlock): string => text.split('\n').slice(t.start - 1, t.end).join('\n').trim(), was = new Set<string>();
+  for (const f of cx.diff.files.filter(x => !x.isNew && RUNS.test(x.from))) { const text = await cx.base(f.from) ?? ''; for (const t of readTests(text).tests) was.add(cut(text, t)); }
+  for (const f of live(cx, RUNS)) { const text = await cx.head(f.path), tests = readTests(text).tests.filter(t => has(f, t.start, t.end) && !was.has(cut(text, t))); if (tests.length) picked.push({ file: f.path, tests }); }
   const now = knip(cx.root, cx.root); now.catch(() => {}); // 아래에서 기다린다
   const old = await withWorktree(cx.root, cx.diff.base, async dir => {
     const before = await knip(cx.root, dir), note = [...await now].filter(([k]) => !before.has(k)).map(([, v]) => v);
     const proof = changed.length ? await prove(cx, dir, picked) : [], block: Finding[] = [], check = '고침을 증명하는 테스트';
     const lost = proof.filter(p => p.before === 'not_run');
-    for (const p of lost) note.push({ check: '돌리지 못한 테스트', where: p.file, text: `"${p.name}": ${p.why}` });
+    // 까닭이 같은 것은 파일마다 한 줄로 모은다. 이름은 아래 표에 모두 있다.
+    for (const k of new Set(lost.map(p => `${p.file}\0${p.why}`))) { const all = lost.filter(p => `${p.file}\0${p.why}` === k); note.push({ check: '돌리지 못한 테스트', where: all[0].file, text: `"${all[0].name}"${all.length > 1 ? ` 등 ${all.length}개` : ''}: ${all[0].why}` }); }
     // 돌지 못한 테스트는 증명으로 치지 않는다.
-    if (changed.length && await testsChanged(cx) && !proof.some(p => p.before === 'fails' || p.before === 'cannot_load')) block.push({ check, where: 'tests/', text: lost.length ? `돌리지 못해 증명이 안 돼요: ${lost.length}개를 고치기 전 코드에서 돌리지 못했고, 떨어진 테스트는 없어요. 4분 안에 끝나고 이름을 글자로 적은 테스트로 고침을 확인하세요.` : proof.length ? `새로 쓰거나 고친 테스트 ${proof.length}개가 고치기 전 코드에서도 모두 통과해요. 고치기 전에 떨어지는 테스트를 하나는 넣으세요 (동작을 안 바꾸는 정리라면 커밋 글에 적고 사람이 넘기세요).` : '바뀐 줄에 걸친 test()가 하나도 없어요. 이 고침을 확인하는 테스트를 넣으세요.' });
+    if (changed.length && await testsChanged(cx) && !proof.some(p => p.before === 'fails' || p.before === 'cannot_load')) block.push({ check, where: 'tests/', text: lost.length ? `돌리지 못해 증명이 안 돼요: ${lost.length}개를 고치기 전 코드에서 돌리지 못했고, 떨어진 테스트는 없어요. ${minutes(cx)}분 안에 끝나고 이름을 글자로 적은 테스트로 고침을 확인하세요.` : proof.length ? `새로 쓰거나 고친 테스트 ${proof.length}개가 고치기 전 코드에서도 모두 통과해요. 고치기 전에 떨어지는 테스트를 하나는 넣으세요 (동작을 안 바꾸는 정리라면 커밋 글에 적고 사람이 넘기세요).` : '바뀐 줄에 걸친 test()가 하나도 없어요. 이 고침을 확인하는 테스트를 넣으세요.' });
     return { block, note, proof };
   }), after = await reach(cx, changed, picked, old.proof);
   return { ...old, block: [...old.block, ...after.block ?? []], note: [...old.note, ...after.note ?? []] };
@@ -241,8 +256,10 @@ export async function judges(cx: Cx): Promise<Part> {
 /** 확인이 줄거나 없는 테스트를 알리고, 기대값을 고친 테스트를 AI가 볼 것에 넣는다. */
 export async function asserts(cx: Cx): Promise<Part> {
   const note: Finding[] = [], expects: Seen['expects'] = [];
+  // 테스트가 다른 파일로 옮겨졌어도 같은 이름이면 견준다.
+  const old = new Map<string, ReturnType<typeof readAsserts>[number]>();
+  for (const f of cx.diff.files.filter(x => !x.isNew && RUNS.test(x.from))) for (const t of readAsserts(await cx.base(f.from) ?? '')) old.set(t.label, t);
   for (const f of live(cx, RUNS)) {
-    const old = new Map((f.isNew ? [] : readAsserts(await cx.base(f.from) ?? '')).map(t => [t.label, t]));
     for (const t of readAsserts(await cx.head(f.path))) {
       if (!has(f, t.start, t.end)) continue;
       const was = old.get(t.label), where = `${f.path}:${t.start}`;
@@ -351,14 +368,15 @@ export function ranges(lines: number[]): string {
 const CHECKS: Record<string, (cx: Cx) => Promise<Part>> = { types, lint, against, untested, skipped, asserts, personal, limits, judges, messages, documented };
 
 /** drawn은 기계가 그린 그림으로 앞뒤를 견주는 일 (compare.ts). 판정에 드는 코드가 바뀌었을 때만, 나머지 검사가 끝난 뒤에 돌린다 (함께 돌리면 서로 느려져 시간 한도에 걸린다).
- * lcov를 주면 지나가지 않은 줄만 본다 (전체 테스트는 나머지 검사와 검수를 마친 뒤 한 번만 돌린다). only는 볼 검사의 이름들. */
-export async function review(at_: string, base: string, more: { lcov?: string; only?: string[]; drawn?: () => Promise<Compared> } = {}): Promise<Review> {
+ * limit은 테스트를 돌리는 일마다의 한도(밀리초). lcov를 주면 지나가지 않은 줄만 본다 (전체 테스트는 나머지 검사와 검수를 마친 뒤 한 번만 돌린다). only는 볼 검사의 이름들. */
+export async function review(at_: string, base: string, more: { lcov?: string; only?: string[]; drawn?: () => Promise<Compared>; limit?: number } = {}): Promise<Review> {
   const root = await realpath(at_);
   if ((await git(root, 'status', '--porcelain', '--untracked-files=no')).trim()) throw new Error('커밋하지 않은 변경이 있어요. 커밋한 것만 검수하니, 먼저 커밋하세요.');
   const diff = await readDiff(root, base), seen = new Map<string, Promise<string | null>>();
   if (!diff.files.length) throw new Error(`${base}와 견줄 차이가 없어요. 고친 것을 가지에 커밋했는지, 견줄 곳이 맞는지 보세요.`);
   const at = (rev: string, path: string): Promise<string | null> => { const k = `${rev}:${path}`; if (!seen.has(k)) seen.set(k, fileAt(root, rev, path)); return seen.get(k)!; };
-  const cx: Cx = { root, diff, base: p => at(diff.base, p), head: async p => await at(diff.head, p) ?? '' };
+  // 4분: 검수 전체를 5분쯤에 마치려는 임시 한도. 넘긴 테스트는 돌리지 못했다고 적고 증명으로 치지 않는다.
+  const cx: Cx = { root, diff, limit: more.limit ?? 240_000, base: p => at(diff.base, p), head: async p => await at(diff.head, p) ?? '' };
 const res: Review = { diff, block: [], note: [], proof: [], said: [], limits: [], judges: [], expects: [], asks: [], seconds: {}, code: 0 }, { lcov, only, drawn } = more;
   const checks = Object.entries(lcov ? { coverage: (c: Cx) => uncovered(c, lcov) } : CHECKS).filter(([n]) => !only || only.includes(n));
   const parts = await Promise.all(checks.map(async ([name, check]): Promise<Part> => {

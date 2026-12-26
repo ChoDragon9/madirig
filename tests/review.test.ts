@@ -433,3 +433,12 @@ test('앞뒤 비교: --drawn은 기계가 그린 그림을 두 코드에 똑같�
   const moved = await command(main, ['--drawn', '--base', 'main'], {}, 'compare'); assert.equal(moved.code, 2, moved.err); assert.match(moved.out, /달라진 캐릭터 6[\s\S]*- props: 판정 pass \d+ → review \d+/);
   assert.equal((await command(main, [], {}, 'compare')).code, 1, '폴더도 --drawn도 없으면 돌리지 못한 것이다');
 });
+
+test('고친 내용: 다른 파일로 옮기기만 한 테스트는 새 테스트로 치지 않고, 오래 걸리는 테스트가 있어도 끝난 테스트의 결과는 쓴다', async () => {
+  const fix = swap('src/core/grade.ts', '> 10', '> 20'), old = base('tests/grade.test.ts'), cut = old.indexOf("test('0점"), start = old.slice(0, old.indexOf("test('큰"));
+  const moved = await run(['against', 'asserts'], { ...fix, 'tests/grade.test.ts': old.slice(0, cut), 'tests/zero.test.ts': `${start}${old.slice(cut)}` });
+  assert.deepEqual([moved.proof, moved.code], [[], 2]); assert.match(said(moved.block)[0], /test\(\)가 하나도 없어요/); assert.deepEqual(moved.note.filter(n => n.check.startsWith('확인')), []);
+  const slow = "import { test } from 'node:test';\ntest('느린 것', async () => { await new Promise(done => { setTimeout(done, 60_000); }); });\n";
+  const r = await review(await repo({ ...fix, ...swap('tests/grade.test.ts', 'grade(0)', 'grade(15)'), 'tests/slow.test.ts': slow }), 'main', { only: ['against'], limit: 6000 });
+  assert.deepEqual(Object.fromEntries(r.proof.map(p => [p.name, p.before])), { '0점은 떨어진다': 'fails', '느린 것': 'not_run' }); assert.equal(r.code, 0, said(r.block).join());
+});
