@@ -134,7 +134,7 @@ async function noteResize(path: string, resize: Record<string, Resize>): Promise
 /** 앞선 실행에서 가져온 크기 요청(resize) 가운데, 이제 크기가 맞거나 괜찮다고 답한 파츠의 것을 지운다. */
 export async function keepResize(path: string, rig: SolvedRig): Promise<void> {
   const meta = JSON.parse(await readFile(path, 'utf8')) as { parts: Array<{ name: string; resize?: Resize }> }, left = [...rig.judged.errors, ...rig.judged.rejected, ...rig.judged.open];
-  const still = new Set(rig.global.filter(g => !g.pass && left.some(l => l.id === g.id && l.where === g.where)).flatMap(g => (g.redraw ?? []).map(r => r.part))), old = meta.parts.filter(p => p.resize && !still.has(p.name));
+  const still = new Set(rig.global.filter(g => !g.pass && left.some(l => l.id === g.id && l.where === g.where)).flatMap(g => (g.redraw ?? []).map(r => `${r.part} ${r.what}`))), old = meta.parts.filter(p => p.resize && !still.has(`${p.name} ${p.resize.what}`));
   if (!old.length) return;
   for (const p of old) delete p.resize;
   await writeFile(path, JSON.stringify(meta, null, 1));

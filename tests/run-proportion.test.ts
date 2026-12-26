@@ -43,8 +43,10 @@ test('나16 손 크기: 시트와 기준 그림의 손이 함께 큰 캐릭터�
   const back = await loadInput(parts), hand = back.split.parts.find(p => back.nameHints[String(p.id)] === 'hand_R')!;
   for (const [now, old] of [[hand.box.w, was.box.w], [hand.box.h, was.box.h]]) assert.ok(Math.abs((now - 12) - (old - 12) * k) <= 4, `${old} → ${now} (${k}배)`);
   // 앞쪽 손만 먼저 받아 돌려도, 아직 받지 않은 뒤쪽 손의 크기 요청은 남는다. 바꾼 손의 요청은 끝난 것이라 남지 않는다.
-  await runFolder(parts, bad.refPath!, bad.dir);
-  assert.equal((await listed()).resize, undefined); assert.equal((await listed('hand_L')).resize?.what, 'size');
+  // 질문에 답해 가며 여러 번 돌려도 남는다. 그 뒤에 받은 손도 고친 크기로 들어간다.
+  for (let i = 0; i < 2; i++) { await runFolder(parts, bad.refPath!, bad.dir); assert.equal((await listed()).resize, undefined); assert.equal((await listed('hand_L')).resize?.what, 'size', `${i + 1}번째`); }
+  const left = await listed('hand_L'), f2 = join(parts, 'hand_L.png'), img2 = await readRaster(f2), sheet2 = newRaster(img2.w + 80, img2.h + 80, [255, 0, 255, 255]); blit(sheet2, img2, 40, 40); await writePng(f2, sheet2);
+  const late = await loadInput(parts), l2 = late.split.parts.find(p => late.nameHints[String(p.id)] === 'hand_L')!; assert.ok(Math.abs((l2.box.h - 12) - (left.box.h - 12) * left.resize!.times) <= 4, `${left.box.h} → ${l2.box.h}`);
 
   // 일부러 크게 그린 캐릭터면 답하고 합격한다. 점수는 그대로 낮다.
   const ok = await runSeen(big, {}, ref, undefined, said('ok'), SIZE_OPEN);

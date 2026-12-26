@@ -155,7 +155,7 @@ async function loadFolder(dir: string): Promise<LoadedInput> {
       if (r.data[s + 3] >= 128) mask[yy * w + xx] = 1;
     }
     const id = parts.length + 1;
-    parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0, ...(received ? { received } : {}), ...(resize ? { resize } : {}) });
+    parts.push({ id, box: { x, y, w, h }, image: img, mask, area, cx: x + pad + sx / area - x0, cy: y + pad + sy / area - y0, ...(received ? { received } : {}), ...(resize ? { resize: { ...resize, hash: rasterHash(img) } } : {}) }); // 여백을 다시 잡으면 지문이 달라진다. 다시 적히는 그림의 지문으로 바꿔야 다음에 또 돌려도 요청이 남는다.
     nameHints[String(id)] = basename(f, extname(f));
     read[String(id)] = { path: join(dir, f), hash: asRead };
     placed.push({ img, x, y });
