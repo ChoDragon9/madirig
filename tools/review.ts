@@ -369,7 +369,7 @@ const res: Review = { diff, block: [], note: [], proof: [], said: [], limits: []
   for (const p of parts) { res.block.push(...p.block ?? []); res.note.push(...p.note ?? []); res.proof.push(...p.proof ?? []); res.said.push(...p.said ?? []); res.limits.push(...p.limits ?? []); res.judges.push(...p.judges ?? []); res.expects.push(...p.expects ?? []); }
   res.asks = (await git(root, 'log', '--no-merges', '--format=%s', `${diff.base}..${diff.head}`)).split('\n').filter(Boolean);
   if (drawn && !lcov) {
-    const t0 = Date.now(), moves = (await codeFiles(cx, /^(src|bin)\//)).length || diff.files.some(f => /^(models\/|package-lock\.json$)/.test(f.path));
+    const t0 = Date.now(), moves = (await codeFiles(cx, /^(src|bin)\//)).length || diff.files.some(f => /^((models|native)\/|package-lock\.json$)/.test(f.path));
     try { res.drawn = moves ? await drawn() : 'same_code'; } catch (e) { res.block.push({ check: '돌리지 못한 검사', where: 'drawn', text: (e as Error).message }); }
     if (typeof res.drawn === 'object') for (const n of res.drawn.crashed) res.block.push({ check: '멎은 캐릭터', where: n, text: '기계가 그린 이 그림에서 도구가 결과를 내지 못했어요. npm run compare -- --drawn으로 다시 볼 수 있어요.' });
     res.seconds.drawn = Math.round((Date.now() - t0) / 100) / 10;
