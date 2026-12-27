@@ -180,7 +180,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
     tool: 'madirig', version: ver, name, style, main, guessed: x.guessed, rig: { file: found.rig, candidate: meta.candidate as number | undefined, score: meta.score as number | undefined, pass: rigVerdict === 'pass', verdict: rigVerdict },
     notes: x.notes, weapons: x.rig.weapons ?? [], springs: (x.rig.springs ?? []).map(s => s.name), faces: x.rig.faces ?? [],
     files: { character: `game/${name}.json`, image: `game/${name}.webp`, player: 'game/madirig-player.mjs', script: 'game/madirig-player.js', demo: 'demo.html', setup: 'setup.json' },
-    size: { atlas: pk.data.imageSize, json: JSON.stringify(pk.data).length, image: atlas.length, player: bundle.esm.length }, clips, motions: reports, whole: set.whole, verdict: judged.verdict, looks: judged.open, problems: judged.problems,
+    size: { atlas: pk.data.imageSize, json: JSON.stringify(pk.data).length, image: atlas.length, player: bundle.esm.length }, clips, motions: reports, whole: set.whole, motionScore: set.score, verdict: judged.verdict, looks: judged.open, problems: judged.problems,
   };
   await writeFile(join(dir, 'motion-report.json'), JSON.stringify({ ...summary, clips: clips.map(c => ({ name: c.name, title: c.title, seconds: c.frames / c.fps, loop: c.loop, events: c.events ?? [], speed: c.speed, travel: c.travel })) }, null, 1));
   await writeFile(join(dir, 'MOTION.md'), motionReport(summary));
@@ -189,6 +189,7 @@ export async function cmdAnimate(o: AnimateOptions): Promise<number> {
   const allowed = reports.flatMap(r => r.checks.filter(c => c.allowed !== undefined).map(c => ({ motion: r.name, check: `${c.id} ${c.label}`, why: c.allowed })));
   out({
     status, out: dir, character: join(game, `${name}.json`), demo: join(dir, 'demo.html'), style, guessed: x.guessed, motions: clips.map(c => c.name),
+    motion_score: set.score, motion_scores: reports.map(r => ({ motion: r.name, score: r.score, unmeasured: r.unmeasured, deductions: r.deductions })),
     failed: [...failed.map(r => ({ motion: r.name, checks: openLines(r.checks).filter(c => c.grade === 'error').map(lineText) })), ...(badWhole.length ? [{ motion: null, checks: badWhole.map(lineText) }] : []), ...judged.problems.map(l => ({ motion: l.motion, checks: [`그림을 보고 문제가 있다고 답함: ${l.title}`] }))],
     look: judged.open.map(l => ({ id: l.id, motion: l.motion, checks: l.lines })), ...(judged.open.length ? { answer_template: join(dir, 'answers.template.json'), how: 'overlaps.webp, strips.webp, motions.webp를 보고 checks의 값을 ok, problem, unsure 중 하나로 고친 뒤 --answers로 넘겨 다시 실행하세요.' } : {}), allowed,
     rig: { score: summary.rig.score ?? null, pass: summary.rig.pass, verdict: rigVerdict, ...(faults.length ? { faults: faults.map(l => ({ id: l.id, label: l.label, where: l.where ?? '', text: l.text })) } : {}) }, notes: x.notes.map(n => n.message), show: shown, report: join(dir, 'MOTION.md'), setup: join(dir, 'setup.json'),

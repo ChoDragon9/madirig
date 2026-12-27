@@ -78,10 +78,11 @@ test('사전 검수: 모델이 두 손을 모두 왼손으로 판정하면 답 �
   assert.equal(bad[0].code, 'HAND_WRONG_SIDE');
 });
 
-test('사전 검수: 모델이 두 손을 서로 반대로 판정하면 바꿔 붙인다', () => {
+test('사전 검수: 두 손이 서로 반대면 이름 맞바꿈으로 통과시키지 않고 불합격이다', () => {
   const g = anatomyGate([hand('hand_R', 9, model('left')), hand('hand_L', 8, model('right'))], [], [], undefined);
-  assert.equal(g.handsSwapped, true);
-  assert.equal(g.verdict, 'pass');
+  assert.equal(g.handsSwapped, false);
+  assert.equal(g.verdict, 'fail');
+  assert.equal(g.items.filter(i => i.code === 'HAND_WRONG_SIDE').length, 2);
 });
 
 test('사전 검수: 모델과 눈 확인 답이 다르면 멈추고, 사용자가 확인해 준 쪽이 있으면 그쪽을 따른다', () => {

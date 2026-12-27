@@ -1,4 +1,5 @@
 // 답 파일 테스트들(tests/answers*.test.ts)이 같이 쓰는 것.
+import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +65,8 @@ export const hashIn = async (parts: string, n: string): Promise<string> => raste
 /** 리깅하지 않고 멈추는 길까지 보는 실행: 보고서가 없어도 된다. */
 export async function raw(input: string, ref: string, a: Answers, out: string, humanHands?: Record<string, 'right' | 'left'>): Promise<{ code: number; template: Answers }> {
   const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json'); await writeFile(answers, JSON.stringify(a));
-  const code = await quiet(() => cmdRun({ input, ref, out, answers, humanHands, noAsk: true, noPreview: true, noVision: true, maxRefine: 10 }));
+  // --human-hand를 주는 시험은 사용자 확인 기록도 같이 준 것으로 친다 (기록 게이트 자체는 setup 시험에서 본다).
+  const humanConfirm = humanHands ? { by: 'user' as const, at: '2026-12-27T11:00:00+09:00', input_sha256: createHash('sha256').update(await readFile((await loadInput(input)).hashPath)).digest('hex'), hands: humanHands } : undefined;
+  const code = await quiet(() => cmdRun({ input, ref, out, answers, humanHands, humanConfirm, noAsk: true, noPreview: true, noVision: true, maxRefine: 10 }));
   return { code, template: await json<Answers>(join(out, 'answers.template.json')) };
 }

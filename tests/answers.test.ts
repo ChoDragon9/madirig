@@ -84,16 +84,15 @@ test('답의 글자: 고를 수 없는 말(problem, 빈칸)을 앞뒤 머리, �
   }
 });
 
-test('손 확인과 파츠 폴더: 확인대로 두 파일 이름을 바로잡은 뒤 같은 --human-hand를 또 주면, 도로 뒤바꾸지 않고 멈춘다', async () => {
+test('손 확인과 파츠 폴더: 두 손이 반대여도 파일 이름을 맞바꾸지 않고, 앞 확인과 다른 --human-hand는 멈춘다', async () => {
   const ok = await seen(), { parts, out } = await reused();
   const odd = await readRaster(join(parts, 'hand_R.png')); odd.data.set([200, 0, 0, 255], (Math.floor(odd.h / 2) * odd.w + Math.floor(odd.w / 2)) * 4); await writePng(join(parts, 'hand_R.png'), odd);
   const L = await hashIn(parts, 'hand_L'), R = await hashIn(parts, 'hand_R'), hands = async (): Promise<string[]> => [await hashIn(parts, 'hand_L'), await hashIn(parts, 'hand_R')];
   const ids = async (): Promise<string[]> => { const i = await loadInput(parts); return ['hand_L', 'hand_R'].map(n => Object.entries(i.nameHints).find(([, v]) => v === n)![0]); };
   const [a, b] = await ids();
-  await raw(parts, ok.refPath!, {}, out, { [a]: 'right', [b]: 'left' }); assert.deepEqual(await hands(), [R, L]);
-  await assert.rejects(raw(parts, ok.refPath!, {}, out, { [a]: 'right', [b]: 'left' }), new RegExp(`--human-hand ${a}=left,${b}=right`));
-  assert.deepEqual(await hands(), [R, L]);
-  await raw(parts, ok.refPath!, {}, out, { [a]: 'left', [b]: 'right' }); assert.deepEqual(await hands(), [R, L]);
+  await raw(parts, ok.refPath!, {}, out, { [a]: 'right', [b]: 'left' }); assert.deepEqual(await hands(), [L, R]);
+  await assert.rejects(raw(parts, ok.refPath!, {}, out, { [a]: 'left', [b]: 'right' }), new RegExp(`--human-hand ${a}=right,${b}=left`));
+  assert.deepEqual(await hands(), [L, R]);
 });
 
 test('받은 그림의 안내: 파츠 폴더에서 배경이나 끝에 걸리면 처음 받은 파일도 보라고 한다', () => {

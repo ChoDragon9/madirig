@@ -35,7 +35,8 @@ if (!files.length) fail(`${dir}에 돌릴 테스트 파일이 없어요.`);
 // 표시를 넣은 사본으로 돌린다. 테스트가 띄우는 명령들도 이 환경 값을 물려받는다.
 const cover = coverage && (await import('../dist/tools/cover.js')).startCover(process.cwd());
 if (cover) Object.assign(process.env, cover.env);
-const stream = run({ files, concurrency: availableParallelism() });
+// 테스트마다 5분 한도를 둔다. 끝나지 않는 약속을 기다리는 테스트는 Node 판에 따라 스스로 끝나지 않고 매달릴 수 있어, 한도에 걸려 떨어지게 한다. 가장 오래 걸리는 테스트도 2분 남짓이다.
+const stream = run({ files, concurrency: availableParallelism(), timeout: 300_000 });
 stream.on('test:fail', d => { if (!d.todo) process.exitCode = 1; });
 stream.compose(spec).pipe(process.stdout);
 if (cover) stream.on('end', () => { mkdirSync(dirname(coverage), { recursive: true }); writeFileSync(coverage, cover.finish()); });

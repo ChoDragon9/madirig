@@ -14,6 +14,7 @@ export interface AnimateSummary {
   files: Record<'character' | 'image' | 'player' | 'script' | 'demo' | 'setup', string>;
   size: { atlas: [number, number]; json: number; image: number; player: number };
   clips: RigClip[]; motions: MotionReport[]; whole: CheckLine[];
+  /** 전체 동작 점수 0~100: 가장 낮은 클립 점수. 잰 검사가 없으면 null. */ motionScore: number | null;
   verdict: Verdict; /** 아직 보고 답하지 않은 것과, 보고 문제가 있다고 답한 것. */ looks: Look[]; problems: Look[];
 }
 const kb = (n: number): string => `${Math.round(n / 1024)}KB`;
@@ -23,6 +24,7 @@ export function motionReport(s: AnimateSummary): string {
   L.push(`# ${s.name}에 동작 입힌 결과`, '');
   L.push(s.verdict === 'fail' ? `**불합격이에요.** ${[bad.length ? `동작 ${s.motions.length}개 중 ${bad.length}개에 오류가 있어요: ${names(bad)}.` : '', wrong.length ? `내보낸 파일에 오류가 있어요.` : '', s.problems.length ? `그림을 보고 문제가 있다고 답한 동작이 있어요: ${names(s.problems)}.` : ''].filter(Boolean).join(' ')}`
     : s.verdict === 'review' ? `**아직 합격이 아니에요.** 오류는 없지만, 그림을 보고 답해야 하는 동작이 ${s.looks.length}개 남았어요: ${names(s.looks)}.` : `**합격이에요.** 동작 ${s.motions.length}개에 오류가 없고, 경고와 묻기는 모두 그림을 보고 괜찮다고 답했어요.`);
+  L.push('', `동작 점수는 **${s.motionScore === null ? '재지 못함' : `${s.motionScore.toFixed(1)}점`}**이에요 (가장 낮은 동작의 점수). 오류 -12, 경고 -4, 묻기 -2로 깎고, 알림과 재지 못한 것은 깎지 않아요. 같은 검사가 여러 줄이어도 한 번만 깎아요.`);
   L.push('', '검사하지 않는 것: 그 동작답게 자연스러운지, 표정이 그 마음으로 읽히는지, 천과 머리카락이 흔들리는 세기, 맞는 순간과 반응의 박자, 몸을 돌리는 동작이 옆모습에서 맞는지. 숫자로 재지 못하는 것이라 눈으로 봐야 해요.');
   if (!s.rig.pass) L.push('', `리그의 판정은 합격이 아니라 **${VERDICT_KO[s.rig.verdict]}**이에요 (${s.rig.score?.toFixed(1) ?? '?'}점). ${s.rig.verdict === 'review' ? '리깅 보고서에서 보고 답할 것에 먼저 답해 주세요.' : '리깅 보고서를 먼저 봐 주세요.'}`);
   for (const [title, list] of [['고쳐야 할 것', [...bad.flatMap(m => openLines(m.checks).filter(c => c.grade === 'error').map(c => `**${m.title ?? m.name}:** ${lineText(c)}`)), ...wrong.map(c => `**내보낸 파일:** ${lineText(c)}`)]], ['그림을 보고 답할 것', s.looks.map(l => `**${l.title}** (\`${l.id}\`): ${l.lines.join(' / ')}`)]] as Array<[string, string[]]>) if (list.length) L.push('', `## ${title}`, '', ...list.map(t => `- ${t}`));
@@ -40,10 +42,10 @@ export function motionReport(s: AnimateSummary): string {
   const rest = s.clips.find(c => c.name === 'idle') ?? s.clips.find(c => c.loop);
   if (hit) L.push(`공격은 \`hero.play('${hit.name}'${rest ? `, { then: '${rest.name}' }` : ''})\`로 불러요.`, '');
   const go = s.clips.filter(c => c.path); if (go.length) L.push(`${go.map(c => c.title ?? c.name).join(', ')}은 앞으로 나아가는 동작이에요. \`hero.rootMotion = true\`로 두면 재생기가 x를 옮기고, 게임이 직접 옮기려면 \`hero.speed\`만큼 옮겨요.`, '');
-  L.push('## 동작', '', '| 동작 | 이름 | 길이 | 알림 | 결과 |', '| :--- | :--- | ---: | :--- | :--- |');
+  L.push('## 동작', '', '| 동작 | 이름 | 길이 | 알림 | 점수 | 결과 |', '| :--- | :--- | ---: | :--- | ---: | :--- |');
   for (const m of s.motions) {
     const c = s.clips.find(q => q.name === m.name)!, ev = (c.events ?? []).map(e => `${e.name} ${(e.f / c.fps).toFixed(2)}초`).join(', '), open = openLines(m.checks).filter(q => q.grade !== 'info'), look = s.looks.some(l => l.motion === m.name), no = s.problems.some(l => l.motion === m.name);
-    L.push(`| ${c.title ?? c.name} | \`${c.name}\` | ${(c.frames / c.fps).toFixed(2)}초${c.loop ? ', 반복' : ''} | ${ev || '없음'} | ${m.result === 'fail' ? '불합격' : no ? '보고 문제가 있다고 답함' : look ? '확인 필요' : '합격'}${open.length ? `: ${open.map(q => q.label).join(', ')}` : ''} |`);
+    L.push(`| ${c.title ?? c.name} | \`${c.name}\` | ${(c.frames / c.fps).toFixed(2)}초${c.loop ? ', 반복' : ''} | ${ev || '없음'} | ${m.score === null ? '재지 못함' : m.score.toFixed(1)}${m.unmeasured ? ` (재지 못함 ${m.unmeasured}건)` : ''} | ${m.result === 'fail' ? '불합격' : no ? '보고 문제가 있다고 답함' : look ? '확인 필요' : '합격'}${open.length ? `: ${open.map(q => q.label).join(', ')}` : ''} |`);
   }
   L.push('', '## 검사한 값', '', '검사마다 모든 동작에서 가장 나쁜 줄이에요. 번호는 기준표의 번호예요.', '', '| 검사 | 판정 | 가장 나쁜 값 | 동작 | 벗어난 동작 |', '| :--- | :--- | :--- | :--- | ---: |');
   const rank = (c: CheckLine): number => (c.skipped ? -1 : c.pass ? 0 : c.allowed !== undefined ? 1 : { info: 1, ask: 2, warn: 3, error: 4 }[c.grade]);

@@ -526,3 +526,11 @@ test('눈으로 본 답은 이름이 아니라 조각에 묶인다: 답한 뒤 �
   // 번호가 이름에 들어 있는 질문은 그대로다.
   assert.equal(gateLookId('나15', 'hand_5', '그림A'), gateLookId('나15', 'hand_5', '그림A', []));
 });
+
+test('손 답 쓸 수 없는 값: 모델이 가려 통과해도 유효한 값을 알려준다', () => {
+  const h: HandInput = { ...hand('R', 10), model: { side: 'right', score: 0.9, presence: 0.99, why: '' } };
+  const item = ans(anatomyGate([h], [], [], { hand_5_surface: 'ok', hand_5_thumb: 'ok' }), 'hand_side');
+  assert.equal(item.verdict, 'pass');
+  assert.match(item.why, /palm\|back\|unsure/);
+  assert.match(item.why, /left\|right\|hidden\|unsure/);
+});

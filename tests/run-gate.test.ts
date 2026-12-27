@@ -56,24 +56,34 @@ test('해부학 사전 검수: 손 답이 서로 맞지 않으면 다시 묻는�
   await writeFile(answers, JSON.stringify({ checks }));
   const r = await run({ thumbs: true }, { answers });
   assert.equal(r.code, EXIT.NEEDS_INPUT);
-  assert.ok(stopped(r).anatomy.items.some(i => i.code === 'HAND_ANSWER_CONFLICT'));
+  const conflict = stopped(r).anatomy.items.find(i => i.code === 'HAND_ANSWER_CONFLICT');
+  assert.ok(conflict);
+  assert.doesNotMatch(conflict!.why, /맞바꿔/, '맞바꿈 대안을 안내하지 않는다');
 });
 
-test('해부학 사전 검수: 두 손이 서로 반대쪽 손이면 바꿔 붙이고 리깅한다', async () => {
+test('해부학 사전 검수: 손 답에 ok 같은 쓸 수 없는 값이 있으면 유효한 값을 알려준다', async () => {
+  const first = await run({ thumbs: true });
+  const hands = stopped(first).parts.filter(p => p.role === 'hand');
+  const checks: Record<string, string> = {};
+  for (const h of hands) checks[`hand_${h.id}_is`] = 'ok';
+  const answers = join(first.dir, 'answers.json');
+  await writeFile(answers, JSON.stringify({ checks }));
+  const r = await run({ thumbs: true }, { answers });
+  assert.equal(r.code, EXIT.NEEDS_INPUT);
+  const item = stopped(r).anatomy.items.find(i => i.code === 'HAND_SIDE_UNKNOWN');
+  assert.ok(item);
+  assert.match(item!.why, /right\|left\|unsure/, '유효한 값을 알려준다');
+});
+
+test('해부학 사전 검수: 두 손이 서로 반대쪽 손이면 맞바꾸지 않고 불합격이다', async () => {
   const first = await run({ thumbs: true });
   const hands = stopped(first).parts.filter(p => p.role === 'hand');
   const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
   for (const h of hands) checks[`hand_${h.id}_is`] = h.name === 'hand_R' ? 'left' : 'right';
   const answers = join(first.dir, 'answers.json');
   await writeFile(answers, JSON.stringify({ checks }));
-  // 답만으로는 바꿔 붙인 채로 리깅하지 않는다. 사용자가 확인하면 리깅한다.
-  const asked = await run({ thumbs: true }, { answers });
-  assert.equal(asked.code, EXIT.NEEDS_INPUT); assert.equal(stopped(asked).anatomy.hands_swapped, true);
   const r = await run({ thumbs: true }, { answers, humanHands: Object.fromEntries(hands.map(h => [h.id, h.name === 'hand_R' ? 'left' as const : 'right' as const])) });
-  assert.notEqual(r.code, EXIT.BLOCKED);
-  assert.notEqual(r.code, EXIT.NEEDS_INPUT);
-  assert.equal(r.report!.anatomy.hands_swapped, true);
-  assert.equal(r.report!.anatomy.verdict, 'pass');
-  const before = hands.find(h => h.name === 'hand_R')!.id;
-  assert.equal(r.report!.parts.find(p => p.id === before)!.name, 'hand_L');
+  assert.equal(r.code, EXIT.BLOCKED);
+  assert.equal(stopped(r).anatomy.hands_swapped, false);
+  assert.equal(stopped(r).anatomy.items.filter(i => i.code === 'HAND_WRONG_SIDE').length, 2);
 });

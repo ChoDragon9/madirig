@@ -74,9 +74,15 @@ export function fingerprint(s: string): string {
   return a.toString(36).padStart(7, '0') + b.toString(36).padStart(7, '0');
 }
 
-/** 보고 답하는 질문의 이름. 잰 값이나 본 그림이 바뀌면 이름도 바뀌어서, 옛 답으로 새 리그를 통과시키지 못한다. */
+/**
+ * 보고 답하는 질문의 이름. 본 그림(about)이나 묻는 말의 뜻이 바뀌면 이름도 바뀌어, 옛 답으로 새 리그를 통과시키지 못한다.
+ * 글에 적힌 잰 숫자만 다르면 같은 질문이다: 후보 1·2·3안에서 같은 부위·같은 경고가 숫자만 조금씩 달라
+ * 후보마다 따로 묻던 것을 한 번만 묻고 답을 후보끼리 나눠 쓴다. 숫자가 달라진 것을 다시 물어야 하는 검사는
+ * 그 값을 about이나 same에 적어 둔다 (동작 검사가 그렇게 한다).
+ */
 export function lookId(l: CheckLine): string {
-  return `look_${l.id}${l.where ? `_${l.where.replace(/[^\w가-힣]+/g, '-')}` : ''}_${fingerprint([l.id, l.where ?? '', l.same ?? l.text, l.about ?? ''].join('|')).slice(0, 8)}`;
+  const said = l.same ?? l.text.replace(/#[0-9a-fA-F]{3,8}\b/g, '#').replace(/\d[\d,]*(?:\.\d+)?/g, '#');
+  return `look_${l.id}${l.where ? `_${l.where.replace(/[^\w가-힣]+/g, '-')}` : ''}_${fingerprint([l.id, l.where ?? '', said, l.about ?? ''].join('|')).slice(0, 8)}`;
 }
 
 /** 답: 괜찮음, 문제 있음, 모르겠음. */

@@ -125,6 +125,12 @@ test('동작 입히기: 걷는 동안 디딘 발끝은 세상에서 제자리에
     planted++; worst = Math.max(worst, Math.abs(b[0] - a[0] + vx) / d.H);
   }
   assert.ok(planted >= clip.frames * 0.7, `디딘 프레임 ${planted}`); assert.ok(worst < 0.002, `가장 크게 미끄러진 거리 ${worst}`);
+  // 발이 닿는 순간이 이벤트로 들어 있고, plant 구간의 시작과 같다.
+  for (const s of SIDES) {
+    const contacts = (clip.events ?? []).filter(e => e.name === `contact_${s}`).map(e => e.f);
+    assert.deepEqual(contacts, (clip.plant?.[s] ?? []).map(([a]) => a), `contact_${s}`);
+    assert.ok(contacts.length >= 1, `contact_${s}가 있어야 한다`);
+  }
 });
 
 test('동작 입히기: 바닥에 끌리는 발은 걸음으로 바꾸고, 쓰러진 몸은 바닥 위에 눕힌다', async () => {

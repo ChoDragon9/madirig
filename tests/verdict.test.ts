@@ -52,11 +52,23 @@ test('보고 답하는 자리: 괜찮다고 해야 합격, 문제가 있다고 �
   assert.equal(judge([w, line({ grade: 'warn', where: '목' })], { [id]: 'ok' }).verdict, 'review');
 });
 
-test('옛 답으로 새 리그를 통과시키지 못한다: 잰 값, 자리, 본 그림이 바뀌면 질문 이름이 바뀐다', () => {
+test('옛 답으로 새 리그를 통과시키지 못한다: 묻는 뜻, 자리, 본 그림이 바뀌면 질문 이름이 바뀐다', () => {
   const w = line({ grade: 'warn', about: '그림1' }), ok = { [lookId(w)]: 'ok' };
   assert.equal(judge([{ ...w }], ok).verdict, 'pass');
-  for (const over of [{ text: '12px' }, { where: '뒤쪽 어깨' }, { about: '그림2' }, { id: '다2' }]) assert.equal(judge([{ ...w, ...over }], ok).verdict, 'review', JSON.stringify(over));
+  for (const over of [{ text: '구멍이 보여요' }, { where: '뒤쪽 어깨' }, { about: '그림2' }, { id: '다2' }]) assert.equal(judge([{ ...w, ...over }], ok).verdict, 'review', JSON.stringify(over));
   assert.match(lookId(w), /^look_다1_앞쪽-어깨_[0-9a-z]{8}$/);
+});
+
+test('후보마다 같은 경고는 한 번만 묻는다: 글의 잰 숫자만 다르면 같은 질문이고 답을 나눠 쓴다', () => {
+  const a = line({ id: '다8', grade: 'warn', where: '앞쪽 무릎', text: '기준 그림에 없는 선이 관절 폭의 63%를 가로질러요 (임시 기준 50%)', about: '그림1' });
+  const b = { ...a, text: '기준 그림에 없는 선이 관절 폭의 83%를 가로질러요 (임시 기준 50%)' };
+  assert.equal(lookId(a), lookId(b));
+  assert.equal(judge([b], { [lookId(a)]: 'ok' }).verdict, 'pass');
+  // 뜻이 다른 경고(원래 있던 선인지 모름)는 같은 부위라도 따로 묻는다.
+  const c = { ...a, text: '관절 폭의 83%를 가로지르는 선이 있는데 원래 있던 선인지 판정 못 함' };
+  assert.notEqual(lookId(a), lookId(c));
+  // 숫자가 달라지면 다시 물어야 하는 검사는 about에 값을 적어 이름을 가른다.
+  assert.notEqual(lookId({ ...a, about: '63' }), lookId({ ...a, about: '83' }));
 });
 
 test('줄이 하나도 없거나 꼭 있어야 하는 검사의 줄이 빠지면 합격이 아니라 판정 못 함이다', () => {

@@ -41,7 +41,7 @@ test('나18 틀린 예: 옷이 낮거나 높고, 다리가 짧고, 팔이 짧거
 });
 
 test('나18: 기준 그림에서 몸통이나 다리를 찾지 못하면 합격으로 넘기지 않고 묻는다', () => {
-  for (const g of [null, gaps({ leg: undefined, hem: undefined })]) { const gs = spotChecks(g); assert.equal(verdict(gs), 'review'); assert.equal(gs[0].code, 'REF_PLACE_UNMEASURED'); }
+  for (const g of [null, gaps({ leg: undefined, hem: undefined })]) { const gs = spotChecks(g); assert.equal(verdict(gs), 'review'); assert.equal(gs[0].code, 'REF_PLACE_UNMEASURED'); assert.match(gs[0].value, /측정 실패, 감점 없음/); assert.equal(gs[0].share, undefined, '재지 못한 것은 점수에 넣지 않는다'); }
 });
 
 test('나18: 같은 쪽으로 비슷하게 어긋난 안들은 한 번만 묻고, 다른 쪽이거나 훨씬 크게 어긋난 안은 따로 묻는다', () => {

@@ -290,7 +290,7 @@ const share = (v: number, limit: number): number => shareOf(Math.abs(v), null, {
  */
 export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p => p): GlobalItem[] {
   const base = { key: 'refplace', id: '나18', kind: 'fail' as const, grade: 'warn' as const, code: 'REF_PLACE_OFF', provisional: true as const }, L = SPOT_LIMITS.leg, A = SPOT_LIMITS.arm;
-  const blind = (where: string, why: string): GlobalItem => ({ ...base, label: '기준 그림과 견준 자리', where, value: '재지 못함', pass: false, grade: 'ask', code: 'REF_PLACE_UNMEASURED', detail: `${why} candidates/1의 그림을 기준 그림과 나란히 놓고, 다리 길이와 옷 밑단의 자리, 어깨와 팔 길이가 같은지 보고 답해 주세요.` });
+  const blind = (where: string, why: string): GlobalItem => ({ ...base, label: '기준 그림과 견준 자리', where, value: '재지 못함 (측정 실패, 감점 없음)', pass: false, grade: 'ask', code: 'REF_PLACE_UNMEASURED', detail: `${why} candidates/1의 그림을 기준 그림과 나란히 놓고, 다리 길이와 옷 밑단의 자리, 어깨와 팔 길이가 같은지 보고 답해 주세요.` });
   if (!g) return [blind('다리와 옷', '기준 그림에서 몸통을 또렷이 찾지 못해서, 다리와 팔이 기준 그림과 같은 자리에 있는지 잴 수 없어요.')];
   // 같은 그림에서 같은 쪽으로 어긋난 것은 안마다 따로 묻지 않는다: 어긋난 쪽과, 크게(키의 10% 넘게) 어긋났는지만 같으면 같은 질문이다 (verdict.ts의 same).
   const way = (what: string, v: number): string => `${what}${v < 0 ? '-' : '+'}${Math.abs(v) > 0.1 ? '크게' : ''}`;

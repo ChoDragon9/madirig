@@ -1,4 +1,4 @@
-// 바5, 사2, 사8, 사11, 사12, 아5, 아6: "나중"이던 걷기와 점프 검사. 파일 입출력 없음.
+// 바5, 사2, 사8, 사11, 사12, 사14, 사15, 사16, 아5, 아6: "나중"이던 걷기와 점프 검사. 파일 입출력 없음.
 import { normDeg } from '../player/rig.js';
 import type { RigClip } from '../player/clip.js';
 import { contacts, isRun, runs } from './check-gait.js';
@@ -33,7 +33,7 @@ export function checkGaitLater(cx: CheckContext, p: Probe, out: Lines): void {
   if (!p.clip.speed) checkJump(cx, p, out, under(Q.touch.value), angles);
 }
 
-/** 되풀이하는 걷기와 달리기: 사2, 사8, 사11, 사12. */
+/** 되풀이하는 걷기와 달리기: 사2, 사8, 사11, 사12, 사14, 사15, 사16. */
 function checkCycle(cx: CheckContext, p: Probe, out: Lines, kind: 'walk' | 'run', down: Record<Side, boolean[]>, angles: ReturnType<typeof jointTrack>): void {
   const { clip, fine } = p, m = fine.joints.length;
   // 사2: 프레임 사이까지 이어서 잰 자세로 센다. 그래도 발이 언제 닿았는지는 한 장까지 틀릴 수 있어, 기준을 한 장 안쪽으로 넘으면 말하지 않는다 (임시).
@@ -53,6 +53,21 @@ function checkCycle(cx: CheckContext, p: Probe, out: Lines, kind: 'walk' | 'run'
     else {
       const per = cx.heightM / p.H, leg = mean(SIDES.map(s => cx.ground[s] - cx.player.bonePoint(`leg_${s}_up`, cx.player.restWorld)[1])) * per, v = clip.speed! * per, fr = v * v / (G * leg);
       out.put('사11', fr <= L.froude.value, 'info', fr, `다리 ${leg.toFixed(2)}m로 초당 ${v.toFixed(2)}m 걸음, 프루드 수 ${fr.toFixed(2)}${fr > L.froudeBig.value ? '. 크게 넘음: 달려야 할 빠르기' : fr > L.froude.value ? '. 사람이면 달리기 시작하는 빠르기' : ''}`, fr > L.froudeBig.value ? ['froude', 'froudeBig'] : ['froude'], fr > L.froude.value ? 'speed' : '');
+    }
+  }
+  if (kind === 'walk') {
+    // 사14: 보폭 자체가 다리 길이에 견줘 가능한 범위인지. 좌우 차이(사10)와 빠르기(사11)는 따로 본다.
+    const stride = clip.speed! * clip.frames / clip.fps / cx.leg;
+    out.put('사14', stride <= L.strideWalk.value, 'info', stride, `걷기 한 바퀴에 다리 길이의 ${stride.toFixed(2)}배 나아감 (한 걸음 약 ${(stride / 2).toFixed(2)}배)`, ['strideWalk'], stride > L.strideWalk.value ? 'speed' : '');
+    // 사15: 골반이 높아지는 때(사9)가 아니라 오르내리는 폭 자체.
+    if (!fine.joints[0].hip) out.note('사15', '재지 못함: 골반 자리가 없음');
+    else { const y = fine.joints.map(j => j.hip[1]), bob = (Math.max(...y) - Math.min(...y)) / cx.leg; out.put('사15', bob <= L.pelvisBob.value, 'info', bob, `골반 높이가 다리 길이의 ${pct(bob)} 오르내림`, ['pelvisBob'], bob > L.pelvisBob.value ? 'hip' : ''); }
+    // 사16: 빈 팔의 엇갈림(사3)이 아니라 흔들림 폭. 무기 든 팔은 자세 연출이라 보지 않는다.
+    const free = SIDES.filter(side => !cx.rig.weapons?.some(w => w.hand === side) && fine.turns[0][`arm_${side}_up`] !== undefined);
+    if (!free.length) out.note('사16', '재지 않음: 두 손에 무기를 들어 빈 팔이 없음');
+    else {
+      const swing = free.map(side => { const v = fine.turns.map(t => t[`arm_${side}_up`] ?? 0); for (let i = 1; i < v.length; i++) v[i] = v[i - 1] + normDeg(v[i] - v[i - 1]); return { side, deg: Math.max(...v) - Math.min(...v) }; }).reduce((a, b) => b.deg > a.deg ? b : a);
+      out.put('사16', swing.deg <= L.armSwingWalk.value, 'info', swing.deg, `${swing.side === 'R' ? '오른쪽' : '왼쪽'} 빈 팔이 ${swing.deg.toFixed(0)}도 흔들림`, ['armSwingWalk'], swing.deg > L.armSwingWalk.value ? `arm_${swing.side}_up` : '');
     }
   }
   // 사12: 골반에서 목 밑까지 이은 선이 기본 자세보다 앞으로 기운 각도의 평균과, 화면 기준 머리 각도의 폭. 목 관절의 각도가 아니다.

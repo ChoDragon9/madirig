@@ -1,4 +1,4 @@
-// 바5, 사2, 사8, 사11, 사12, 아5, 아6: "나중"이던 걷기와 점프 검사. 기준표(차례 7). 파일 입출력 없음.
+// 바5, 사2, 사8, 사11, 사12, 사14, 사15, 사16, 아5, 아6: "나중"이던 걷기와 점프 검사. 기준표(차례 7). 파일 입출력 없음.
 //
 // 거의 모두 사람을 잰 값을 옮겨 온 것이라 알림만 낸다. 2~3등신 캐릭터를 잰 연구는 찾지 못했다. 출처를 비워 둔 값은 임시.
 import type { MotionLimit, Rule } from './rules.js';
@@ -9,6 +9,9 @@ export const GAIT2_RULES = {
   사8: { label: '디딘 무릎', grade: 'info', allow: 'crouch' },
   사11: { label: '걷는 빠르기와 다리 길이', grade: 'info' },
   사12: { label: '몸통 기울기와 머리 흔들림', grade: 'info', allow: 'crouch' },
+  사14: { label: '걷기 보폭과 다리 길이', grade: 'info' },
+  사15: { label: '걷기 골반 상하 움직임', grade: 'info' },
+  사16: { label: '걷기 빈 팔 흔들림 폭', grade: 'info' },
   아5: { label: '점프 곡선', grade: 'warn', allow: 'midair' },
   아6: { label: '착지 무릎', grade: 'info' },
 } as const satisfies Record<string, Rule>;
@@ -25,6 +28,9 @@ export const GAIT2_LIMITS = {
   trunkWalk: { rule: '사12', value: 15, unit: '도', about: '걸을 때 몸통이 기본 자세보다 앞으로 기운 각도 (한 바퀴 평균)', source: `${EVGS}: 디딤 때 15도 넘으면 뚜렷이 숙임` },
   trunkRun: { rule: '사12', value: 25, unit: '도', about: '달릴 때 몸통이 기본 자세보다 앞으로 기운 각도 (한 바퀴 평균)', basis: '달리는 사람들이 고른 기울기의 위쪽 끝이라는 보도자료 (eurekalert 771446). 원 논문은 확인하지 못함' },
   headSwing: { rule: '사12', value: 20, unit: '도', about: '한 바퀴 동안 머리가 화면 기준으로 흔들린 폭', source: 'Pozzo 외 1990 (BF00230842, 초록): 걷기와 달리기, 뛰기에서 땅 기준 머리 흔들림이 20도를 넘지 않음' },
+  strideWalk: { rule: '사14', value: 1.4, unit: '다리 길이', about: '걷기 한 바퀴에 나아가는 거리 (두 걸음)', basis: '사용자 걷기 영상은 한 바퀴 약 0.93 다리 길이였다. 앞다리 들기 60도(사7)와 뒷다리 뻗기를 함께 봐도 두 발 간격이 이쯤을 넘으면 다리가 닿는 범위를 크게 벗어난다' },
+  pelvisBob: { rule: '사15', value: 0.08, unit: '다리 길이', about: '걷는 동안 골반 높이가 오르내리는 폭', basis: '사용자 걷기 영상은 약 0.02 다리 길이였다. 보통 걷기의 몸 높이 변화보다 넉넉히 잡은 임시 기준' },
+  armSwingWalk: { rule: '사16', value: 60, unit: '도', about: '걷는 동안 무기 없는 위팔 방향이 흔들리는 폭', basis: '사용자 걷기 영상의 빈 팔은 약 34도 흔들렸다. 연출로 크게 흔드는 경우를 막지 않게 넉넉히 잡은 임시 기준' },
   arcNoise: { rule: '아5', value: 0.01, unit: '키', about: '떠 있는 동안 이보다 적게 오르내린 것은 흔들림으로 봄' },
   arcWindow: { rule: '아5', value: 0.1, unit: '초', about: '오르다 이만큼 멈췄다가 다시 오르면 멈춘 것으로 셈' },
   gravityLow: { rule: '아5', value: 9, unit: 'm/s²', about: '점프 곡선에서 구한 중력의 아래쪽 (숫자만 적음)', source: GEFF },

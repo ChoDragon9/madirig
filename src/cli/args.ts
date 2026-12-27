@@ -20,9 +20,13 @@ export function parseArgs(argv: string[]): Args {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const key = eq > 0 ? a.slice(2, eq) : a.slice(2);
-      if (eq > 0) options[key] = a.slice(eq + 1);
-      else if (BOOLEAN.has(key) || i + 1 >= argv.length || argv[i + 1].startsWith('--')) options[key] = true;
-      else options[key] = argv[++i];
+      let value: string | boolean;
+      if (eq > 0) value = a.slice(eq + 1);
+      else if (BOOLEAN.has(key) || i + 1 >= argv.length || argv[i + 1].startsWith('--')) value = true;
+      else value = argv[++i];
+      // --human-hand는 손마다 따로 적어 반복할 수 있다. 마지막 것만 남기지 않고 쉼표로 이어 모두 읽는다.
+      const before = options[key];
+      options[key] = key === 'human-hand' && before !== undefined ? `${typeof before === 'string' ? before : ''},${typeof value === 'string' ? value : ''}` : value;
       continue;
     }
     positional.push(a);
@@ -74,4 +78,22 @@ export function checkArgs(args: Args, known: string[], optional: string[] = []):
 export function onlyOptions(options: Args['options'], known: string[]): void {
   const odd = Object.keys(options).filter(k => !known.includes(k)); if (!odd.length) return;
   throw new Error(`모르는 옵션이에요: ${odd.map(k => { const n = nearName(k, known); return `--${k}${n ? ` (혹시 --${n}?)` : ''}`; }).join(', ')}. ${known.length ? `쓸 수 있는 것: ${known.map(k => `--${k}`).join(', ')}` : '이 명령에는 옵션이 없어요.'}`);
+}
+
+/**
+ * --human-hand는 사용자 확인 기록 파일(--human-confirm)이 있어야 쓴다.
+ * 기록: {"by":"user","at":"2026-12-27T11:00:00+09:00","input_sha256":"입력 그림 sha256","hands":{"8":"left","9":"right"}}
+ * 기록의 손과 --human-hand 값이 정확히 같아야 한다. 기록이 없으면 실행을 거부한다.
+ */
+export interface HumanConfirm { by: 'user'; at: string; input_sha256: string; hands: Record<string, HumanHand> }
+export function checkHumanConfirm(hands: Record<string, HumanHand> | undefined, record: unknown): HumanConfirm | undefined {
+  const how = '--human-confirm <기록.json>을 주세요. 기록은 사용자가 손 그림을 직접 보고 확인한 뒤 남기는 파일로, {"by":"user","at":"2026-12-27T11:00:00+09:00","input_sha256":"입력 그림 sha256","hands":{"8":"left"}} 형식이고 hands가 --human-hand 값과 같아야 해요.';
+  if (!hands || !Object.keys(hands).length) return undefined;
+  if (!record || typeof record !== 'object') throw new Error(`--human-hand는 사용자 확인 기록 없이는 쓸 수 없어요. ${how}`);
+  const r = record as { by?: unknown; at?: unknown; input_sha256?: unknown; hands?: unknown };
+  if (r.by !== 'user' || typeof r.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)$/.test(r.at) || typeof r.input_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.input_sha256) || !r.hands || typeof r.hands !== 'object') throw new Error(`사용자 확인 기록 형식이 맞지 않아요. ${how}`);
+  const rec = r.hands as Record<string, unknown>;
+  const keys = Object.keys(hands), recKeys = Object.keys(rec);
+  if (keys.length !== recKeys.length || keys.some(k => rec[k] !== hands[k])) throw new Error(`사용자 확인 기록의 손이 --human-hand 값과 달라요. 기록: ${JSON.stringify(rec)}, 옵션: ${JSON.stringify(hands)}. 사용자가 확인한 값 그대로 주세요.`);
+  return { by: 'user', at: r.at, input_sha256: r.input_sha256, hands: { ...hands } };
 }

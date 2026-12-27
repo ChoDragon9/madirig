@@ -7,13 +7,16 @@ import { join } from 'node:path';
 import { SEEN } from './helpers/puppet.js';
 import { EXIT } from '../src/cli/main.js';
 import { run } from './helpers/run.js';
+import { LOOKS_OK } from './helpers/looks.js';
 
 test('가5 몸통 이름: 몸통과 뒷머리의 이름이 서로 바뀌어 기준 그림과 아주 다르면, 다른 답이 다 있어도 보고 답하기 전에는 합격이 아니다', async () => {
   const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json');
   // 틀린 예: 3번(뒷머리)을 몸통, 4번(몸통)을 뒷머리라고 답했다. 고치기 전에는 합격(종료 0)이 나왔다.
   await writeFile(answers, JSON.stringify({ parts: { '3': 'torso', '4': 'hair_back' }, checks: SEEN }));
   // 몸통이 머리보다 위에서 찾아지므로, 이제 리깅하기 전에 "기준 그림에서 못 찾았다"고 먼저 멈춘다.
-  const first = await run({}, { answers });
+  // 가6 답은 그림 전체에 묶여 미리 넣어 둔 답(LOOKS_OK)이 그대로 맞으므로, 이 질문만 빼고 돌려 묻는 길을 본다.
+  const { '가6:match': _match, ...looks } = LOOKS_OK;
+  const first = await run({}, { answers }, 'puppet', {}, undefined, looks);
   assert.equal(first.code, EXIT.NEEDS_INPUT, JSON.stringify(first.out));
   assert.ok(first.out.anatomy!.some(i => i.code === 'REF_MATCH_UNSURE' && /3번 torso/.test(i.why)), JSON.stringify(first.out.anatomy));
   // 그 질문에 잘못 ok라고 답해도 합격은 아니다.

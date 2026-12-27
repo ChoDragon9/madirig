@@ -9,7 +9,7 @@ import { nearName, validateSetup } from '../src/motion/setup.js';
 import { rasterHash, readRaster, writePng } from '../src/io/image.js';
 import { newRaster } from '../src/core/raster.js';
 import { main } from '../src/cli/main.js';
-import { humanHands, parseArgs } from '../src/cli/args.js';
+import { checkHumanConfirm, humanHands, parseArgs } from '../src/cli/args.js';
 
 const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false);
 async function cli(...args: string[]): Promise<{ code: number; json: Record<string, any> }> {
@@ -55,9 +55,24 @@ test('--human-hand: 번호와 쪽을 읽고, 잘못 쓰면 넘겨짚지 않는�
   const got = (...v: string[]): unknown => humanHands(parseArgs(['run', 'a.png', ...v]).options);
   assert.deepEqual(got('--human-hand', '8=left,9=right'), { 8: 'left', 9: 'right' }); assert.deepEqual(got('--human-hand=8=left'), { 8: 'left' }); assert.equal(got(), undefined);
   assert.deepEqual(got('--human-hand', '8=left,11=none'), { 8: 'left', 11: 'none' }); assert.throws(() => got('--human-hand', '8=left,8=none'), /두 번/);
+  // 손마다 따로 적어 반복해도 마지막 것만 남지 않고 모두 읽는다.
+  assert.deepEqual(got('--human-hand', '8=left', '--human-hand', '9=right', '--human-hand=11=none'), { 8: 'left', 9: 'right', 11: 'none' });
+  assert.throws(() => got('--human-hand', '8=left', '--human-hand', '8=right'), /두 번/); assert.throws(() => got('--human-hand', '--human-hand', '8=left'), /--human-hand에는/);
   for (const bad of ['8', '8=no', '8=rigth', 'hand_R=right', '8=left,', '8:left']) assert.throws(() => got('--human-hand', bad), /--human-hand에는/, bad);
   assert.throws(() => got('--human-hand'), /--human-hand에는/); assert.throws(() => got('--human-hand', '8=left,8=right'), /두 번/);
   for (const c of ['run', 'animate']) { const q = await cli(c, 'a.png', '--human-hand', '8=up'); assert.equal(q.code, 1); assert.match(String(q.json.error), /--human-hand에는/, c); }
+});
+
+test('--human-hand: 사용자 확인 기록 없이는 거부한다', async () => {
+  const hands = { 8: 'left', 9: 'right' } as const;
+  assert.throws(() => checkHumanConfirm(hands, undefined), /확인 기록 없이는/);
+  assert.throws(() => checkHumanConfirm(hands, { by: 'assistant', at: '2026-12-27T11:00:00+09:00', input_sha256: 'a'.repeat(64), hands }), /형식이 맞지/);
+  assert.throws(() => checkHumanConfirm(hands, { by: 'user', at: '2026-12-27T11:00:00+09:00', input_sha256: 'a'.repeat(64), hands: { 8: 'right', 9: 'left' } }), /값과 달라요/);
+  assert.equal(checkHumanConfirm(hands, { by: 'user', at: '2026-12-27T11:00:00+09:00', input_sha256: 'a'.repeat(64), hands })!.input_sha256, 'a'.repeat(64));
+  assert.throws(() => checkHumanConfirm(hands, { by: 'user', at: '아무거나', input_sha256: 'a'.repeat(64), hands }), /형식이 맞지/);
+  assert.throws(() => checkHumanConfirm(hands, { by: 'user', at: '2026-12-27T11:00:00+09:00', hands }), /형식이 맞지/);
+  checkHumanConfirm(undefined, undefined);
+  const q = await cli('run', 'a.png', '--human-hand', '8=left'); assert.equal(q.code, 1); assert.match(String(q.json.error), /확인 기록 없이는/);
 });
 
 test('표정: 기본 동작이 부르는 이름을 보여 주고, 부르지 않는 이름으로 넣으면 알려 준다', async () => {

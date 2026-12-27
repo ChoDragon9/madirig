@@ -49,7 +49,7 @@ export function drawFrame(built: RigSource, player: RigPlayer, tex: Textures, po
 export interface FrameSet { frames: Raster[]; delays: number[]; clipOf: string[] }
 
 /** 한 안의 모든 미리보기 동작을 그린다. */
-export function renderPreview(built: RigSource, width: number, height: number, badge?: string): FrameSet {
+export function renderPreview(built: RigSource, width: number, height: number, badge?: string, step = 3): FrameSet {
   const player = new RigPlayer(built.rig);
   const view = previewView(built, width, height);
   const tex = texturesFor(built, view.scale);
@@ -57,10 +57,27 @@ export function renderPreview(built: RigSource, width: number, height: number, b
   const out: FrameSet = { frames: [], delays: [], clipOf: [] };
   for (const clip of clips) {
     const loops = clip.name === 'walk' ? 2 : 1;
-    for (let l = 0; l < loops; l++) for (const pose of clip.frames) {
+    // 두 장에 한 장만 그린다 (표시 시간은 두 배). 미리보기 334장을 3안 모두 그려 인코딩하는 것이
+    // 실행 시간에서 가장 큰 몫이었다 (종당 중앙값 출력 29초). 인코딩 자체는 이미 네이티브(libwebp)다.
+    for (let l = 0; l < loops; l++) clip.frames.forEach((pose, i) => {
+      if (i % step) return;
       out.frames.push(drawFrame(built, player, tex, pose, view, width, height, clip.name.toUpperCase(), badge));
-      out.delays.push(clip.delay); out.clipOf.push(clip.name);
-    }
+      out.delays.push(clip.delay * step); out.clipOf.push(clip.name);
+    });
+  }
+  return out;
+}
+
+/**
+ * 프레임을 step장마다 한 장만 남긴다 (남긴 장의 표시 시간은 버린 장까지 합친다).
+ * 비교 그림처럼 나중에 다시 쓸 프레임은 이렇게 줄여 들고 있는다: 미리보기 334장을 안마다 그대로 들고 있으면
+ * 세 안만으로 600MB가 넘어 병렬 실행 때 메모리가 모자란다.
+ */
+export function thin(set: FrameSet, step: number): FrameSet {
+  const out: FrameSet = { frames: [], delays: [], clipOf: [] };
+  for (let i = 0; i < set.frames.length; i += step) {
+    out.frames.push(set.frames[i]); out.clipOf.push(set.clipOf[i]);
+    out.delays.push(set.delays.slice(i, i + step).reduce((a, b) => a + b, 0));
   }
   return out;
 }

@@ -16,7 +16,7 @@ import { mirrorRaster } from '../core/raster.js';
 import { checkReference } from '../core/refcheck.js';
 import { classifyHandBothWays, handDirection } from '../vision/handside.js';
 import { isNeutralKey, PARTS_NOTE } from '../core/split.js';
-import { prepareRef } from '../core/refmatch.js';
+import { prepareRef, dumpMatchCache, loadMatchCache } from '../core/refmatch.js';
 import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { SCALE_GAP, measureProportions } from '../solve/proportion.js';
 import { joinedInReference } from '../solve/contact.js';
@@ -43,6 +43,8 @@ export interface RunOptions {
   noVision?: boolean;
   /** 사용자가 직접 보고 확인한 손 (--human-hand). 파츠 번호 → 그려진 손의 쪽, 손이 아니면 none. 비서가 쓰는 답 파일로는 줄 수 없다. */
   humanHands?: Record<string, HumanHand>;
+  /** 사용자 확인 기록 (--human-confirm). 입력 해시와 대조하고 보고서에 남긴다. */
+  humanConfirm?: { by: 'user'; at: string; input_sha256: string; hands: Record<string, HumanHand> };
   keyTolerance?: number;
 }
 
@@ -250,6 +252,8 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     }
   };
   await clearStale();
+  const matchCacheFile = join(dir, '.match-cache.json');
+  try { loadMatchCache(await readFile(matchCacheFile, 'utf8')); } catch { /* 처음이면 없다 */ }
   const { split } = input;
   lap('split', t);
   log(`[run] 파츠 ${split.parts.length}개로 나눔`);
@@ -294,7 +298,14 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const handPoint = new Map<number, { dir: [number, number] | null; presence: number; length: number }>();
   // 손 인식 모델로 오른손인지 왼손인지 가린다 (윤곽이 좌우 대칭인 손은 건너뛴다).
   const handModel = new Map<number, HandModelVerdict>();
+  // 같은 손 그림의 모델 판정은 그림 해시로 캐시한다 (다시 돌릴 때 모델을 또 돌리지 않는다).
+  const handCacheFile = join(dir, '.hand-cache.json');
+  let handCache: Record<string, { point: { dir: [number, number] | null; presence: number; length: number }; model?: HandModelVerdict }> = {};
+  try { handCache = JSON.parse(await readFile(handCacheFile, 'utf8')); } catch { /* 처음이면 비어 있다 */ }
   if (!o.noVision) for (const [id, lm0] of [...handLm]) {
+    const cacheKey = `${rasterHash(split.parts.find(q => q.id === id)!.image)}:${wristFlipped(id) ? 'flip' : 'normal'}`;
+    const cached = handCache[cacheKey];
+    if (cached) { handPoint.set(id, cached.point); if (cached.model) handModel.set(id, cached.model); continue; }
     let lm = lm0;
     const img = split.parts.find(q => q.id === id)!.image;
     // 손끝이 향하는 쪽을 모델로 따로 잰다. 윤곽에서 찾은 손목이 반대쪽 끝이면 손이 팔에 거꾸로 붙는다.
@@ -310,18 +321,26 @@ export async function cmdRun(o: RunOptions): Promise<number> {
       if (clash && !wristAnswer(id)) { flipBy.set(id, 'model'); lm = handLandmarks(split.parts.find(q => q.id === id)!, { flip: true }); handLm.set(id, lm); }
       log(`[vision] ${id}번 손의 손끝 방향: ${pt.presence >= HAND_SEEN ? (clash ? (flipBy.get(id) === 'model' ? '윤곽에서 찾은 손목과 반대라서, 반대쪽 끝을 손목으로 바꿔 썼어요' : '윤곽에서 찾은 손목과 반대예요') : '윤곽에서 찾은 손목과 맞아요') : '모델이 손으로 알아보지 못했어요'} (알아본 정도 ${pt.presence.toFixed(2)}, ${((Date.now() - td) / 1000).toFixed(1)}초)`);
     } catch (e) { log(`[vision] ${id}번 손의 손끝 방향: 모델을 돌리지 못했어요 (${(e as Error).message}).`); }
-    if (handAsymmetry(lm) < HAND_SYMMETRIC) continue;
+    if (handAsymmetry(lm) < HAND_SYMMETRIC) { const pt0 = handPoint.get(id); if (pt0) handCache[cacheKey] = { point: pt0 }; continue; }
     const tv = Date.now();
     try {
       const v = classifyHandBothWays(img, dirForSide);
       handModel.set(id, { side: v.side, score: v.score, presence: v.presence, why: v.why });
       log(`[vision] ${id}번 손: ${v.side === 'right' ? '오른손' : v.side === 'left' ? '왼손' : '판정 못함'} (점수 ${v.score.toFixed(2)}, 손으로 알아본 정도 ${v.presence.toFixed(2)}, ${((Date.now() - tv) / 1000).toFixed(1)}초)`);
     } catch (e) { log(`[vision] ${id}번 손: 모델을 돌리지 못했어요 (${(e as Error).message}). 사용자가 확인해야 해요.`); }
+    const pt = handPoint.get(id); if (pt) handCache[cacheKey] = { point: pt, model: handModel.get(id) };
   }
+  if (!o.noVision) await writeFile(handCacheFile, JSON.stringify(handCache)).catch(() => {});
   /** 손 한 장을 반대쪽에도 같이 쓴다고 적어 둔 자리 (답 파일의 same_as). */
   const sharedAs = (hand: string): HandInput['sharedAs'] => roster(names.parts, answers).find(r => r.state === 'shared' && r.note === hand)?.name as HandInput['sharedAs'];
   const handInputs = (): HandInput[] => names.parts.filter(p => p.role === 'hand' && p.side).map(p => ({ name: p.name, id: p.id, side: p.side as 'R' | 'L', landmarks: handLm.get(p.id), model: handModel.get(p.id), pointing: handPoint.get(p.id) ?? null, flipped: flipBy.get(p.id), sharedAs: sharedAs(p.name) }));
-  const human = o.humanHands ?? {}, notHand = Object.keys(human).filter(id => !names.parts.some(p => p.id === Number(id)));
+  const human = o.humanHands ?? {};
+  if (Object.keys(human).length) {
+    if (!o.humanConfirm) throw new Error('--human-hand는 사용자 확인 기록(--human-confirm) 없이는 쓸 수 없어요.');
+    const inputSha = await sha256File(input.hashPath).catch(() => '');
+    if (o.humanConfirm.input_sha256 !== inputSha && o.humanConfirm.input_sha256 !== about) throw new Error(`사용자 확인 기록의 입력 해시가 지금 입력과 달라요. 기록: ${o.humanConfirm.input_sha256}, 지금 입력: ${inputSha}. 다른 그림의 기록을 재사용할 수 없어요.`);
+  }
+  const notHand = Object.keys(human).filter(id => !names.parts.some(p => p.id === Number(id)));
   if (notHand.length) throw new Error(`--human-hand에 적은 ${notHand.join(', ')}번은 손 파츠가 아니에요. 손 파츠: ${names.parts.filter(p => p.role === 'hand').map(p => `${p.id}번(${p.name})`).join(', ') || '없음'}.`);
   const handNone = names.parts.filter(p => p.role === 'hand' && human[p.id] === 'none');
   if (handNone.length) throw new Error(`--human-hand에 손이 아니라고(none) 적은 ${handNone.map(p => `${p.id}번`).join(', ')}에 손 이름(${handNone.map(p => p.name).join(', ')})이 붙어 있어요. 손이 아니면 answers.json의 parts에서 이름부터 고쳐 주세요.`);
@@ -329,8 +348,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const side = { right: '오른손', left: '왼손' } as const, confirmedBefore = (id: number): 'right' | 'left' | undefined => input.confirmed?.get(files[String(id)]?.hash ?? '');
   const against = names.parts.filter(p => (human[p.id] === 'right' || human[p.id] === 'left') && confirmedBefore(p.id) && confirmedBefore(p.id) !== human[p.id]);
   if (against.length) throw new Error(`--human-hand가 앞 실행의 확인과 달라요: ${against.map(p => `${p.id}번(${input.nameHints[p.id]}) 그림은 앞서 ${side[confirmedBefore(p.id)!]}으로 확인했는데 이번에는 ${side[human[p.id] as 'right' | 'left']}으로 적었어요`).join(', ')}. 앞 실행이 파일 이름을 바로잡아 번호가 가리키는 그림이 바뀌었을 수 있어요. 지금 파일들이면 --human-hand ${names.parts.filter(p => p.id in human).map(p => `${p.id}=${confirmedBefore(p.id) ?? human[p.id]}`).join(',')}예요 (사용자와 그림을 다시 확인해 주세요). 앞의 확인이 틀렸다면 parts/parts.json에서 그 파츠의 confirmed를 지우고 다시 실행하세요.`);
-  let handsSwapped = false;
-  if (anatomyGate(handInputs().map(h => ({ ...h, pointing: undefined })), [], [], answers.checks, { human }).handsSwapped) { swap('hand_R', 'hand_L'); handsSwapped = true; }
+  const handsSwapped = false; // 두 손이 반대여도 이름을 맞바꿔 통과시키지 않는다.
   /** 눈 확인이 꼭 필요한 손: 윤곽이 좌우 대칭이 아니고, 손 인식 모델이 판정하지 못한 손. */
   const askHands = new Set<number>([...handLm].filter(([id, lm]) => handAsymmetry(lm) >= HAND_SYMMETRIC && !handModel.get(id)?.side && !human[id]).map(([id]) => id));
   // 앞뒤 머리의 답은 바꿔 붙이기 전의 이름에 묶는다: 바뀌었다고 답한 뒤 parts에서 이름까지 고치면 두 번 뒤집히지 않고 다시 묻는다.
@@ -612,6 +630,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, ['debug/reference.webp'], place);
   } else if (gate.verdict !== 'pass') return stopAtGate(gate, anatomy, [], place);
   lap('reference', t);
+  await writeFile(matchCacheFile, dumpMatchCache()).catch(() => {});
 
   // 눈 확인 상태.
   // 경고로 남은 것(리깅은 하되 답이 있어야 합격)은 질문으로 같이 낸다.
@@ -697,14 +716,16 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     received, handLengths: Object.fromEntries(names.parts.flatMap(p => { const m = handPoint.get(p.id); return m && m.presence >= HAND_SEEN && m.length > 0 ? [[p.name, m.length]] : []; })),
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: input.kind === 'folder' ? about : await sha256File(input.hashPath).catch(() => ''), // 폴더의 hashPath는 첫 파일 하나뿐이다
-    namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen,
+    namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen, humanHand: gate.items.some(i => i.measured.source === 'human'),
     // 팔은 방향을 견주며 찾은 자리를 쓴다. 이것이 없으면 어깨에 걸친 소매 끝의 외곽선이 원래 있던 선인지 견줄 수 없다.
     refView: { ref: refRaster, found: { ...Object.fromEntries([...(place.ctx?.arms ?? [])].map(([n, m]) => [n, m.xf])), ...place.found }, score: Object.fromEntries([...(place.ctx?.arms ?? []), ...Object.entries(place.matches)].map(([n, m]) => [n, m.score])) },
     sheetKey: { key: split.key, own: input.replacedKeys },
+    cacheSeed: about, jointCache: await readFile(join(dir, '.joint-cache.json'), 'utf8').then(j => JSON.parse(j)).catch(() => undefined),
     progress: m => log(`[solve] ${m}`),
   });
   const solved: SolveResult = solver.solve();
   lap('solve', t);
+  await writeFile(join(dir, '.joint-cache.json'), solver.dumpJointCache()).catch(() => {});
   if (!solved.rigs.length) { out({ status: 'error', error: '리그를 하나도 만들지 못했어요.' }); return EXIT.ERROR; }
   log(`[run] ${solved.considered}개 조합을 검수했고 (시도 ${solved.attempts.length}번) ${solved.rigs.length}안을 골랐어요`);
 
@@ -727,8 +748,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     if (!o.noPreview) {
       log(`[run] ${id}안 미리보기 그리는 중`);
       const fs = renderPreview(r.built, PW, PH, `${id}  ${r.score.toFixed(1)}`);
-      sets.push(fs);
       await writeAnimatedWebp(join(cdir, 'preview.webp'), fs.frames, fs.delays, 78);
+      // 비교 그림용으로는 두 장에 한 장만 들고 있는다 (전부 들고 있으면 세 안 600MB 넘게 차지한다).
+      sets.push(fs);
     }
     // 보고 답할 것이 남아 있으면, 미리보기를 끄고 돌려도 그 그림은 낸다.
     const looks = [...r.judged.open, ...r.judged.cleared, ...r.judged.rejected];
@@ -745,6 +767,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   }
   if (!o.noPreview && sets.length) {
     const cmp = sideBySide(sets);
+    sets.length = 0; // 붙인 뒤에는 안마다의 프레임을 들고 있을 필요가 없다.
     await writeAnimatedWebp(join(dir, 'compare.webp'), cmp.frames, cmp.delays, 76);
   }
   qs.push(...lookQuestions(solved.rigs, answers));
@@ -761,7 +784,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   lap('guide', t);
   timings.total = Date.now() - t0;
 
-  const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk, handsSwapped, anatomy });
+  const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk, handsSwapped, anatomy, humanConfirm: o.humanConfirm });
   await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
   await writeFile(join(dir, 'REPORT.md'), reportMarkdown(report, solved.rigs));
   const status = bestStatus(solved.rigs);

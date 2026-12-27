@@ -41,7 +41,8 @@ test('실행기: 오래 걸리는 파일과 같은 몫에 다른 파일을 몰�
   assert.deepEqual(Object.keys(times).filter(n => !have.has(n)), []);
 });
 
-test('실행기: 떨어진 테스트, 읽히지 않는 파일, 빈 폴더, 틀린 몫은 실패로 끝난다', async () => {
+// 끝나지 않는 경우는 실행기의 5분 한도에 걸려야 끝나므로, 이 시험의 한도는 그보다 길게 둔다.
+test('실행기: 떨어진 테스트, 읽히지 않는 파일, 빈 폴더, 틀린 몫은 실패로 끝난다', { timeout: 600_000 }, async () => {
   const bad = async (body: string): Promise<number> => { const dir = await mkdtemp(join(tmpdir(), 'madirig-runner-')); await writeFile(join(dir, 'a.test.js'), body); return (await runner([dir])).code; };
   assert.equal(await bad(file('떨어짐', "throw new Error('no')")), 1);
   assert.equal(await bad('this is not javascript ('), 1);

@@ -350,7 +350,8 @@ export class Fitter {
       name: m.name, ...(m.title ? { title: m.title } : {}), fps: m.fps, frames: m.frames, loop: m.loop, ...(m.hold ? { hold: true } : {}),
       ...(m.stride ? { speed: r2(stride * m.fps / m.frames) } : {}), ...(path && !m.loop ? { travel: r2(path[path.length - 1]), path: path.map(r2) } : {}),
       ...(opt.raw ? {} : { plant: { R: spansOf(planted.R), L: spansOf(planted.L) } }), ...(m.allow?.length ? { allow: m.allow.map(a => ({ ...a })) } : {}),
-      ...(m.events?.length ? { events: m.events.map(e => ({ ...e })) } : {}), ...(m.face?.length ? { face: m.face.map(x => [x[0], x[1]] as [number, string]) } : {}), ...(m.voice?.length ? { voice: m.voice.map(x => [x[0], x[1]] as [number, string]) } : {}),
+      // 걷기·달리기에는 발이 닿는 순간(contact_R/contact_L)을 이벤트로 넣는다. 게임이 걷기↔달리기 전환 위상과 발소리 시점을 맞출 근거다.
+      ...((m.events?.length || (m.stride && !opt.raw)) ? { events: [...(m.events ?? []).map(e => ({ ...e })), ...(m.stride && !opt.raw ? (['R', 'L'] as const).flatMap(s => spansOf(planted[s]).map(([f]) => ({ f, name: `contact_${s}` }))) : [])].sort((a, b) => a.f - b.f) } : {}), ...(m.face?.length ? { face: m.face.map(x => [x[0], x[1]] as [number, string]) } : {}), ...(m.voice?.length ? { voice: m.voice.map(x => [x[0], x[1]] as [number, string]) } : {}),
       ...(m.rate !== undefined ? { rate: m.rate } : {}), ...(m.react ? { react: { ...m.react } } : {}), ...(m.limbs ? { limbs: { ...m.limbs } } : {}),
       rot, move: { hip: [mx, my] },
     };

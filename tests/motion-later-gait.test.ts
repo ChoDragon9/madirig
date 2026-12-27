@@ -1,4 +1,4 @@
-// 바5, 사2, 사8, 사11, 사12, 아5, 아6: 일부러 틀리게 만든 동작은 걸리고, 맞는 동작은 통과한다.
+// 바5, 사2, 사8, 사11, 사12, 사14, 사15, 사16, 아5, 아6: 일부러 틀리게 만든 동작은 걸리고, 맞는 동작은 통과한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -31,12 +31,12 @@ const every = (c: RigClip, bone: string, g: (f: number) => number): void => { c.
 
 test('맞는 예: 보통의 서기, 걷기, 찌르기는 새 걷기·점프 검사에 하나도 걸리지 않는다', async () => {
   for (const m of [motion('idle', 30, {}, { loop: true }), walk(), thrust()]) { const r = await check(m, undefined, { heightM: 1.2 }), mine = r.checks.filter(c => IDS.includes(c.id)); assert.ok(mine.length, m.name); assert.deepEqual(mine.filter(c => !c.pass || unmeasured(c)).map(c => `${c.id} ${c.text}`), [], m.name); }
-  assert.deepEqual([...new Set((await check(walk(), undefined, { heightM: 1.2 })).checks.map(c => c.id).filter(id => IDS.includes(id)))], ['바5', '사8', '사11', '사12'], '걷기에서 재는 것');
+  assert.deepEqual([...new Set((await check(walk(), undefined, { heightM: 1.2 })).checks.map(c => c.id).filter(id => IDS.includes(id)))], ['바5', '사8', '사11', '사14', '사15', '사16', '사12'], '걷기에서 재는 것');
 });
 
 test('등급: 아5만 경고이고 나머지는 알림이라 합격을 막지 않는다. 출처 없는 기준은 임시라고 적는다', async () => {
   for (const id of IDS) assert.equal(GAIT2_RULES[id as keyof typeof GAIT2_RULES].grade, id === '아5' ? 'warn' : 'info', id);
-  assert.deepEqual(Object.entries(GAIT2_LIMITS as Record<string, MotionLimit>).filter(([, v]) => !v.source).map(([k]) => k), ['trunkRun', 'arcNoise', 'arcWindow', 'landKnee', 'landTime', 'landTogether']);
+  assert.deepEqual(Object.entries(GAIT2_LIMITS as Record<string, MotionLimit>).filter(([, v]) => !v.source).map(([k]) => k), ['trunkRun', 'strideWalk', 'pelvisBob', 'armSwingWalk', 'arcNoise', 'arcWindow', 'landKnee', 'landTime', 'landTogether']);
   const bow = await check(walk(), c => every(c, 'chest', () => 60)); caught(bow, '사12', 'info'); assert.equal(resultOf(bow.checks.filter(c => c.id === '사12')), 'pass');
 });
 
@@ -93,6 +93,15 @@ test('사12 몸통과 머리: 40도 숙인 걷기와 35도 끄덕이는 머리�
   fine(await both(walk(), 10, 8), '사12'); caught(await both(walk(), 20, 0), '사12', 'info'); fine(await both(gait('run', 0.35, 1.6), 20, 0), '사12'); caught(await both(gait('run', 0.35, 1.6), 30, 0), '사12', 'info'); fine(await both(walk(), -10, 0), '사12');
   // 목 관절이 아니라 화면 기준: 몸통이 흔들려도 머리가 가만히 있으면 통과.
   fine(await check(walk(), c => { every(c, 'chest', f => 12 * Math.sin(2 * Math.PI * f / 24)); every(c, 'head', f => -12 * Math.sin(2 * Math.PI * f / 24)); }), '사12');
+});
+
+
+test('사14·사15·사16 걷기 보폭·골반·빈 팔: 영상보다 크게 벗어나면 알림만 내고, 보통 걷기와 달리기는 막지 않는다', async () => {
+  const ok = await check(walk()); for (const id of ['사14', '사15', '사16'] as const) fine(ok, id);
+  const wide = await check(walk(), (c, cx) => { c.speed = 2 * cx.leg * c.fps / c.frames; }); caught(wide, '사14', 'info'); assert.ok(Math.abs(line(wide, '사14').value - 2) < 0.01, line(wide, '사14').text); assert.equal(resultOf(lines(wide, '사14')), 'pass');
+  const bob = await check(walk(), (c, cx) => { c.move = { ...c.move, hip: [c.move!.hip[0], c.move!.hip[1].map((v, f) => v + 0.06 * cx.leg * Math.sin(4 * Math.PI * f / c.frames))] }; }); caught(bob, '사15', 'info'); assert.ok(line(bob, '사15').value > 0.1, line(bob, '사15').text);
+  const arm = await check(walk(), c => every(c, 'arm_L_up', f => 95 + 45 * Math.sin(2 * Math.PI * f / c.frames))); caught(arm, '사16', 'info'); assert.ok(Math.abs(line(arm, '사16').value - 90) < 2, line(arm, '사16').text);
+  const run = await check(gait('run', 0.35, 1.6)); for (const id of ['사14', '사15', '사16'] as const) assert.equal(lines(run, id).length, 0, id);
 });
 
 /** 높이 h(키의 배)를 그대로 따라 뛰어올랐다 내려서는 동작. 앞뒤 네 프레임은 서 있다. */

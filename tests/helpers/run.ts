@@ -1,5 +1,6 @@
 // run 테스트 파일들(tests/run*.test.ts)이 같이 쓰는 것.
 import { mkdtemp, readFile, writeFile, access } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drawPuppetSheet, drawPuppetReference, puppetAt, PuppetOptions, PuppetRefOptions, SEEN } from './puppet.js';
@@ -32,6 +33,8 @@ export async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, 
     extra = { ...extra, answers: file };
   }
   // into를 주면 앞선 실행의 결과 폴더에 다시 쓴다 (옛 결과가 남지 않는지 보려고).
+  // --human-hand를 주는 시험은 사용자 확인 기록도 같이 준 것으로 친다 (기록 게이트 자체는 setup 시험에서 본다).
+  if (extra.humanHands && !extra.humanConfirm) extra = { ...extra, humanConfirm: { by: 'user', at: '2026-12-27T11:00:00+09:00', input_sha256: createHash('sha256').update(await readFile(sheet)).digest('hex'), hands: extra.humanHands } };
   const dir = into ?? join(base, 'out');
   // 표준 출력의 JSON은 테스트 출력에 섞이지 않게 잠시 막고 따로 모은다.
   const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr);
@@ -62,6 +65,6 @@ export async function runSeen(opts: PuppetOptions, extra: Partial<RunOptions> = 
 
 export const near = (v: number, want: number, tol = 0.05): boolean => Math.abs(v / want - 1) <= tol;
 
-export type Stopped = { status: string; next: string[]; parts: Array<{ id: number; name: string; role: string }>; anatomy: { verdict: string; hands_swapped: boolean; items: Array<{ check: string; part: string; id: number; verdict: string; code?: string }> }; fix_guide: { file: string; items: Array<{ part: string; code: string }> } | null };
+export type Stopped = { status: string; next: string[]; parts: Array<{ id: number; name: string; role: string }>; anatomy: { verdict: string; hands_swapped: boolean; items: Array<{ check: string; part: string; id: number; verdict: string; code?: string; why: string }> }; fix_guide: { file: string; items: Array<{ part: string; code: string }> } | null };
 
 export const stopped = (r: { report: RunReport | null }): Stopped => r.report as unknown as Stopped;

@@ -206,6 +206,9 @@ const cache = new Map<string, RefMatch>(), refKeys = new WeakMap<RefImage, strin
 let hits = 0, misses = 0;
 export function clearMatchCache(): void { cache.clear(); hits = 0; misses = 0; }
 export function matchCacheStats(): { hits: number; misses: number } { return { hits, misses }; }
+/** 캐시를 파일로 남기고 불러온다 (다시 돌릴 때 같은 찾기를 반복하지 않는다). */
+export function dumpMatchCache(): string { return JSON.stringify([...cache]); }
+export function loadMatchCache(json: string): void { try { for (const [k, v] of JSON.parse(json) as Array<[string, RefMatch]>) if (cache.size < CACHE_MAX) cache.set(k, v); } catch { /* 깨진 캐시는 버린다 */ } }
 const copyMatch = (m: RefMatch): RefMatch => ({ ...m, xf: { ...m.xf } });
 function refKey(ref: RefImage): string {
   let k = refKeys.get(ref);

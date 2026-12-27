@@ -154,6 +154,9 @@ export interface SolveOptions {
   name: string;
   /** 관절 하나에 쓰는 재시도 한도. */
   maxRefine: number;
+  /** 관절 검수 캐시를 파일로 남길 때 쓰는 입력 지문. */
+  cacheSeed?: string;
+  jointCache?: Record<string, JointReport>;
   /** 눈 확인에서 나온 문제와 남은 질문 수. */
   eye: { pending: number; failed: string[] };
   /** 붙일 곳을 믿을 만큼 가리지 못했는데 답도 없는 소품들 (한 줄 설명). 하나라도 있으면 합격으로 치지 않는다. */
@@ -180,6 +183,8 @@ export interface SolveOptions {
   refCentres?: Record<string, [number, number]>;
   /** 기준 그림에서 이름을 견줄 근거를 하나도 얻지 못했다. */
   refUnseen?: boolean;
+  /** 손 좌우를 사람이 직접 확인해 준 값(--human-hand)으로 통과했다. 점수에 상한을 둔다. */
+  humanHand?: boolean;
   /** 기준 그림과, 거기서 찾은 파츠의 변환(시트 → 기준 그림)과 맞은 점수. 색과 관절점을 견준다. */
   refView?: { ref: Raster; found: Record<string, Xf>; score: Record<string, number> };
   /** 시트에서 지운 배경색 (가10). 없으면 모르는 것으로 친다. */
@@ -204,6 +209,16 @@ const FINAL_CHECKS = 9;
 const lenOf = (rig: Built['rig']) => (b: string): number => rig.bones.find(x => x.name === b)?.len ?? 0;
 
 interface Evaluated { pick: JointPick; report: JointReport }
+
+/**
+ * 점수가 같은 후보끼리의 순서를 후보 내용으로 고정한다.
+ * 같은 입력에서 실행마다 다른 안이 골라지지 않게, 동점일 때의 순서를 입력 순서에만 맡기지 않는다.
+ */
+export const pickTie = (a: Evaluated, b: Evaluated): number => {
+  const ka = JSON.stringify(a.pick), kb = JSON.stringify(b.pick);
+  return ka < kb ? -1 : ka > kb ? 1 : 0;
+};
+const byScore = (a: Evaluated, b: Evaluated): number => b.report.score - a.report.score || pickTie(a, b);
 
 /** 기준 그림에서 찾은 파츠를 색과 관절점을 견주는 데 써도 될 만큼 맞은 점수 (잠정). */
 const REF_SURE = 0.6;
@@ -272,9 +287,11 @@ export class Solver {
   constructor(private opt: SolveOptions) {
     this.seenLegs = Object.keys(opt.refCentres ?? {}).filter(n => /^leg_/.test(n));
     this.spots = { ...limbSpots(opt.analysis, opt.refView, this.seenLegs), ...wristSpots(opt.analysis, opt.refView, this.seenLegs) };
+    if (opt.jointCache) for (const [k, v] of Object.entries(opt.jointCache)) this.cache.set(k, v);
   }
 
   private log(a: Omit<Attempt, 'n'>): void { this.attempts.push({ n: this.attempts.length + 1, ...a }); }
+  dumpJointCache(): string { return JSON.stringify(Object.fromEntries(this.cache)); }
 
   /** 붙는 관절의 검수 입력을 만든다. */
   rigidInput(joint: string, pick: JointPick, scale: Record<string, number>): RigidInput | null {
@@ -328,7 +345,7 @@ export class Solver {
   }
 
   private evalRigid(joint: string, pick: JointPick, scale: Record<string, number>, phase: Attempt['phase'], scaleName: string): JointReport | null {
-    const key = `${joint}|${this.scaleKey(joint, scale)}|${pick.child[0].toFixed(1)},${pick.child[1].toFixed(1)}|${pick.parent[0].toFixed(1)},${pick.parent[1].toFixed(1)}`;
+    const key = `${this.opt.cacheSeed ?? ''}|${joint}|${this.scaleKey(joint, scale)}|${pick.child[0].toFixed(1)},${pick.child[1].toFixed(1)}|${pick.parent[0].toFixed(1)},${pick.parent[1].toFixed(1)}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
     const inp = this.rigidInput(joint, pick, scale);
@@ -381,7 +398,7 @@ export class Solver {
   private poolOf(joint: string, list: readonly JointPick[], scale: Record<string, number>, scaleName: string): Evaluated[] {
     const kind = joint.split('_')[0], out: Evaluated[] = [];
     for (const pick of list) { const report = this.evalRigid(joint, pick, scale, 'candidate', scaleName); if (report) out.push({ pick, report }); }
-    out.sort((x, y) => y.report.score - x.report.score);
+    out.sort(byScore);
     // 목과 손목: 윤곽선이 옆으로 어긋난 후보는 이어지게 옮긴 것으로 바꾼다.
     if (kind === 'neck' || kind === 'wrist') {
       const h = this.heightOf(scale);
@@ -392,7 +409,7 @@ export class Solver {
         // 옮겨서 다른 검사가 새로 걸리면 옮기지 않는다.
         if (report && (report.clean || !e.report.clean) && report.score > e.report.score - 6) out[i] = { pick: al.pick, report };
       });
-      out.sort((x, y) => y.report.score - x.report.score);
+      out.sort(byScore);
     }
     // 재시도: 합격한 후보가 없을 때, 점수가 좋은 두 후보에서 출발해 축점과 소켓을 조금씩 옮긴다.
     if (out.length && !out.some(e => e.report.clean)) {
@@ -421,7 +438,7 @@ export class Solver {
           }
         }
       }
-      out.sort((x, y) => y.report.score - x.report.score);
+      out.sort(byScore);
     }
     return out;
   }
@@ -431,8 +448,8 @@ export class Solver {
     if (!pool.length) return undefined;
     const passing = pool.filter(e => e.report.clean);
     const order = !passing.length || (preset !== 'tight' && preset !== 'cue') ? pool
-      : preset === 'tight' ? [...passing].sort((a, b) => (b.report.depth ?? 0) - (a.report.depth ?? 0) || b.report.score - a.report.score)
-      : [...passing].sort((a, b) => b.pick.prior - a.pick.prior || b.report.score - a.report.score);
+      : preset === 'tight' ? [...passing].sort((a, b) => (b.report.depth ?? 0) - (a.report.depth ?? 0) || byScore(a, b))
+      : [...passing].sort((a, b) => b.pick.prior - a.pick.prior || byScore(a, b));
     return this.firstGood(order.slice(0, LOOK_AT).map(e => ({ v: this.inspect(joint, e, scale), e }))).e;
   }
 
@@ -445,14 +462,14 @@ export class Solver {
     const key = (e: Evaluated): number => preset !== 'tight' && preset !== 'cue' ? e.report.score
       : preset === 'tight' ? (e.report.clean ? 1000 : 0) + (e.report.depth ?? 0) * 100 + e.report.score / 100
       : (e.report.clean ? 1000 : 0) + e.pick.prior * 100 + e.report.score / 100;
-    const best = (pool: Evaluated[], lb: string): Evaluated | undefined => pool.filter(e => label(e) === lb).sort((a, b) => key(b) - key(a))[0];
+    const best = (pool: Evaluated[], lb: string): Evaluated | undefined => pool.filter(e => label(e) === lb).sort((a, b) => key(b) - key(a) || pickTie(a, b))[0];
     const pairs: Array<{ v: number; R: Evaluated; L: Evaluated }> = [];
     for (const lb of new Set(pr.map(label))) {
       const r = best(pr, lb), l = best(pl, lb);
       if (r && l) pairs.push({ v: key(r) + key(l), R: r, L: l });
     }
     if (!pairs.length) return { R: solo('R'), L: solo('L') };
-    pairs.sort((a, b) => b.v - a.v);
+    pairs.sort((a, b) => b.v - a.v || pickTie(a.R, b.R) || pickTie(a.L, b.L));
     const e = this.firstGood(pairs.slice(0, LOOK_AT).map(q => ({ v: { ...this.inspect(`${kind}_R`, q.R, scale), more: this.inspect(`${kind}_L`, q.L, scale) }, e: q }))).e;
     return { R: e.R, L: e.L };
   }
@@ -634,7 +651,8 @@ export class Solver {
     const wsum = joints.reduce((s, j) => s + (j.kind === 'rigid' ? 1 : 0.6), 0) || 1;
     let score = joints.reduce((s, j) => s + j.score * (j.kind === 'rigid' ? 1 : 0.6), 0) / wsum;
     score = withProportion(score, global);
-    for (const g of global) if (!g.pass && g.kind === 'fail' && g.share === undefined) score -= 4;
+    // 재지 못한 것(측정 실패)은 그림 문제가 아니라서 감점하지 않는다. 묻기만 한다.
+    for (const g of global) if (!g.pass && g.kind === 'fail' && g.share === undefined && !(g.code ?? '').endsWith('_UNMEASURED')) score -= 4;
     const r: SolvedRig = { variant: v, choice, built, joints, global, score: 0, raw: Math.max(0, Math.round(score * 10) / 10), lines: [], judged: judge([]), verdict: 'pass', pass: true, checked, summary: '', diff: '' };
     r.lines = this.allLines(r, lines);
     this.rejudge(r);
@@ -645,7 +663,7 @@ export class Solver {
     r.judged = judge(r.lines, this.opt.answers, RUN_NEEDS);
     // 빠진 검사도 결과 목록에 보이게 한다.
     for (const l of r.judged.unjudged) if (!r.lines.includes(l)) r.lines.push(l);
-    r.verdict = r.judged.verdict; r.pass = r.verdict === 'pass'; r.score = shownScore(r.raw, r.verdict);
+    r.verdict = r.judged.verdict; r.pass = r.verdict === 'pass'; r.score = shownScore(r.raw, r.verdict, this.opt.humanHand);
   }
 
   /** 모든 검사를 결과 줄로 모은다. */

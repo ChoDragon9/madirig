@@ -22,6 +22,8 @@ test('점수: 불합격인 안은 원래 점수가 아무리 높아도 합격이
   assert.equal(shownScore(91.2, 'pass'), 91.2, '합격한 안의 점수는 그대로');
   assert.ok(shownScore(98.8, 'fail') > shownScore(60, 'fail'), '불합격끼리의 차례는 남는다');
   assert.ok(Number.isFinite(shownScore(NaN, 'fail')));
+  assert.equal(shownScore(98.8, 'pass', true), 94.9, '사람 확인 손으로 통과하면 점수 상한');
+  assert.equal(shownScore(90, 'pass', true), 90, '상한 아래는 그대로');
 });
 
 const shape = (joints: Shape['joints'], hand = 1, height = MAX_SCREEN_HEIGHT * 2): Shape => ({ height, joints, parts: { hand_R: { scale: hand, size: 100 } } });
@@ -97,9 +99,11 @@ test('팔꿈치 다시 시도: 잘못된 자리의 팔꿈치는 폭만 바꾸지
 });
 
 test('나16 손 크기의 질문: 머리의 배율만 다른 안에서는 같은 손을 또 묻지 않는다', () => {
-  const r = solver(undefined, { sheet: {}, reference: { head: 0.9 } }).solve(), ids = (s: string): string[] => r.rigs.filter(q => q.variant.scale === s).flatMap(q => q.lines.filter(l => l.id === '나16' && l.where === '손').map(l => lookId(l)));
-  assert.ok(ids('sheet').length && ids('reference').length, `두 배율의 안이 다 있어야 한다: ${r.rigs.map(q => q.variant.scale)}`);
-  assert.equal(new Set([...ids('sheet'), ...ids('reference')]).size, 1);
+  // 고른 안 셋에 두 배율이 다 들어간다고 보지 않는다. 배율마다 따로 풀어 질문 이름이 같은지 본다.
+  const ids = (scaleSets: Record<string, Record<string, number>>): string[] => solver(undefined, scaleSets).solve().rigs.flatMap(q => q.lines.filter(l => l.id === '나16' && l.where === '손').map(l => lookId(l)));
+  const sheet = ids({ sheet: {} }), reference = ids({ reference: { head: 0.9 } });
+  assert.ok(sheet.length && reference.length, '두 배율 모두 손 크기 질문이 있어야 한다');
+  assert.equal(new Set([...sheet, ...reference]).size, 1);
 });
 
 test('세 안: 기본 시트에서도 화면에서 1px 넘게 다른 안 셋이 나오고, 1안과 다른 점을 말로 적는다', () => {

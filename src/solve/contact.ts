@@ -8,7 +8,7 @@ import { eunNeun } from '../core/ko.js';
 import type { RefImage } from '../core/refmatch.js';
 import type { PartPiece } from '../core/split.js';
 import { CheckLine, checkLine } from '../core/verdict.js';
-import { VISIBLE_PX, toScreenPx } from '../core/screen.js';
+import { VISIBLE_PX, toScreenPx, unitsPerScreenPx } from '../core/screen.js';
 
 /** 그림을 이루는 덩어리마다 번호를 매긴다 (여덟 방향으로 이어진 것). 0은 배경. */
 function components(on: (p: number) => boolean, w: number, h: number): Int32Array {
@@ -63,6 +63,25 @@ export function pieceGap(a: PartPiece, xa: Xf, b: PartPiece, xb: Xf): number {
   return Math.max(0, Math.sqrt(d) - (xa.s + xb.s) / 2);
 }
 
+/** 소품 둘레 가운데 붙는 곳에 닿은 몫. 모서리에 살짝 걸친 것만으로는 닿았다고 보지 않기 위해 잰다. */
+export function contactShare(piece: PartPiece, xf: Xf, targets: Array<{ piece: PartPiece; xf: Xf }>, tol: number): number {
+  const r = rim(piece, xf); if (!r.length) return 0;
+  const rims = targets.map(t => rim(t.piece, t.xf));
+  let near = 0;
+  for (let i = 0; i < r.length; i += 2) {
+    const x = r[i], y = r[i + 1];
+    const hit = targets.some((t, k) => {
+      const [u, v] = xfInvert(t.xf, x, y), a = Math.floor(u - t.piece.box.x), b = Math.floor(v - t.piece.box.y);
+      if (a >= 0 && b >= 0 && a < t.piece.box.w && b < t.piece.box.h && t.piece.mask[b * t.piece.box.w + a]) return true;
+      const rb = rims[k];
+      for (let j = 0; j < rb.length; j += 2) { const dx = x - rb[j], dy = y - rb[j + 1]; if (dx * dx + dy * dy <= tol * tol) return true; }
+      return false;
+    });
+    if (hit) near++;
+  }
+  return near / (r.length / 2);
+}
+
 /** 파츠 시트의 점에서 파츠 그림까지의 거리 (시트 px). 그림 안이면 0. */
 export function pointGap(p: PartPiece, at: [number, number]): number {
   let d = Infinity;
@@ -92,9 +111,13 @@ export function contactLines(built: Built, placements: Placement[], isProp: (nam
     // 쥐는 점이 그림에서 얼마나 벗어났는지는 까닭을 찾게 적어만 둔다: 손바닥 가운데로 어림한 점이라, 가는 자루를 바르게 쥔 그림에서도 조금 벗어난다.
     const off = pl.mode === 'held' && pl.grip ? toScreenPx(pointGap(piece, pl.grip) * xf.s, -built.rig.bounds.y0) : 0, grip = off >= VISIBLE_PX.value ? `. 손의 쥐는 점은 소품 그림에서 화면 ${off.toFixed(1)}px 벗어나 있어요 (어림한 점이라 판정에는 쓰지 않아요)` : '';
     const to = KO[pl.anchor] ?? pl.anchor, away = `${to}에서 화면 ${px.toFixed(1)}px (키의 ${(gap / H * 100).toFixed(1)}%) 떨어져 있어요`, floats = joined[pl.part] === false, touching = px < VISIBLE_PX.value;
+    // 모서리에 살짝 걸치면 거리는 0이어도 떨어진 조각이다 (마몬 치마: 몸통과 겹친 몫 0.5%, 닿은 둘레 6%).
+    // 손에 든 것은 쥔 자리만 닿는 것이 자연스러워 둘레 몫을 보지 않는다.
+    const share = touching && pl.mode !== 'held' ? contactShare(piece, xf, on.map(n => ({ piece: built.pieces.get(n)!, xf: built.xf.get(n)! })), (xf.s + Math.max(...on.map(n => built.xf.get(n)!.s))) / 2 + VISIBLE_PX.value * unitsPerScreenPx(-built.rig.bounds.y0)) : 1;
+    const barely = touching && share < 0.1;
     return checkLine({
-      id: '나17', label: '소품이 몸에 닿는가', grade: 'ask', pass: touching || floats, value: px, limits: VISIBLE_PX, code: 'PROP_FLOATING', where: pl.part, show: 'poses.webp', about: `${about}|${pl.anchor}`,
-      text: (touching ? `${to}에 닿아 있어요` : floats ? `${away}. 기준 그림에서도 ${eunNeun(pl.part)} 몸과 떨어져 있어요` : `${away}. 기준 그림에서는 몸에 닿아 있어요`) + grip,
+      id: '나17', label: '소품이 몸에 닿는가', grade: 'ask', pass: (touching && !barely) || floats, value: px, limits: VISIBLE_PX, code: 'PROP_FLOATING', where: pl.part, show: 'poses.webp', about: `${about}|${pl.anchor}`,
+      text: (barely && !floats ? `${to} 모서리에 살짝 걸쳤을 뿐이에요. 닿은 둘레는 소품 둘레의 ${(share * 100).toFixed(1)}%예요. 떨어진 조각이 아닌지 보고 답해 주세요` : touching ? `${to}에 닿아 있어요` : floats ? `${away}. 기준 그림에서도 ${eunNeun(pl.part)} 몸과 떨어져 있어요` : `${away}. 기준 그림에서는 몸에 닿아 있어요`) + grip,
     });
   });
 }

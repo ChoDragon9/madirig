@@ -344,13 +344,17 @@ const ko = (s: HandSide): string => (s === 'right' ? '오른손' : '왼손');
 const armKo = (side: 'R' | 'L'): string => (side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)');
 const SOURCE_KO: Record<string, string> = { model: '손 인식 모델', 'model+answer': '손 인식 모델과 눈 확인 답', answer: '눈 확인 답', human: '사용자가 --human-hand로 직접 확인한 답' };
 
-/** 손 하나에 대한 답을 읽는다. */
-export function readHandAnswer(id: number, checks: Record<string, string> | undefined): { side: HandSide | null; conflict: boolean; evidence: 'full' | 'weak' | 'none'; surface?: string; thumb?: string; direct?: string } {
+/** 손 하나에 대한 답을 읽는다. 쓸 수 없는 값(ok 같은 것)은 invalid에 적어, 무엇이 유효한 값인지 알려줄 수 있게 한다. */
+export function readHandAnswer(id: number, checks: Record<string, string> | undefined): { side: HandSide | null; conflict: boolean; evidence: 'full' | 'weak' | 'none'; surface?: string; thumb?: string; direct?: string; invalid: string[] } {
   const direct = checks?.[`hand_${id}_is`], surface = checks?.[`hand_${id}_surface`], thumb = checks?.[`hand_${id}_thumb`];
+  const invalid: string[] = [];
+  if (surface !== undefined && !['palm', 'back', 'unsure'].includes(surface)) invalid.push(`hand_${id}_surface='${surface}' (palm|back|unsure 중 하나여야 해요)`);
+  if (thumb !== undefined && !['left', 'right', 'hidden', 'unsure'].includes(thumb)) invalid.push(`hand_${id}_thumb='${thumb}' (left|right|hidden|unsure 중 하나여야 해요)`);
+  if (direct !== undefined && !['right', 'left', 'unsure'].includes(direct)) invalid.push(`hand_${id}_is='${direct}' (right|left|unsure 중 하나여야 해요)`);
   const derived = sideFromEvidence(surface, thumb);
   const d = direct === 'right' || direct === 'left' ? direct : null;
-  if (d && derived && d !== derived) return { side: null, conflict: true, evidence: 'full', surface, thumb, direct };
-  return { side: d ?? derived, conflict: false, evidence: derived ? 'full' : d ? 'weak' : 'none', surface, thumb, direct };
+  if (d && derived && d !== derived) return { side: null, conflict: true, evidence: 'full', surface, thumb, direct, invalid };
+  return { side: d ?? derived, conflict: false, evidence: derived ? 'full' : d ? 'weak' : 'none', surface, thumb, direct, invalid };
 }
 
 /**
@@ -360,11 +364,11 @@ export function readHandAnswer(id: number, checks: Record<string, string> | unde
  *  1. 사용자가 명령 옵션으로 직접 확인해 준 쪽 (opts.human, --human-hand). 답 파일로는 줄 수 없다.
  *  2. 손 인식 모델의 판정. 눈 확인 답이 있는데 모델과 다르면 정하지 않고 사람에게 넘긴다.
  *  3. 모델이 판정하지 못했으면 눈 확인 답. 다만 비서의 답만으로는 통과시키지 않는다: 반대로 답해도 도구가 알 수 없어서, 맞는 손이라는 답은 사용자의 확인을 기다린다 (HAND_HUMAN_NEEDED).
- * 손 두 개가 서로 반대로만 붙어 있으면(둘 다 반대쪽) 이름을 바꿔 붙이라고 handsSwapped로 알린다.
+ * 손 두 개가 서로 반대여도 이름을 맞바꿔 통과시키지 않는다. 둘 다 반대쪽이면 불합격이다.
  */
 export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInput[], checks: Record<string, string> | undefined, opts: GateOptions = {}): AnatomyResult {
   const items: AnatomyItem[] = opts.roster ? rosterItems(opts.roster, opts.about ?? '') : [];
-  let handsSwapped = false;
+  const handsSwapped = false;
 
   // 손.
   const read = hands.map(h => {
@@ -381,11 +385,9 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
   });
   const live = read.filter(r => !r.symmetric);
   const decided = live.filter(r => r.side);
-  if (decided.length === 2 && read.length === 2 && decided.every(r => r.side !== needOf(r.h.side)) && decided[0].side !== decided[1].side) {
-    // 둘 다 반대쪽: 파츠 이름이 서로 바뀌어 붙은 것.
-    handsSwapped = true;
-    const [a, b] = decided; const sa = a.h.side; a.h = { ...a.h, side: b.h.side, name: b.h.name }; b.h = { ...b.h, side: sa, name: `hand_${sa}` };
-  }
+  // 둘 다 반대쪽이어도 이름을 맞바꿔 통과시키지 않는다. 손이 좌우 바뀌어 그려진 그림이
+  // 이름 맞바꿈과 --human-hand로 우회해 높은 점수를 받는 일이 있었다 (사용자 지적 2026-12-27).
+  // 이름이 틀린 것이면 답 파일에서 이름을 고쳐 다시 실행하면 된다.
   // 한 손만 정해졌으면, 다른 손에 따라 바꿔 붙이면 되는 경우일 수 있어서 불합격을 미룬다.
   const pairPending = read.length === 2 && live.length === 2 && decided.length === 1;
   for (const r of read) {
@@ -396,20 +398,21 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     if (ans.thumb) measured.thumb = ans.thumb;
     if (ans.direct) measured.is = ans.direct;
     const base = { check: 'hand_side' as const, part: h.name, id: h.id, blocking: true, measured, table: '나1' };
-    if (r.symmetric) { items.push({ ...base, verdict: 'pass', why: `윤곽이 좌우 대칭이라(비대칭 ${(asym * 100).toFixed(1)}%) 오른손과 왼손의 구별이 없는 손 모양이에요.` }); continue; }
+    const invalidNote = ans.invalid.length && r.source !== 'human' ? ` 답 파일에 쓸 수 없는 값이 있어요: ${ans.invalid.join(', ')}. 그 답은 쓰지 않았어요.` : '';
+    if (r.symmetric) { items.push({ ...base, verdict: 'pass', why: `윤곽이 좌우 대칭이라(비대칭 ${(asym * 100).toFixed(1)}%) 오른손과 왼손의 구별이 없는 손 모양이에요.${invalidNote}` }); continue; }
     // 답 파일의 hand_<번호>_by는 비서도 적을 수 있어서 쓰지 않는다. 적혀 있으면 그렇다고 알린다.
     const byLine = checks?.[`hand_${h.id}_by`] !== undefined && r.source !== 'human' ? ` 답 파일의 hand_${h.id}_by는 사람의 확인으로 치지 않아요.` : '';
     const askHuman = `사용자가 debug/hands.webp를 직접 보고 정한 쪽을 --human-hand ${h.id}=right 또는 --human-hand ${h.id}=left로 주어야 해요.${byLine}`;
-    if (ans.conflict && r.source !== 'human') { items.push({ ...base, verdict: 'unknown', code: 'HAND_ANSWER_CONFLICT', why: `답이 서로 맞지 않아요: ${ans.surface === 'palm' ? '손바닥' : '손등'}이 보이고 엄지가 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}이면 ${ko(sideFromEvidence(ans.surface, ans.thumb)!)}인데, ${ko(ans.direct as HandSide)}이라고 답했어요. 큰 그림을 다시 보고 답해 주세요.` }); continue; }
-    if (r.modelConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_MODEL_CONFLICT', why: `손 인식 모델은 ${ko(model!.side!)}으로 판정했는데(점수 ${model!.score.toFixed(2)}) 눈 확인 답은 ${ko(ans.side!)}이에요. 둘이 달라서 리깅을 시작하지 않아요. ${askHuman}` }); continue; }
-    if (!r.side) { items.push({ ...base, verdict: 'unknown', code: 'HAND_SIDE_UNKNOWN', why: `오른손인지 왼손인지 아직 확인되지 않았어요.${model ? ` 손 인식 모델은 판정하지 못했어요: ${model.why}` : ''} debug/hands.webp를 보고 답하고, ${askHuman}` }); continue; }
+    if (ans.conflict && r.source !== 'human') { items.push({ ...base, verdict: 'unknown', code: 'HAND_ANSWER_CONFLICT', why: `답이 서로 맞지 않아요: ${ans.surface === 'palm' ? '손바닥' : '손등'}이 보이고 엄지가 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}이면 ${ko(sideFromEvidence(ans.surface, ans.thumb)!)}인데, ${ko(ans.direct as HandSide)}이라고 답했어요. 큰 그림을 다시 보고 답해 주세요. 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요.${invalidNote}` }); continue; }
+    if (r.modelConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_MODEL_CONFLICT', why: `손 인식 모델은 ${ko(model!.side!)}으로 판정했는데(점수 ${model!.score.toFixed(2)}) 눈 확인 답은 ${ko(ans.side!)}이에요. 둘이 달라서 리깅을 시작하지 않아요. ${askHuman}${invalidNote}` }); continue; }
+    if (!r.side) { items.push({ ...base, verdict: 'unknown', code: 'HAND_SIDE_UNKNOWN', why: `오른손인지 왼손인지 아직 확인되지 않았어요.${model ? ` 손 인식 모델은 판정하지 못했어요: ${model.why}` : ''} debug/hands.webp를 보고 답하고, ${askHuman}${invalidNote}` }); continue; }
     measured.side = r.side; measured.source = r.source;
     if (r.source === 'answer') measured.evidence = ans.evidence;
     const need = needOf(h.side), by = SOURCE_KO[r.source] ?? r.source;
-    if (r.side === need && r.source === 'answer') items.push({ ...base, verdict: 'unknown', code: 'HAND_HUMAN_NEEDED', why: `눈 확인 답은 ${ko(r.side)}이라 ${armKo(h.side)}에 맞지만, 손 인식 모델이 확인하지 못한 손이라 비서의 답만으로는 리깅하지 않아요 (반대로 답해도 도구가 알 수 없어요). ${askHuman}` });
-    else if (r.side === need) items.push({ ...base, verdict: 'pass', why: `${ko(r.side)}이고 ${armKo(h.side)}에 붙어요 (${by}).` });
-    else if (pairPending) items.push({ ...base, verdict: 'unknown', code: 'HAND_PAIR_PENDING', why: `이 손은 ${ko(r.side)}으로 판정됐는데(${by}) ${armKo(h.side)}에는 ${ko(need)}이 붙어야 해요. 다만 다른 손이 아직 확인되지 않아, 두 손을 바꿔 붙이면 되는 경우인지 그림을 다시 받아야 하는 경우인지 알 수 없어요. 다른 손의 답이 필요해요.` });
-    else items.push({ ...base, verdict: 'fail', code: 'HAND_WRONG_SIDE', why: `${ko(r.side)}으로 그려져 있는데 ${armKo(h.side)}에 붙는 손이라 ${ko(need)}이어야 해요 (${by}).` });
+    if (r.side === need && r.source === 'answer') items.push({ ...base, verdict: 'unknown', code: 'HAND_HUMAN_NEEDED', why: `눈 확인 답은 ${ko(r.side)}이라 ${armKo(h.side)}에 맞지만, 손 인식 모델이 확인하지 못한 손이라 비서의 답만으로는 리깅하지 않아요 (반대로 답해도 도구가 알 수 없어요). ${askHuman}${invalidNote}` });
+    else if (r.side === need) items.push({ ...base, verdict: 'pass', why: `${ko(r.side)}이고 ${armKo(h.side)}에 붙어요 (${by}).${invalidNote}` });
+    else if (pairPending) items.push({ ...base, verdict: 'unknown', code: 'HAND_PAIR_PENDING', why: `이 손은 ${ko(r.side)}으로 판정됐는데(${by}) ${armKo(h.side)}에는 ${ko(need)}이 붙어야 해요. 다만 다른 손이 아직 확인되지 않아, 두 손을 바꿔 붙이면 되는 경우인지 그림을 다시 받아야 하는 경우인지 알 수 없어요. 다른 손의 답이 필요해요.${invalidNote}` });
+    else items.push({ ...base, verdict: 'fail', code: 'HAND_WRONG_SIDE', why: `${ko(r.side)}으로 그려져 있는데 ${armKo(h.side)}에 붙는 손이라 ${ko(need)}이어야 해요 (${by}). 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요 (이름만 틀린 것이면 답 파일에서 두 손 이름을 고쳐 다시 실행하세요).${invalidNote}` });
   }
   // 한 장을 두 팔에 같이 쓰는 손(same_as): 좌우가 있는 손은 어느 쪽이든 한 팔에는 반대쪽 손이 된다. 누가 어느 쪽이라고 답해도 달라지지 않으니 묻지 않고 막는다.
   for (const r of read) if (r.h.sharedAs && !r.symmetric) {

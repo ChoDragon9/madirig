@@ -96,7 +96,9 @@ async function prove(cx: Cx, dir: string, picked: Array<{ file: string; tests: T
   }
   const reporter = 'data:text/javascript,' + encodeURIComponent('export default async function*(s){for await(const e of s)if(e.type==="test:pass"||e.type==="test:fail")yield JSON.stringify({ok:e.type==="test:pass",name:e.data.name,file:e.data.file,nesting:e.data.nesting,kind:String(e.data.details?.error?.failureType??""),why:String(e.data.details?.error?.cause?.message??e.data.details?.error?.message??"").split("\\n")[0]})+"\\n"}');
   const js = (f: string): string => join(dir, 'dist', f.replace(/\.ts$/, '.js')), env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  const ran = await runTests(dir, named, cx.limit, [`--test-reporter=${reporter}`, '--test-reporter-destination=stdout'], env);
+  // 테스트마다 한도의 9할을 제 한도로 준다. 끝나지 않는 약속을 기다리는 테스트는 Node가 스스로 끝내지 않지만, 제 한도에 걸리면 파일이 스스로 끝나 떨어진 것으로 남는다.
+  // 타이머로 오래 기다리는 테스트는 제 한도에 걸려도 타이머가 남아 파일이 끝나지 않으므로, 검수 한도에 끊겨 돌리지 못한 것으로 남는다.
+  const ran = await runTests(dir, named, cx.limit, [`--test-timeout=${Math.floor(cx.limit * 0.9)}`, `--test-reporter=${reporter}`, '--test-reporter-destination=stdout'], env);
   // 검수의 한도로 끊은 파일에서 끊겨 떨어진 것은 고침의 증명이 아니다. 스스로 끝난 파일이면, 고치기 전 코드가 끝나지 않아 떨어진 것이라 증명이다 (멈추던 버그).
   const rows = ran.flatMap(r => r.out.split('\n').filter(l => l.startsWith('{') && l.endsWith('}')).map(l => JSON.parse(l) as { ok: boolean; name: string; file?: string; nesting: number; kind: string; why: string })
     .filter(x => x.ok || r.code !== null || !/cancel|abort|timeout/i.test(x.kind)));

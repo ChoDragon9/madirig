@@ -1,5 +1,5 @@
 // 검수 도구가 git에서 읽는 것: 바뀐 줄, 어느 때의 파일, 고치기 전 코드로 만든 임시 작업 폴더.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,19 @@ import { join } from 'node:path';
 /** code가 null이면 끝까지 돌지 못한 것이다 (한도를 넘겨 끊었거나 신호로 죽음). node --test는 끊겨도 스스로 1을 내서, 끊은 쪽이 가려야 한다. */
 export interface Out { code: number | null; out: string; err: string }
 export const exec = (cmd: string, args: string[], cwd: string, more: { timeout?: number; env?: NodeJS.ProcessEnv } = {}): Promise<Out> => new Promise(done => {
-  execFile(cmd, args, { cwd, maxBuffer: 1 << 28, ...more }, (e, out, err) => done({ code: e ? (typeof e.code === 'number' && !e.killed ? e.code : null) : 0, out, err: err || (e && typeof e.code !== 'number' ? e.message : '') }));
+  // 한도를 넘겨 끊을 때 자식까지 같이 끊는다. 부모만 끊으면 멈춘 테스트가 남아 CPU를 계속 쓴다.
+  const group = process.platform !== 'win32', child = spawn(cmd, args, { cwd, env: more.env, detached: group });
+  let out = '', err = '', killed = false, settled = false;
+  const finish = (code: number | null): void => { if (!settled) { settled = true; if (timer) clearTimeout(timer); done({ code: killed ? null : code, out, err }); } };
+  const timer = more.timeout === undefined ? undefined : setTimeout(() => {
+    killed = true;
+    try { if (group && child.pid) process.kill(-child.pid, 'SIGTERM'); else child.kill('SIGTERM'); } catch { /* 이미 끝남 */ }
+    setTimeout(() => { if (settled) return; try { if (group && child.pid) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* 이미 끝남 */ } finish(null); }, 2000).unref();
+  }, more.timeout);
+  child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (d: string) => { if (out.length < (1 << 28)) out += d; }); child.stderr.on('data', (d: string) => { if (err.length < (1 << 28)) err += d; });
+  child.on('error', e => { err ||= e.message; finish(null); });
+  child.on('close', code => finish(code));
 });
 /** 저장소에 설치된 도구를 Node로 바로 부른다 (Windows에서는 npx를 execFile로 부를 수 없다). */
 export const tool = (root: string, bin: string, args: string[], cwd = root): Promise<Out> => exec(process.execPath, [join(root, 'node_modules', bin), ...args], cwd);

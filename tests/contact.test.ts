@@ -19,7 +19,7 @@ function body(extra: Record<string, { piece: PartPiece; xf: Xf }>): Built {
 }
 const worn = (part: string, anchor = 'head'): Placement => ({ part, bone: 'head', anchor, mode: 'relative', scale: 1, rot: 0, tx: 0, ty: 0, source: 'reference', confidence: 1 } as unknown as Placement);
 const held = (part: string, grip: [number, number]): Placement => ({ ...worn(part, 'hand_R'), bone: 'hand_R', mode: 'held', grip } as unknown as Placement);
-const isProp = (n: string): boolean => ['hat', 'spear', 'crown', 'ribbon'].includes(n);
+const isProp = (n: string): boolean => ['hat', 'spear', 'crown', 'ribbon', 'skirt'].includes(n);
 
 test('나17 틀린 예: 머리에서 키의 6%만큼 뜬 모자를 묻고, 얼마나 떨어졌는지 화면 px과 키 대비로 말한다', () => {
   const l = contactLines(body({ hat: { piece: box(100, 30), xf: at(-50, -520 - 30 - 31) } }), [worn('hat')], isProp, { hat: true })[0];
@@ -39,6 +39,15 @@ test('나17 맞는 예: 쓴 모자, 가운데나 자루 끝을 쥔 창, 뒷머�
   ok(body({ hat: { piece: box(100, 40), xf: at(-50, -540) } }), worn('hat')); ok(body({ hat: { piece: box(100, 30), xf: at(-50, -550) } }), worn('hat'));
   ok(body({ spear: { piece: box(6, 300), xf: at(72, -400) } }), held('spear', [3, 180])); ok(body({ spear: { piece: box(6, 300), xf: at(72, -510) } }), held('spear', [3, 290]));
   ok(body({ hair_back: { piece: box(100, 60), xf: at(-90, -570) }, crown: { piece: box(40, 20), xf: at(-85, -585) } }), worn('crown'));
+});
+
+test('나17 틀린 예: 몸통 모서리에 살짝 걸친 치마 조각은 거리가 0이어도 떨어진 조각으로 묻는다', () => {
+  // 몸통은 x -50..50, y -400..0. 치마는 x 48..208, y -40..140이라 모서리 2x40만 겹치고 나머지는 발밑에 떨어져 있다.
+  const l = contactLines(body({ skirt: { piece: box(160, 180), xf: at(48, -40) } }), [worn('skirt', 'torso')], isProp, { skirt: true })[0];
+  assert.equal(l.pass, false); assert.equal(l.value, 0); assert.match(l.text, /모서리에 살짝 걸쳤을 뿐/); assert.match(l.text, /닿은 둘레는 소품 둘레의/);
+  // 몸통에 제대로 겹친 치마는 묻지 않는다.
+  const ok = contactLines(body({ skirt: { piece: box(160, 180), xf: at(-80, -200) } }), [worn('skirt', 'torso')], isProp, { skirt: true })[0];
+  assert.ok(ok.pass, ok.text);
 });
 
 test('나17 맞는 예: 기준 그림에서도 떨어져 있는 소품은 거리만 적고 묻지 않는다. 기준 그림을 모르면 봐주지 않는다', () => {

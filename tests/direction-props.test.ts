@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { drawPuppetReference } from './helpers/puppet.js';
 import { prepareRef } from '../src/core/refmatch.js';
-import { placeWithReference, chooseAnchor, nearestPixel, WORN_SHARE, TOUCH, BRUSH, NEAR_GAP, BIG_PROP } from '../src/solve/place.js';
+import { placeWithReference, chooseAnchor, nearestPixel, keepHand, WORN_SHARE, TOUCH, BRUSH, NEAR_GAP, BIG_PROP } from '../src/solve/place.js';
 import { load, propNames, propsOn, cand } from './helpers/place.js';
 
 test('소품 붙일 곳: 모자는 머리에, 막대는 쥔 손에 붙는다', () => {
@@ -218,4 +218,11 @@ test('소품 붙일 곳: 기준 그림에서 손이 가려져 있으면 그 손�
     const r = place.found.hand_R, l = place.found.hand_L;
     assert.ok(Math.abs(r.tx - l.tx) > 60 || place.matches.hand_L.score === 0, '두 손을 같은 자리에서 찾으면 안 된다');
   }
+});
+
+test('두 손 같은 자리: 어깨 거리 차이가 근소하면 앞쪽 손을 남겨 실행마다 뒤집히지 않는다', () => {
+  assert.equal(keepHand(100, 103), 'hand_R');
+  assert.equal(keepHand(103, 100), 'hand_R', '5% 안이면 앞쪽 손');
+  assert.equal(keepHand(120, 100), 'hand_L', '또렷이 가까우면 그 손');
+  assert.equal(keepHand(100, 120), 'hand_R');
 });

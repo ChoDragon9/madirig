@@ -9,9 +9,12 @@ export const WANTED = 3;
 export const FAIL_CEILING = 50;
 
 /** 보여 줄 점수. 불합격이면 반으로 눌러 50점 아래로, 아니면 50점 위로 둔다. 그래서 다른 실행과 견줘도 불합격이 합격보다 높지 않다. */
-export function shownScore(raw: number, verdict: Verdict): number {
+/** 사람이 직접 확인해 준 손 값(--human-hand)으로 통과한 안의 점수 상한. 확인이 진짜 사용자 확인인지 도구는 알 수 없어서, 높은 점수만으로 통합 기준으로 삼지 않게 한다. */
+export const HUMAN_HAND_CEILING = 94.9;
+export function shownScore(raw: number, verdict: Verdict, humanHand = false): number {
   const v = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 0));
-  return verdict === 'fail' ? Math.floor(v / 100 * (FAIL_CEILING - 0.1) * 10) / 10 : Math.round(Math.max(FAIL_CEILING, v) * 10) / 10;
+  const shown = verdict === 'fail' ? Math.floor(v / 100 * (FAIL_CEILING - 0.1) * 10) / 10 : Math.round(Math.max(FAIL_CEILING, v) * 10) / 10;
+  return humanHand ? Math.min(shown, HUMAN_HAND_CEILING) : shown;
 }
 
 /** 안 하나에서 다른 정도를 재는 데 쓰는 값. 관절은 몸통에 견준 자리, 파츠는 배율과 그림의 긴 변 (모두 리그 좌표). */

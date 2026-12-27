@@ -15,7 +15,7 @@ export interface PlaceResult {
   /** 기준 그림에서 이름을 견줄 근거를 하나도 얻지 못했다 (나14를 물어야 한다). */
   unseen?: boolean;
   /** 파츠별 맞춤 결과. */
-  matches: Record<string, { score: number; scale: number; rot: number }>;
+  matches: Record<string, { score: number; scale: number; rot: number; x: number; y: number }>;
   /** 파츠 시트 좌표 → 기준 그림 좌표 (확인용 그림에 쓴다). */
   found: Record<string, Xf>;
   /** 한 장으로는 그리는 순서를 맞출 수 없는 파츠: 일부는 기준 파츠 앞, 일부는 뒤. */
@@ -69,6 +69,12 @@ export const FIRM_GRIP = 0.5;
 export const BIG_PROP = 0.6;
 /** 소품 넓이의 이만큼이 몸통 위에 놓여 있으면 몸통에 붙은 장식으로 본다 (잠정 값, 묻기만 정한다). */
 export const MOSTLY_ON = 0.8;
+/**
+ * 두 손이 같은 자리에서 찾아졌을 때 남길 손. 그 자리에서 제 어깨까지의 거리로 정하되,
+ * 거리가 5% 안으로 비슷하면 앞쪽 손(hand_R)을 남긴다. 근소한 거리 차이는 어느 손인지의 근거가 되지 못하고,
+ * 실행마다 미세한 계산 차이로 남길 손이 뒤집히면 점수가 크게 갈린다 (A06: ok 53.4와 below 22.8).
+ */
+export const keepHand = (distR: number, distL: number): 'hand_R' | 'hand_L' => (distR <= distL * 1.05 ? 'hand_R' : 'hand_L');
 export interface AnchorChoice {
   /** 고른 곳. 고르지 못했으면 빈 문자열. */
   anchor: string;
@@ -381,7 +387,8 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
     const mr = matches.get('hand_R')!, ml = matches.get('hand_L')!;
     if (footprintOverlap(piece('hand_R'), mr, piece('hand_L'), ml).share >= 0.5 || footprintOverlap(piece('hand_L'), ml, piece('hand_R'), mr).share >= 0.5) {
       const p = at('hand_R', mr), dist = (sd: 'R' | 'L'): number => far(sd, p);
-      const keep = dist('R') <= dist('L') ? 'hand_R' : 'hand_L', move = keep === 'hand_R' ? 'hand_L' : 'hand_R';
+      const keep = keepHand(dist('R'), dist('L')), move = keep === 'hand_R' ? 'hand_L' : 'hand_R';
+      progress?.(`두 손이 같은 자리에서 찾아졌어요. 어깨까지 거리 앞쪽 ${dist('R').toFixed(1)}, 뒤쪽 ${dist('L').toFixed(1)}이라 ${keep}를 남겨요`);
       const blocked = frontClaims.map(c => c.slice());
       claim(piece(keep), matches.get(keep)!, ref, blocked);
       let m2 = find(move, blocked);
@@ -399,7 +406,8 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   // 두 손이 서로의 자리에 있으면 (비슷하게 생긴 손은 어느 쪽에 먼저 얹힐지가 0.01 차이로 갈린다) 자리를 바꿔 본다. 바꿔도 맞는 점수가 거의 같을 때만 바꾼다.
   if (handNames.length === 2 && !badHands.has('hand_R') && !badHands.has('hand_L')) {
     const mr = matches.get('hand_R')!, ml = matches.get('hand_L')!, pr = at('hand_R', mr), pl = at('hand_L', ml);
-    if (far('R', pl) + far('L', pr) < far('R', pr) + far('L', pl)) {
+    // 거리 합이 2% 안으로 비슷하면 바꾸지 않는다. 근소한 차이는 근거가 되지 못하고 실행마다 뒤집힐 수 있다.
+    if (far('R', pl) + far('L', pr) < (far('R', pr) + far('L', pl)) * 0.98) {
       const near = (n: string, p: [number, number]): RefMatch => matchPart(piece(n), ref, { scaleMin: K * 0.76, scaleMax: K * 1.28, rotations: rotsOf(n), claimed: frontClaims, window: { x0: p[0] - refH * 0.03, y0: p[1] - refH * 0.03, x1: p[0] + refH * 0.03, y1: p[1] + refH * 0.03 } });
       const r2 = near('hand_R', pl), l2 = near('hand_L', pr);
       if (r2.score >= HAND_MIN && l2.score >= HAND_MIN && r2.score + l2.score >= mr.score + ml.score - ALIKE) { matches.set('hand_R', r2); matches.set('hand_L', l2); progress?.('두 손이 서로의 자리에서 찾아져 바꿨어요 (바꿔도 점수가 거의 같아요)'); }
@@ -592,7 +600,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
     refCentres[n] = xfInvert(mt.xf, rx, ry);
   }
   const out: PlaceResult['matches'] = {};
-  for (const [n, m] of matches) out[n] = { score: Math.round(m.score * 1000) / 1000, scale: Math.round(m.scale / mt.scale * 1000) / 1000, rot: m.rot };
+  for (const [n, m] of matches) { const [x, y] = xfApply(m.xf, piece(n).cx, piece(n).cy); out[n] = { score: Math.round(m.score * 1000) / 1000, scale: Math.round(m.scale / mt.scale * 1000) / 1000, rot: m.rot, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }; }
   // 버린 손은 확인용 그림에 그리지 않게 점수를 0으로 적는다 (원래 점수는 진행 기록에 남는다).
   for (const n of badHands) if (out[n]) out[n] = { ...out[n], score: 0 };
   const found: Record<string, Xf> = {};

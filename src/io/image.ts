@@ -67,8 +67,9 @@ export async function writeAnimatedWebp(path: string, frames: Raster[], delayMs:
     buf.set(f.data, i * w * h * 4);
   });
   const delay = Array.isArray(delayMs) ? delayMs : frames.map(() => delayMs);
+  // 미리보기용이라 압축에 오래 매달리지 않는다: effort 4는 1보다 두 배쯤 느리고 파일만 조금 작다 (직접 잰 값).
   await sharp(buf, { raw: { width: w, height: h * frames.length, channels: 4, pageHeight: h }, limitInputPixels: false } as Parameters<typeof sharp>[1])
-    .webp({ quality, effort: 4, loop: 0, delay })
+    .webp({ quality, effort: 0, loop: 0, delay })
     .toFile(path);
 }
 

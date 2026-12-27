@@ -74,7 +74,7 @@ export interface RunReport {
   input: { image: string; sha256: string; size: [number, number]; reference: string | null; mode: string };
   parts: Array<{ id: number; name: string; role: string; confidence: number; why: string }>;
   placements: Array<{ part: string; on: string; source: string; confidence: number }>;
-  reference: null | { scales: Record<string, number> | null; matches: Record<string, { score: number; scale: number; rot: number }> };
+  reference: null | { scales: Record<string, number> | null; matches: Record<string, { score: number; scale: number; rot: number; x: number; y: number }> };
   candidates: Array<{
     id: number; score: number; pass: boolean; verdict: Verdict; summary: string; diff: string;
     files: { rig: string; score: string; preview?: string; poses?: string; seams?: string; bends?: string };
@@ -105,6 +105,7 @@ interface BuildArgs {
   dir: string; name: string; version: string; input: string; sha: string; sheet: { w: number; h: number }; refPath?: string;
   names: NamingResult; split: SplitResult; place: PlaceResult; solved: SolveResult; questions: Question[]; pending: string[]; eyeFailed: string[];
   guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean; handsSwapped: boolean; anatomy: AnatomyReport;
+  humanConfirm?: { by: string; at: string; input_sha256: string; hands: Record<string, string> };
 }
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
@@ -180,7 +181,10 @@ export function buildReport(a: BuildArgs): RunReport {
   if (lost.length) next.push(`리그에서 빠진 파츠가 있어요 (${lost.join(', ')}). answers.json의 parts와 attach에 이름과 붙는 곳을 적어 주세요.`);
   // 합격하지 못했으면 가이드로 보내지 않은 것마다 다음에 바꿔 볼 것을 적는다. 할 일이 하나도 없이 끝나지 않게 한다.
   if (!anyPass && (status !== 'review' || !next.length)) next.push(...nextSteps(best.verdict, j, !!a.guide, l => a.solved.partsLimits.some(q => q.code === l.code && jointKo(q.joint) === l.where)));
-  if (anyPass) next.push('compare.webp에서 안들을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.');
+  if (anyPass) next.push('compare.webp에서 안들을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.', '걷기·달리기 클립(contact_R/contact_L 이벤트, speed, plant)은 animate를 돌려야 나옵니다. run만으로는 클립을 확인할 수 없어요.');
+  // --human-hand로 통과한 손은 점수만 보고 통합 기준으로 삼지 않게 보고서 맨 앞에 표시한다.
+  const humanHands = a.anatomy.items.filter(i => i.measured.source === 'human');
+  if (humanHands.length) notices.unshift({ code: 'HAND_HUMAN_NEEDED', title: '손 좌우를 사람이 직접 확인해 준 값으로 통과함', kind: 'input', where: humanHands.map(i => i.part).join(', '), candidate: 0, detail: `--human-hand로 준 값으로 통과했어요. 확인 기록: ${a.humanConfirm ? `by=${a.humanConfirm.by}, at=${a.humanConfirm.at}, input_sha256=${a.humanConfirm.input_sha256}, hands=${JSON.stringify(a.humanConfirm.hands)}` : '없음'}. 점수만 보고 통합 기준으로 삼지 마세요.`, fix: '사용자가 확인하지 않았다면 손 좌우 틀림으로 보고 그림을 다시 받으세요.' });
 
   return {
     tool: 'madirig', version: a.version, status, name: a.name, verdict,
