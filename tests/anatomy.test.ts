@@ -2,7 +2,7 @@
 // 테스트 이름 앞의 나2, 나3 ...은 검사 기준표의 번호다. 검사마다 표의 "잡아야 할 틀린 예"와 "막으면 안 되는 맞는 예"를 넣는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anatomyGate, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, TORSO_MATCH, torsoDoubt, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
+import { anatomyGate, sideFromEvidence, lookAnswer, gateLookId, anatomyLines, GATE_LIMITS, HAND_SEEN, HAND_REVERSED, HAND_WRIST_WARN, TORSO_MATCH, torsoDoubt, LimbInput, HandInput, DirectionFinding, ARM_END_RATIO, ARM_TOP_WRIST, BEND_LIMIT, ELBOW_WARN, ELBOW_ERROR, KNEE_WARN, KNEE_ERROR, FOOT_CLEAR, FOOT_BACKWARD_CLEAR } from '../src/core/anatomy.js';
 import type { LimbLandmarks, HandLandmarks } from '../src/core/landmarks.js';
 import { explain } from '../src/core/problems.js';
 import { judge, lookId, isProvisional } from '../src/core/verdict.js';
@@ -85,8 +85,12 @@ test('나2 팔꿈치: 22도 넘게 거꾸로 꺾인 팔은 리깅을 막고, 10�
   assert.equal(ans(said, 'arm_bend').code, 'ARM_BENT_BACKWARD');
   // unsure는 답이 아니다.
   assert.equal(ans(gate(15, { [L('나2', 'arm_R')]: 'unsure' }), 'arm_bend').verdict, 'unknown');
-  // 앞으로 굽은 팔(정상 방향)은 얼마든지 통과.
-  assert.equal(ans(gate(-40), 'arm_bend').verdict, 'pass');
+  // 앞으로 살짝 굽은 팔(정상 방향)은 통과. 크게 굽어 그려지면 휘어 보이는지 묻는다 (불합격은 아니다).
+  assert.equal(ans(gate(-25), 'arm_bend').verdict, 'pass');
+  const flex = ans(gate(-40), 'arm_bend');
+  assert.equal(flex.verdict, 'unknown'); assert.equal(flex.grade, 'warn'); assert.equal(flex.code, 'ARM_BENT_REVIEW'); assert.match(flex.ask!, /굽어 그려져/);
+  assert.equal(ans(gate(-40, { [L('나2', 'arm_R')]: 'ok' }), 'arm_bend').verdict, 'pass');
+  assert.equal(ans(gate(-40, { [L('나2', 'arm_R')]: 'problem' }), 'arm_bend').code, 'ARM_BENT_TOO_MUCH');
 });
 
 test('나3 무릎: 19도 넘게 앞으로 꺾인 다리는 리깅을 막고, 10도에서 19도는 그림을 보고 답해야 합격이다', () => {
@@ -114,6 +118,13 @@ test('나3 무릎: 19도 넘게 앞으로 꺾인 다리는 리깅을 막고, 10�
   assert.equal(gate(14).verdict, 'pass', '경고는 리깅을 막지 않는다');
   assert.equal(gate(14, { [L('나3', 'leg_R')]: 'problem' }).verdict, 'fail');
   assert.equal(ans(gate(14, { [L('나3', 'leg_R')]: 'ok' }), 'leg_bend').verdict, 'pass');
+  // 정상 방향(정강이가 뒤로)으로 크게 굽어 그려진 다리도 묻는다. 살짝 굽은 것은 통과.
+  const flexGate = (flex: number, checks?: Record<string, string>) => anatomyGate([], [], [limb('leg_R', { bend: flex })], checks);
+  assert.equal(ans(flexGate(15), 'leg_bend').verdict, 'pass');
+  const flex = ans(flexGate(35), 'leg_bend');
+  assert.equal(flex.verdict, 'unknown'); assert.equal(flex.grade, 'warn'); assert.equal(flex.code, 'LEG_BENT_REVIEW');
+  assert.equal(ans(flexGate(35, { [L('나3', 'leg_R')]: 'ok' }), 'leg_bend').verdict, 'pass');
+  assert.equal(ans(flexGate(35, { [L('나3', 'leg_R')]: 'problem' }), 'leg_bend').code, 'LEG_BENT_TOO_MUCH');
 });
 
 test('나4 발끝: 두 발끝이 서로 반대면 리깅을 막고, 둥근 발이라 알 수 없으면 묻는다', () => {
@@ -283,6 +294,26 @@ test('나5 좌우 뒤집힘: 뒤집힌 파츠는 리깅을 막고, 가리지 못
   const bentArm = anatomyGate([], [limb('arm_R', { bend: 6 })], [], undefined, { direction: [finding('arm_R', 'unknown')] });
   assert.match(ans(bentArm, 'direction', 'arm_R').ask!, /6도 거꾸로 굽어 재졌어요/);
   assert.equal(bentArm.items.filter(i => i.look).length, 1, '질문은 하나');
+});
+
+test('나5 좌우 뒤집힘: 얼굴은 오른쪽을 보는데 맞춤만 뒤집혔다고 하는 머리는 불합격 대신 묻는다', () => {
+  // 맞는 예: 잔저스처럼 검은 머리카락·코트 단색 덩어리가 커서 뒤집어 얹어도 점수가 높은 경우 (그대로 0.62, 뒤집어서 0.73, 얼굴 자리 0.633).
+  const dir = { direction: [{ ...finding('head', 'fail', 'PART_MIRRORED'), asDrawn: 0.615, mirrored: 0.731, face: 0.633 }] };
+  const open = anatomyGate([], [], [], undefined, dir);
+  assert.equal(open.verdict, 'unknown');
+  assert.equal(ans(open, 'direction', 'head').code, 'DIRECTION_UNSURE');
+  assert.equal(ans(open, 'direction', 'head').measured.face_skin, 0.633);
+  assert.match(ans(open, 'direction', 'head').ask!, /얼굴/);
+  assert.equal(anatomyGate([], [], [], { [L('나5', 'head')]: 'ok' }, dir).verdict, 'pass');
+  // 틀린 예: 그림을 보고 뒤집혔다고 답하면 그대로 불합격.
+  const bad = anatomyGate([], [], [], { [L('나5', 'head')]: 'problem' }, dir);
+  assert.equal(bad.verdict, 'fail');
+  assert.equal(ans(bad, 'direction', 'head').code, 'PART_MIRRORED');
+  // 얼굴이 왼쪽에 몰렸거나(정말 뒤집힌 머리) 살색을 재지 못했으면 불합격을 그대로 둔다.
+  for (const face of [0.367, 0.497, undefined]) {
+    const r = anatomyGate([], [], [], undefined, { direction: [{ ...finding('head', 'fail', 'PART_MIRRORED'), face }] });
+    assert.equal(r.verdict, 'fail', `face=${face}`);
+  }
 });
 
 test('나5 좌우 뒤집힘: 발끝이 또렷이 오른쪽을 향한 다리는 기준 그림으로 가리지 못해도 묻지 않는다', () => {
@@ -529,8 +560,17 @@ test('눈으로 본 답은 이름이 아니라 조각에 묶인다: 답한 뒤 �
 
 test('손 답 쓸 수 없는 값: 모델이 가려 통과해도 유효한 값을 알려준다', () => {
   const h: HandInput = { ...hand('R', 10), model: { side: 'right', score: 0.9, presence: 0.99, why: '' } };
-  const item = ans(anatomyGate([h], [], [], { hand_5_surface: 'ok', hand_5_thumb: 'ok' }), 'hand_side');
+  const item = ans(anatomyGate([h], [], [], { hand_5_surface: 'ok', hand_5_thumb_drawn: 'ok', hand_5_fingers: 'ok' }), 'hand_side');
   assert.equal(item.verdict, 'pass');
   assert.match(item.why, /palm\|back\|unsure/);
   assert.match(item.why, /left\|right\|hidden\|unsure/);
+});
+
+test('나1 손 좌우: 그려진 그대로 손바닥·엄지 오른쪽·손가락 아래는 왼손, 반대 조합은 오른손이다', () => {
+  assert.equal(sideFromEvidence('palm', 'right', 'down'), 'left');
+  assert.equal(sideFromEvidence('palm', 'left', 'down'), 'right');
+  assert.equal(sideFromEvidence('back', 'right', 'down'), 'right');
+  assert.equal(sideFromEvidence('back', 'left', 'down'), 'left');
+  assert.equal(sideFromEvidence('palm', 'right', 'up'), 'right');
+  assert.equal(sideFromEvidence('palm', 'right', 'sideways'), null);
 });

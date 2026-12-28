@@ -29,7 +29,7 @@ export const puppetRig = (): Promise<Rigged> => (base ??= (async () => {
   await writePng(sheet, drawPuppetSheet({})); await writePng(join(at, 'puppet_ref.png'), drawPuppetReference());
   // 인형의 무늬 없는 팔은 기준 그림으로 좌우를 가릴 수 없어 묻는다 (검사 기준표 나5). 그림을 보고 답한 것으로 넣어 준다.
   const answers = await writeLookAnswers(at, sheet, join(at, 'puppet_ref.png'), undefined, SEEN);
-  const once = (): Promise<number> => quiet(() => cmdRun({ input: sheet, out: dir, answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 40 }));
+  const once = (): Promise<number> => quiet(() => cmdRun({ input: sheet, out: dir, answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen' }));
   let code = await once();
   if (code === 5 && await seeScale(dir, answers)) code = await once();
   if (code !== 0) throw new Error(`가짜 리그를 만들지 못했어요 (${code})`);

@@ -39,6 +39,31 @@ export function selfSymmetry(piece: PartPiece): number {
 
 export type DirectionVerdict = 'pass' | 'fail' | 'unknown';
 
+/**
+ * 머리 위쪽(목 제외)에서 살색 픽셀 무게중심이 머리 폭의 어디에 있는지 (0=왼쪽 끝, 1=오른쪽 끝).
+ * 옆모습 머리는 얼굴이 보는 쪽에, 머리카락이 반대쪽에 있어 살색이 보는 쪽으로 몰린다.
+ * 실제 머리 8종 잰 값: 옆모습 0.607~0.708(잔저스 0.633), 정면 0.497. 살색이 너무 적으면(투구·로봇) 재지 못한다.
+ * 맞춤 점수와 이 값이 서로 다른 말을 하면(맞춤은 뒤집힘, 얼굴은 오른쪽) 불합격 대신 묻는 데 쓴다: 검은 머리카락·검은 코트처럼
+ * 단색 덩어리가 큰 그림은 뒤집어 얹어도 단색끼리 겹쳐 점수가 높게 나올 수 있다 (잔저스: 그대로 0.62, 뒤집어서 0.73인데 얼굴은 오른쪽).
+ */
+export function headFaceSide(piece: PartPiece): number | undefined {
+  const { w, h } = piece.box, m = piece.mask, d = piece.image.data;
+  let x0 = w, x1 = -1, y0 = h, y1 = -1, area = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x]) { area++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 <= x0 || !area) return undefined;
+  const yMax = y0 + 0.65 * (y1 - y0);
+  let n = 0, sx = 0;
+  for (let y = y0; y <= yMax; y++) for (let x = x0; x <= x1; x++) {
+    if (!m[y * w + x]) continue;
+    const o = (y * w + x) * 4, r = d[o], g = d[o + 1], b = d[o + 2];
+    if (r > 90 && r >= g && g >= b && r - b > 25) { n++; sx += x; }
+  }
+  if (n < area * 0.03) return undefined;
+  return (sx / n - x0) / (x1 - x0);
+}
+/** 얼굴 살색이 이만큼 오른쪽으로 몰리면 오른쪽을 보는 머리로 본다 (위 잰 값 사이, 출처 없는 임시 값이라 묻기만 정한다). */
+export const FACE_RIGHT_CLEAR = 0.58;
+
 /** 다리의 방향을 볼 때 발의 무게 (임시). */
 const FOOT_WEIGHT = 8;
 /** 두 방향을 견줄 때 배율이 이 안에서 같으면 같은 배율로 본다 (배율을 찾는 거친 걸음의 절반쯤. 출처 없는 임시 값). */
@@ -55,6 +80,8 @@ export interface DirectionItem {
   why: string;
   /** 좌우로 뒤집었을 때 원래 그림과 같은 픽셀의 몫 (selfSymmetry). 가리지 못한 파츠를 물을 때 질문 글에 쓴다. 판정에는 쓰지 않는다. */
   symmetry?: number;
+  /** 머리만: 얼굴 살색 무게중심의 가로 자리 (headFaceSide). 맞춤이 뒤집힘이라 해도 얼굴이 오른쪽이면 묻기로 바꾸는 증거다. */
+  face?: number;
 }
 
 const KO: Record<string, string> = { head: '머리', torso: '몸통', hair_front: '앞머리', arm_R: '앞쪽 팔', arm_L: '뒤쪽 팔', leg_R: '앞쪽 다리', leg_L: '뒤쪽 다리' };
@@ -126,7 +153,8 @@ export function directionGate(a: Analysis, ctx: RefContext, progress?: (m: strin
       progress?.('머리의 방향을 기준 그림과 견주는 중');
       const n = a.head.neck[0], tn = tl.neck[0];
       const r = both(head.piece, { ...SCALE, rotations: [-10, 0, 10], claimed: ctx.before.get('head') }, { sheet: [n.x, n.y], ref: toRef(tn.x, tn.y), radius: refH * 0.06 });
-      push('head', r.A.score, r.M.score);
+      const face = headFaceSide(head.piece);
+      push('head', r.A.score, r.M.score, face === undefined ? {} : { face: r3(face) });
     }
   }
   // 앞머리: 몸통의 목 위쪽, 머리가 놓이는 둘레.

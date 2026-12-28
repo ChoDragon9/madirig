@@ -20,12 +20,12 @@ export const HEADS_LIMITS: { min: Limit; max: Limit } = {
 /** 나14: 기준 그림과 닮음. */
 export const LIKE_LIMIT: Limit = { value: 0.8, unit: '닮음 (0..1)', about: '기준 그림에서 찾은 파츠 중심과 리그의 파츠 중심이 가까운 정도' };
 
-/** 점수가 줄어드는 자리: 여기까지 100점(full), 보고 답할 선에서 50점(look), 여기부터 0점(zero). 모두 임시다: 점수만 정하고 합격은 정하지 않는다. */
-export interface Curve { full: number; look: number; zero: number }
-/** 점수: 안쪽(full)이면 100, 보고 답할 선(look)에서 50, 끝(zero)에서 0. 사이는 고르게 줄어든다. */
+/** 점수가 줄어드는 자리: 정상 범위 경계(full)까지 100점, 범위 밖으로 벗어날수록 줄어 zero에서 0점. 이상 비율 같은 숨은 기준은 두지 않는다 (2026-12-28 사용자 결정: 정상 범위 안이면 정상, 밖이면 벗어난 만큼 깎는다). zero는 임시다: 점수만 정하고 합격은 정하지 않는다. */
+export interface Curve { full: number; zero: number }
+/** 점수: 정상 범위 안(full 경계 포함)이면 100, 밖이면 벗어난 거리에 비례해 zero에서 0까지 고르게 줄어든다. */
 export function shareOf(v: number, low: Curve | null, high: Curve | null): number {
-  const side = (d: number, look: number, zero: number): number => (d <= 0 ? 100 : d <= look ? 100 - 50 * d / look : Math.max(0, 50 - 50 * (d - look) / (zero - look)));
-  const a = low ? side(low.full - v, low.full - low.look, low.full - low.zero) : 100, b = high ? side(v - high.full, high.look - high.full, high.zero - high.full) : 100;
+  const side = (d: number, zero: number): number => (d <= 0 ? 100 : Math.max(0, 100 - 100 * d / zero));
+  const a = low ? side(low.full - v, low.full - low.zero) : 100, b = high ? side(v - high.full, high.zero - high.full) : 100;
   return Math.min(a, b);
 }
 
@@ -37,7 +37,7 @@ export function ratioCheck(limbs: Array<{ label: string; up: number; lo: number 
   const { min, max } = RATIO_LIMITS, rs = limbs.map(l => ({ label: l.label, r: l.up / l.lo }));
   return {
     key: 'ratio', label: '길이 비율 (위:아래)', value: rs.map(x => `${x.label} ${x.r.toFixed(2)}`).join(', '), pass: rs.every(x => x.r >= min.value && x.r <= max.value),
-    kind: 'fail', id: '나10', grade: 'warn', share: Math.min(...rs.map(x => shareOf(x.r, { full: min.value, look: 0.55, zero: 0.35 }, { full: max.value, look: 1.8, zero: 2.8 }))), limits: [min, max], code: 'LENGTH_RATIO', detail: `위팔:아래팔과 허벅지:정강이 모두 임시 기준 ${min.value}~${max.value} 안이어야 해요.`,
+    kind: 'fail', id: '나10', grade: 'warn', share: Math.min(...rs.map(x => shareOf(x.r, { full: min.value, zero: 0.35 }, { full: max.value, zero: 2.8 }))), limits: [min, max], code: 'LENGTH_RATIO', detail: `위팔:아래팔과 허벅지:정강이 모두 임시 기준 ${min.value}~${max.value} 안이어야 해요.`,
   };
 }
 
@@ -48,7 +48,7 @@ export function symmetryCheck(pairs: Array<{ label: string; r: number; l: number
   const art = over.filter(p => (p.drawn ?? 0) > 0.03 && p.d < (p.drawn ?? 0) + 0.04).map(p => p.label);
   return {
     key: 'symmetry', label: '좌우 뼈 길이 차', value: ds.map(p => `${p.label} ${(p.d * 100).toFixed(1)}%`).join(', '), pass: !over.length,
-    kind: 'fail', id: '나11', grade: 'warn', limits: [SYMMETRY_LIMIT], code: 'ASYMMETRY', share: shareOf(Math.max(...ds.map(p => p.d)), null, { full: SYMMETRY_LIMIT.value, look: 0.25, zero: 0.5 }), over: over.map(p => p.label),
+    kind: 'fail', id: '나11', grade: 'warn', limits: [SYMMETRY_LIMIT], code: 'ASYMMETRY', share: shareOf(Math.max(...ds.map(p => p.d)), null, { full: SYMMETRY_LIMIT.value, zero: 0.5 }), over: over.map(p => p.label),
     detail: `임시 기준은 ${pct(SYMMETRY_LIMIT.value)} 이하예요.${art.length ? ` ${art.join(', ')}의 차이는 파츠 그림의 길이가 좌우로 달라서 생겼어요. 3/4 옆모습의 먼 쪽이라 짧게 그린 것이면 괜찮아요.` : ''}`,
   };
 }
@@ -99,9 +99,24 @@ export function headsCheck(height: number, headLen: number): GlobalItem {
   const { min, max } = HEADS_LIMITS, n = height / headLen, pass = n >= min.value && n <= max.value;
   return {
     key: 'proportion', label: '크기 (등신)', where: '머리', value: `${n.toFixed(1)}등신`, pass,
-    kind: 'fail', id: '나13', grade: 'warn', limits: [min, max], code: 'PROPORTION_ODD', share: shareOf(n, { full: 1.7, look: min.value, zero: 1 }, { full: 8.5, look: max.value, zero: 12 }),
-    redraw: pass ? [] : [{ part: 'head', what: 'size', times: n / (n < min.value ? 1.7 : 8.5) }],
+    kind: 'fail', id: '나13', grade: 'warn', limits: [min, max], code: 'PROPORTION_ODD', share: shareOf(n, { full: min.value, zero: 1 }, { full: max.value, zero: 12 }),
+    redraw: pass ? [] : [{ part: 'head', what: 'size', times: n / (n < min.value ? min.value * 1.13 : max.value * 0.94) }],
     detail: `키를 머리 길이로 나눈 값이에요. 기준은 ${min.value}~${max.value}등신이에요 (${max.value}는 임시 기준).${pass ? '' : ` 머리가 몸에 견줘 너무 ${n < min.value ? '크거나' : '작거나'}, 머리나 다리를 잘못 잡았을 수 있어요.`}`,
+  };
+}
+
+/** 나19: 기본 자세 몸통 기울기와 목 높이. 대기 클립이 가슴을 더 꺾으면 화면에서 상체가 꺾여 보이므로, 기본 자세부터 묻는다. */
+export const POSTURE_LIMITS: { lean: Limit; neck: Limit } = {
+  lean: { value: 6, unit: '도', about: '기본 자세에서 고관절 가운데와 목을 이은 선이 수직에서 기운 각도', basis: '2026-12-28 사용자 캡처: 합격한 고쿠데라·엔마가 대기 화면에서 상체가 꺾이고 목이 길어 보임. 기본 자세 기울기에 대기 클립 가슴 각도가 얹힌다. 출처 없는 임시 값이라 묻기만 한다' },
+  neck: { value: 0.07, unit: '키 대비', about: '어깨에서 목 관절까지의 높이를 키로 나눈 값', basis: '같은 캡처에서 목 관절이 어깨 위 키의 8.5~8.7%에 있었음. 출처 없는 임시 값이라 묻기만 한다' },
+};
+/** 나19: lean은 도, neck은 키 대비 몫. small(아기·어린이·거구·특수)은 목 한계를 넓힌다. */
+export function postureCheck(lean: number, neck: number, small = false): GlobalItem {
+  const neckLim = small ? 0.1 : POSTURE_LIMITS.neck.value, badLean = Math.abs(lean) > POSTURE_LIMITS.lean.value, badNeck = neck > neckLim;
+  return {
+    key: 'posture', label: '기본 자세 기울기와 목 높이', where: '몸통·목', value: `몸통 ${Math.abs(lean).toFixed(1)}도 기울고 목이 어깨 위 키의 ${(neck * 100).toFixed(1)}%`, pass: !badLean && !badNeck,
+    kind: 'fail', id: '나19', grade: 'ask', limits: [POSTURE_LIMITS.lean, { ...POSTURE_LIMITS.neck, value: neckLim }], code: 'POSTURE_REVIEW',
+    detail: `임시 기준은 기울기 ${POSTURE_LIMITS.lean.value}도, 목 높이 키의 ${(neckLim * 100).toFixed(0)}% 이하예요. 기본 자세가 기울어 있으면 대기 동작이 가슴을 더 꺾을 때 상체가 꺾여 보이고, 목 관절이 높으면 목이 길어 보여요. 일부러 그런 자세·체형이면 보고 ok라고 답하세요.`,
   };
 }
 

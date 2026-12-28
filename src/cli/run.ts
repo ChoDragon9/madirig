@@ -1,6 +1,7 @@
 // run: 분리 → 이름 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 보고서.
-import { basename, extname, join, resolve } from 'node:path';
-import { mkdir, writeFile, readFile, rm, rename } from 'node:fs/promises';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { mkdir, writeFile, readFile, rm, rename, stat, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { loadInput, receivedRecord, partsAbout } from '../io/input.js';
 import { readRaster, writePng, writeWebp, writeAnimatedWebp, sha256File, rasterHash } from '../io/image.js';
 import { numberedSheet, referenceOverlay, handsSheet } from '../io/debug.js';
@@ -21,6 +22,7 @@ import { placeWithReference, PlaceResult } from '../solve/place.js';
 import { SCALE_GAP, measureProportions } from '../solve/proportion.js';
 import { joinedInReference } from '../solve/contact.js';
 import { Solver, SolveResult, SolvedRig, pickOf } from '../solve/solve.js';
+import { BODY_TYPES, BODY_KO, type BodyType } from '../solve/bodysize.js';
 import { RigidInput } from '../solve/checks.js';
 import { renderPreview, sideBySide, posesSheet, seamsSheet, bendsSheet, FrameSet } from '../render/preview.js';
 import { GRADE_KO, LOOK_OPTIONS, lookId } from '../core/verdict.js';
@@ -46,6 +48,10 @@ export interface RunOptions {
   /** 사용자 확인 기록 (--human-confirm). 입력 해시와 대조하고 보고서에 남긴다. */
   humanConfirm?: { by: 'user'; at: string; input_sha256: string; hands: Record<string, HumanHand> };
   keyTolerance?: number;
+  /** 체형 종류 (--body). 없으면 등신으로 자동 판정한다. */
+  body?: BodyType;
+  /** 전체 결과 재사용 캐시를 쓰지 않는다 (--no-cache). */
+  noCache?: boolean;
 }
 
 /**
@@ -122,7 +128,7 @@ function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, pla
     if (v !== undefined && !known) ask += ` 답 파일의 "${v}"는 쓸 수 없는 답이라 답하지 않은 것으로 쳐요. ${options.join(', ')} 가운데 하나를 적어 주세요.`;
     qs.push({ id, type: 'choice', ...(part ? { part } : {}), blocking: false, ask, options, show, answered: known, answer: v });
   };
-  // 손: 윤곽이 좌우 대칭이 아닌 손 파츠마다 세 가지를 묻는다. 손등과 손바닥은 윤곽이 같아서 계산으로는 가릴 수 없다.
+  // 손: 윤곽이 좌우 대칭이 아닌 손 파츠마다 네 가지를 묻는다. 손등과 손바닥은 윤곽이 같아서 계산으로는 가릴 수 없다.
   // 이 답이 없으면 리깅을 시작하지 않는다 (--no-ask로도 건너뛸 수 없다).
   for (const h of names.parts.filter(p => p.role === 'hand' && p.side && askHands.has(p.id))) {
     const arm = h.side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)';
@@ -134,8 +140,9 @@ function buildQuestions(names: NamingResult, answers: Answers, eye: EyeKeys, pla
       qs.push({ id, type: 'choice', blocking: true, ask, options, show: 'debug/hands.webp', answered: v !== undefined && v !== 'unsure' && options.includes(v), answer: v });
     };
     blk(`hand_${h.id}_surface`, `${h.id}번 파츠(${h.name}): 손바닥이 보이는 그림인가요, 손등이 보이는 그림인가요? debug/hands.webp에서 이 파츠를 크게 보고 답해 주세요. 손금이나 안으로 말린 손가락 끝, 엄지 두덩이 보이면 palm, 손톱이나 손마디(주먹 쥔 손등의 마디)가 보이면 back이에요. 가릴 수 없으면 unsure.`, ['palm', 'back', 'unsure']);
-    blk(`hand_${h.id}_thumb`, `${h.id}번 파츠(${h.name}): debug/hands.webp의 가운데 그림(손목이 아래, 손가락이 위로 가게 돌린 그림)에서 엄지는 왼쪽에 있나요, 오른쪽에 있나요? 엄지가 그려지지 않았거나 가려졌으면 hidden. 가운데 그림에서 손목이 아래에 있지 않으면 unsure.`, ['left', 'right', 'hidden', 'unsure']);
-    blk(`hand_${h.id}_is`, `${h.id}번 파츠(${h.name})는 오른손인가요, 왼손인가요? 가리는 법: 손가락을 위로 세웠을 때, 손바닥이 보이는 그림이면 엄지가 오른쪽에 있는 것이 오른손이고, 손등이 보이는 그림이면 엄지가 왼쪽에 있는 것이 오른손이에요. 지금은 이 파츠를 ${arm}에 붙이려고 하고, 그 자리에는 ${want}이 와야 해요. 위 두 답과 맞지 않으면 다시 묻게 돼요. 어림으로 답하지 마세요. 이 답만으로는 리깅하지 않아요: 사용자에게 그림을 보여 주고, 사용자가 정한 쪽을 --human-hand ${h.id}=right|left로 주어 다시 실행하세요.${weak}`, ['right', 'left', 'unsure']);
+    blk(`hand_${h.id}_thumb_drawn`, `${h.id}번 파츠(${h.name}): debug/hands.webp의 왼쪽 그림(시트에 그려진 그대로, 돌리지 않은 그림)에서 엄지는 왼쪽에 있나요, 오른쪽에 있나요? 가운데 돌린 그림이 아니에요. 엄지가 그려지지 않았거나 가려졌으면 hidden.`, ['left', 'right', 'hidden', 'unsure']);
+    blk(`hand_${h.id}_fingers`, `${h.id}번 파츠(${h.name}): debug/hands.webp의 왼쪽 그림(그려진 그대로)에서 손가락은 위를 향하나요, 아래를 향하나요? 옆을 향하면 sideways, 가릴 수 없으면 unsure.`, ['up', 'down', 'sideways', 'unsure']);
+    blk(`hand_${h.id}_is`, `${h.id}번 파츠(${h.name})는 오른손인가요, 왼손인가요? 가리는 법: 그려진 그대로 손가락이 아래를 향하면 손바닥·엄지 오른쪽이 왼손, 손등·엄지 오른쪽이 오른손이에요. 손가락이 위를 향하면 반대예요. 지금은 이 파츠를 ${arm}에 붙이려고 하고, 그 자리에는 ${want}이 와야 해요. 위 두 답과 맞지 않으면 다시 묻게 돼요. 어림으로 답하지 마세요. 이 답만으로는 리깅하지 않아요: 사용자에게 그림을 보여 주고, 사용자가 정한 쪽을 --human-hand ${h.id}=right|left로 주어 다시 실행하세요.${weak}`, ['right', 'left', 'unsure']);
   }
   // 사전 검수가 계산으로 가리지 못해 눈으로 보고 답해야 하는 것. ask 등급은 답이 있어야 리깅하고, warn 등급은 답이 있어야 합격한다.
   for (const i of looks) if (i.look && i.ask) {
@@ -232,7 +239,74 @@ const attachHow = (options: string[]): string => options.length === 1 && options
   ? '붙는 곳을 적어도 놓을 자리를 알 수 없어요. 지금 준 기준 그림에는 이 소품이 또렷이 보이지 않아요. 이 소품이 보이는 다른 기준 그림으로 바꾸거나, answers.json의 attach에 none이라고 적어 빼 주세요.'
   : 'answers.json의 attach에 붙는 곳을 적으면 확인됨으로 바뀌어요.';
 
+/**
+ * 전체 결과 재사용 지문: 입력 파일들 + 기준 그림 + 답 파일 + 체형·옵션 + madirig 버전(커밋 해시 포함).
+ * 하나라도 바뀌면 지문이 달라져 다시 계산한다. 버전을 넣는 까닭은, 게이트가 바뀌었는데 옛 결과를 쓰면 안 되기 때문이다.
+ */
+async function runFingerprint(o: RunOptions): Promise<{ dir: string; print: string } | null> {
+  try {
+    const st = await stat(o.input);
+    let name = o.name, ref = o.ref;
+    const inputs: string[] = [];
+    if (st.isDirectory()) {
+      const full = resolve(o.input);
+      name ??= basename(full) === 'parts' ? basename(dirname(full)) : basename(full);
+      const files = (await readdir(o.input)).sort();
+      for (const f of files) if (/\.(png|webp)$/i.test(f) && !/_ref\./i.test(f)) inputs.push(`${f}:${await sha256File(join(o.input, f))}`);
+      if (!ref) { const r = files.find(f => /_ref\.(png|webp|jpe?g)$/i.test(f)); if (r) ref = join(o.input, r); }
+    } else {
+      const base = basename(o.input, extname(o.input));
+      name ??= base.replace(/[_-]parts$/i, '');
+      inputs.push(await sha256File(o.input));
+      if (!ref) for (const ext of ['.png', '.webp', '.jpg', '.jpeg']) {
+        const cand = join(dirname(o.input), `${name}_ref${ext}`);
+        if (cand !== o.input && await stat(cand).catch(() => null)) { ref = cand; break; }
+      }
+    }
+    const dir = o.out ?? join('out', name);
+    const print = createHash('sha256').update(JSON.stringify({
+      version: await version(), inputs, ref: ref ? await sha256File(ref).catch(() => 'missing') : null,
+      answers: o.answers ? await sha256File(o.answers).catch(() => 'missing') : null,
+      body: o.body, noAsk: o.noAsk, noPreview: o.noPreview, noVision: !!o.noVision,
+      humanHands: o.humanHands ?? null, humanConfirm: o.humanConfirm ?? null,
+      maxRefine: o.maxRefine, keyTolerance: o.keyTolerance ?? null, name: o.name ?? null,
+    })).digest('hex');
+    return { dir, print };
+  } catch { return null; }
+}
+
+/** 입력이 안 바뀌었으면 계산을 건너뛰고 이전 결과를 그대로 낸다. 출력의 cached로 재사용인지 알린다. */
 export async function cmdRun(o: RunOptions): Promise<number> {
+  if (o.noCache || !o.body || !BODY_TYPES.includes(o.body)) return cmdRunInner(o);
+  const fp = await runFingerprint(o);
+  if (!fp) return cmdRunInner(o);
+  const cacheFile = join(fp.dir, '.run-cache.json');
+  const hit = await readFile(cacheFile, 'utf8').then(j => JSON.parse(j) as { print: string; exit: number; output: Record<string, unknown> }).catch(() => null);
+  // 결과 파일(report.json)이 남아 있을 때만 재사용한다. 지워졌으면 다시 계산해 파일을 만든다.
+  if (hit?.print === fp.print && await stat(join(fp.dir, 'report.json')).catch(() => null)) {
+    log('[run] 입력이 안 바뀌어 이전 결과를 재사용해요 (cached). 다시 계산하려면 --no-cache를 주세요.');
+    out({ ...hit.output, cached: true });
+    return hit.exit;
+  }
+  let shown = '';
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((t: string) => { shown += t; return true; }) as typeof process.stdout.write;
+  let exit: number;
+  try { exit = await cmdRunInner(o); } catch (e) { process.stdout.write = write; process.stdout.write(shown); throw e; }
+  process.stdout.write = write;
+  const line = shown.trim().split('\n').filter(Boolean).pop();
+  let output: Record<string, unknown> | null = null;
+  try { output = JSON.parse(line ?? '') as Record<string, unknown>; } catch { /* JSON이 아니면 그대로 낸다 */ }
+  if (!output) { process.stdout.write(shown); return exit; }
+  await mkdir(fp.dir, { recursive: true }).catch(() => {});
+  await writeFile(cacheFile, JSON.stringify({ print: fp.print, exit, output })).catch(() => {});
+  out({ ...output, cached: false });
+  return exit;
+}
+
+async function cmdRunInner(o: RunOptions): Promise<number> {
+  // 체형은 필수다: 아기 체형과 일반 사람을 같은 비율 범위로 재면 안 되므로, 없으면 자동 판정으로 넘어가지 않고 거부한다.
+  if (!o.body || !BODY_TYPES.includes(o.body)) { out({ status: 'error', reason: 'BODY_TYPE_REQUIRED', error: `체형 종류(--body)가 꼭 필요해요. ${BODY_TYPES.map(t => `${t}(${BODY_KO[t]})`).join(', ')} 가운데 하나를 주세요. 예: --body teen` }); return EXIT.ERROR; }
   const t0 = Date.now();
   const timings: Record<string, number> = {};
   const lap = (k: string, from: number): void => { timings[k] = Date.now() - from; };
@@ -302,8 +376,10 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   const handCacheFile = join(dir, '.hand-cache.json');
   let handCache: Record<string, { point: { dir: [number, number] | null; presence: number; length: number }; model?: HandModelVerdict }> = {};
   try { handCache = JSON.parse(await readFile(handCacheFile, 'utf8')); } catch { /* 처음이면 비어 있다 */ }
+  // 판정 규칙이 바뀌면 옛 판정을 재사용하지 않게 버전을 지문에 넣는다.
+  const handCacheVersion = o.noVision ? '' : await version();
   if (!o.noVision) for (const [id, lm0] of [...handLm]) {
-    const cacheKey = `${rasterHash(split.parts.find(q => q.id === id)!.image)}:${wristFlipped(id) ? 'flip' : 'normal'}`;
+    const cacheKey = `${handCacheVersion}:${rasterHash(split.parts.find(q => q.id === id)!.image)}:${wristFlipped(id) ? 'flip' : 'normal'}`;
     const cached = handCache[cacheKey];
     if (cached) { handPoint.set(id, cached.point); if (cached.model) handModel.set(id, cached.model); continue; }
     let lm = lm0;
@@ -716,7 +792,7 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     received, handLengths: Object.fromEntries(names.parts.flatMap(p => { const m = handPoint.get(p.id); return m && m.presence >= HAND_SEEN && m.length > 0 ? [[p.name, m.length]] : []; })),
     analysis, skin, placements: place.placements, scaleSets, scaleNotes, name, maxRefine: o.maxRefine,
     answers: answers.checks, seal: input.kind === 'folder' ? about : await sha256File(input.hashPath).catch(() => ''), // 폴더의 hashPath는 첫 파일 하나뿐이다
-    namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen, humanHand: gate.items.some(i => i.measured.source === 'human'),
+    namesOpen: openNames(names, answers, eye).map(id => `${id}번(${names.parts.find(p => p.id === id)!.name})`), eye: { pending: pending.length, failed: eyeFailed }, attachOpen: attachOpen.map(i => `${i.part}: ${i.why} ${attachHow(i.options)}`), reviewOpen: reviewOpen.map(i => ({ id: i.table ?? '나2', why: `${i.part}: ${i.why}` })), joinedProps, dropped: place.notes.filter(n => n.code === 'PROP_DROPPED' && n.part).map(n => n.part!), refScales: place.matches, fixedScales: Object.keys(proportion.fix), refCentres: Object.keys(place.refCentres).length ? place.refCentres : undefined, refUnseen: place.unseen, humanHand: gate.items.some(i => i.measured.source === 'human'), body: o.body,
     // 팔은 방향을 견주며 찾은 자리를 쓴다. 이것이 없으면 어깨에 걸친 소매 끝의 외곽선이 원래 있던 선인지 견줄 수 없다.
     refView: { ref: refRaster, found: { ...Object.fromEntries([...(place.ctx?.arms ?? [])].map(([n, m]) => [n, m.xf])), ...place.found }, score: Object.fromEntries([...(place.ctx?.arms ?? []), ...Object.entries(place.matches)].map(([n, m]) => [n, m.score])) },
     sheetKey: { key: split.key, own: input.replacedKeys },
@@ -742,9 +818,9 @@ export async function cmdRun(o: RunOptions): Promise<number> {
     const r: SolvedRig = solved.rigs[i], id = i + 1, cdir = join(dir, 'candidates', String(id));
     await mkdir(cdir, { recursive: true });
     r.built.rig.source = { image: o.input, sha256: sha, size: [split.sheet.w, split.sheet.h], ...(refPath ? { reference: refPath } : {}) };
-    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, pass: r.pass, verdict: r.verdict, checked: r.checked, screen_height: MAX_SCREEN_HEIGHT, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: reviewOpen.length ? 'unknown' : gate.verdict, parts: partHashes, attach };
+    r.built.rig.meta = { tool: 'madirig', version: ver, candidate: id, score: r.score, score_provisional: pending.length > 0 || r.judged.open.some(l => !l.settledAt), pass: r.pass, verdict: r.verdict, checked: r.checked, screen_height: MAX_SCREEN_HEIGHT, variant: r.variant, scale: r.choice.scale, blend: r.choice.blend, summary: r.summary, sheet_joints: sheetJoints(r, analysis), anatomy: reviewOpen.length ? 'unknown' : gate.verdict, body: o.body, parts: partHashes, attach };
     await writeFile(join(cdir, 'rig.json'), JSON.stringify(r.built.rig));
-    await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, pass: r.pass, verdict: r.verdict, checks: r.lines, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
+    await writeFile(join(cdir, 'score.json'), JSON.stringify({ candidate: id, score: r.score, score_provisional: pending.length > 0 || r.judged.open.some(l => !l.settledAt), pending_questions: new Set([...pending, ...r.judged.open.filter(l => !l.settledAt).map(l => lookId(l))]).size, pass: r.pass, verdict: r.verdict, checks: r.lines, variant: r.variant, summary: r.summary, diff: r.diff, joints: r.joints, global: r.global, picks: { neck: r.choice.neck, shoulder: r.choice.shoulder, elbow: r.choice.elbow, wrist: r.choice.wrist, hip: r.choice.hip, knee: r.choice.knee, ankle: r.choice.ankle }, scale: r.choice.scale, blend: r.choice.blend }, null, 1));
     if (!o.noPreview) {
       log(`[run] ${id}안 미리보기 그리는 중`);
       const fs = renderPreview(r.built, PW, PH, `${id}  ${r.score.toFixed(1)}`);
@@ -784,13 +860,14 @@ export async function cmdRun(o: RunOptions): Promise<number> {
   lap('guide', t);
   timings.total = Date.now() - t0;
 
-  const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk, handsSwapped, anatomy, humanConfirm: o.humanConfirm });
+  const report: RunReport = buildReport({ dir, name, version: ver, input: o.input, sha, sheet: split.sheet, refPath, names, split, place, solved, questions: qs, pending, eyeFailed, guide, timings, preview: !o.noPreview, noAsk: o.noAsk, handsSwapped, anatomy, humanConfirm: o.humanConfirm, body: o.body });
   await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 1));
   await writeFile(join(dir, 'REPORT.md'), reportMarkdown(report, solved.rigs));
   const status = bestStatus(solved.rigs);
   out({
     status, out: dir, best: 1,
-    candidates: solved.rigs.map((r, i) => ({ id: i + 1, score: r.score, pass: r.pass, verdict: r.verdict, rig: join(dir, 'candidates', String(i + 1), 'rig.json') })),
+    score_provisional: report.score_provisional, pending_questions: report.pending_questions,
+    candidates: solved.rigs.map((r, i) => ({ id: i + 1, score: r.score, score_provisional: report.candidates[i].score_provisional, pass: r.pass, verdict: r.verdict, rig: join(dir, 'candidates', String(i + 1), 'rig.json') })),
     // 1안을 합격시키려면 보고 답해야 하는 것.
     look: solved.rigs[0].judged.open.filter(l => !l.settledAt).map(l => ({ id: lookId(l), check: l.id, where: l.where ?? '', text: l.text, show: join(dir, lookShow(l, 1)) })),
     show: report.show.map(s => join(dir, s)), report: join(dir, 'REPORT.md'), questions: join(dir, 'questions.json'),

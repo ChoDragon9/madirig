@@ -166,6 +166,11 @@ export function classifyHandBothWays(img: Raster, dir: [number, number], model =
   if (!r.side) return r;
   const back = classifyHandSide(img, [-dir[0], -dir[1]], model);
   if (!back.side || back.side === r.side) return r;
+  // 거꾸로 넣어도 반대쪽 손으로 또렷이 보이는 손이 있다 (엔마 먼 손: 바른 방향 알아본 정도 0.99, 거꾸로 0.58.
+  // 토리카부토 먼 손: 바른 방향 0.994에 점수 -0.455, 거꾸로 0.761이라 차이 0.233이 옛 기준 0.25에 못 미쳐 막혔다).
+  // 바른 방향을 모델이 훨씬 또렷이 알아보고 점수도 또렷하면 손목 끝이 맞는 것이므로 그 판정을 쓴다.
+  // 손목을 잘못 찾은 경우라면 거꾸로 넣은 쪽이 더 또렷하므로, 그때는 아래처럼 정하지 않는다.
+  if (r.presence >= 0.9 && r.presence - back.presence >= 0.15 && Math.abs(r.score) >= 0.4) return r;
   const ko = (s: HandSide): string => (s === 'right' ? '오른손' : '왼손');
   return { ...r, side: null, why: `손목이 어느 끝인지에 따라 답이 갈려요: 찾은 손목대로 넣으면 ${ko(r.side)}(점수 ${r.score.toFixed(2)}), 반대쪽 끝을 손목으로 넣으면 ${ko(back.side)}(점수 ${back.score.toFixed(2)})이라 정하지 않았어요.` };
 }

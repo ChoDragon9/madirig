@@ -310,6 +310,7 @@ test('다2 소맷부리: 손목보다 넓은 소매가 손 둘레로 보이는 �
   assert.ok(was.fails.includes('END_EXPOSED'), '예전에는 소매도 걸렸다');
   assert.equal(cuff.items.exposed.grade, 'info'); assert.equal(cuff.items.exposed.value, was.items.exposed.value); assert.ok(!cuff.fails.includes('END_EXPOSED')); assert.match(cuff.items.exposed.text!, /소맷부리/);
   assert.equal(skin.items.exposed.grade, 'warn'); assert.ok(skin.fails.includes('END_EXPOSED'));
+  assert.ok(cuff.score > was.score + 5, `알림 항목은 점수에서도 안 깎는다: 소매 ${cuff.score}, 맨살 ${was.score}`);
 });
 
 test('다7 소매일 수 있는 옅은 색: 색이 달라도 보고 문제라고 답하기 전에는 그림을 다시 그리라고 하지 않는다', () => {
@@ -321,4 +322,10 @@ test('다7 소매일 수 있는 옅은 색: 색이 달라도 보고 문제라고
   // 살갗끼리 색이 다른 것은 그대로 그림 문제다.
   const skin = at([236, 190, 160, 255]);
   assert.equal(skin.parentSkin, true); assert.equal(skin.items.color.pass, false); assert.equal(skin.items.color.unseen, undefined);
+});
+
+test('다3: 자식 끝이 부모에 가려진 관절(긴 옷자락 속 고관절)은 자식이 원까지 닿지 않아도 덮음으로 본다', () => {
+  const r = look({ name: 'hip_R', body: true, overlap: 0, childInFront: false, range: [-30, 30] });
+  assert.ok(r.items.cover.pass, `cover ${r.items.cover.value}`);
+  assert.ok(r.items.gap.pass, '구멍 검사는 그대로');
 });

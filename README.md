@@ -24,7 +24,7 @@ node bin/madirig.js doctor
 ## 한 줄로 돌리기
 
 ```sh
-node bin/madirig.js run <파츠 이미지> --ref <조립된 전신 그림> --out out/<이름>
+node bin/madirig.js run <파츠 이미지> --ref <조립된 전신 그림> --body teen --out out/<이름>
 ```
 
 - 파츠 이미지는 단색 배경(자홍이나 초록) 시트 한 장이거나, 파츠마다 투명 PNG가 든 폴더예요.
@@ -32,7 +32,8 @@ node bin/madirig.js run <파츠 이미지> --ref <조립된 전신 그림> --out
 - 기준 그림(조립된 전신 그림)은 꼭 있어야 해요. `--ref`로 주거나, `<이름>_parts.png` 옆에 `<이름>_ref.png`로 두면 알아서 써요. 없으면 다른 질문보다 먼저, 리깅하지 않고 종료 코드 3(`reason: REFERENCE_NEEDED`)으로 멈춰요. `--no-ask`로도 건너뛸 수 없어요. 질문 이름은 `look_<표 번호>_<파츠>_<지문>` 꼴이고, 지문은 넣은 파츠 그림과 기준 그림으로 만들어요. 그림을 하나라도 바꾸면 이름이 달라져서, 옛 그림을 보고 한 답으로 새 그림이 통과하지 못해요. 이름은 `answers.template.json`에 그대로 들어 있어요.
 - 기준 그림은 파츠 시트와 같은 캐릭터, 같은 옷이고 오른쪽을 보는 그림이어야 해요. 그 캐릭터의 그림이 맞는지는 도구가 확인하지 못해요.
 - 기준 그림에서 하는 일: 파츠가 좌우로 뒤집혀 그려지지 않았는지 견주고, 머리카락, 모자, 소품의 자리와 파츠 배율을 찾아요.
-- 그림 없이 먼저 돌려 보려면: `node bin/madirig.js run examples/puppet/puppet_parts.png` (옆에 `puppet_ref.png`가 있어요)
+- 체형 종류 `--body`는 필수예요: `arcobaleno_baby`(아르코발레노 아기), `child`(어린이), `teen`(청소년), `adult`(성인), `large`(거구·로봇), `special`(특수) 가운데 하나를 주세요. 비율 게이트 범위가 체형마다 달라서, 없으면 자동 판정으로 넘어가지 않고 실행을 거부해요. 보고서 `report.json`의 `body`에 쓴 체형이 남아요.
+- 그림 없이 먼저 돌려 보려면: `node bin/madirig.js run examples/puppet/puppet_parts.png --body teen` (옆에 `puppet_ref.png`가 있어요)
 
 끝나면 표준 출력에 이런 JSON이 나와요.
 
@@ -41,8 +42,12 @@ node bin/madirig.js run <파츠 이미지> --ref <조립된 전신 그림> --out
  "candidates":[{"id":1,"score":90.2,"pass":false,"verdict":"review","rig":"out/lumino/candidates/1/rig.json"}, ...],
  "look":[{"id":"look_다4_뒤쪽-손목_0ysus7r0","check":"다4","text":"가장 크게 보일 때 1.0px 어긋남 ...","show":"out/lumino/candidates/1/seams.webp"}],
  "show":["out/lumino/compare.webp", ...],"report":"out/lumino/REPORT.md",
- "fix_guide":"out/lumino/fix-guide/lumino_다시_그림_요청.md","pending_checks":["hand_8_is", ...],"problems":["LAYER_CONFLICT", ...]}
+ "fix_guide":"out/lumino/fix-guide/lumino_다시_그림_요청.md","score_provisional":true,"pending_questions":3,"pending_checks":["hand_8_is", ...],"problems":["LAYER_CONFLICT", ...]}
 ```
+
+눈 확인 답이 남아 있으면 점수는 임시예요: 표준 출력과 `report.json`의 `score_provisional`이 `true`이고 `pending_questions`에 남은 질문 수가 나와요. 답이 다 오면 `false`(확정)예요.
+
+입력 파일·기준 그림·답 파일·체형·옵션·madirig 버전이 안 바뀌면 계산을 건너뛰고 이전 결과를 재사용해요 (표준 출력 `cached: true`). 하나라도 바뀌면 다시 계산해요. 강제로 다시 계산하려면 `--no-cache`를 주세요.
 
 종료 코드는 0 합격한 안이 있음, 2 안은 냈지만 불합격, 5 확인 필요(오류는 없지만 그림을 보고 답할 것이 남음), 6 판정 못 함(재지 못한 검사가 있음), 3 비서의 답이나 기준 그림이 필요함, 4 해부학 사전 검수 불합격, 1 오류예요. `run`, `check`, `animate`가 모두 같아요.
 
@@ -172,7 +177,7 @@ out/<이름>/
 
 | 명령 | 하는 일 |
 | :--- | :--- |
-| `run <이미지\|폴더> --ref <전신 그림> [--out] [--answers] [--no-ask] [--no-preview]` | 전체 흐름 |
+| `run <이미지\|폴더> --ref <전신 그림> --body 체형 [--out] [--answers] [--no-ask] [--no-preview] [--no-cache]` | 전체 흐름 |
 | `split <이미지> [--out]` | 파츠만 나누고 번호 그림을 냄 |
 | `template [--out 파일.png] [--height 1248] [--parts 이름,...]` | 파츠 요청 템플릿 그림을 뽑음. 파츠마다 경계 상자(점선)와 관절 위치 점(빨간 점: 목·어깨·팔꿈치·손목·엉덩이·무릎·발목)을 전신 키(`--height`) 기준 같은 배율로 찍음. 생성기에 파츠 시트를 요청할 때 같이 주면 배율·손 크기·관절 자리 문제를 줄임. 템플릿은 자리 안내용이라 최종 그림에는 선·점·글자를 남기지 말라고 요청서에 함께 적어야 함 (표준 출력 JSON의 `note`에 그 문구가 들어 있음) |
 | `animate <이미지\|결과 폴더\|rig.json> [--style] [--setup] [--motions] [--only] [--height] [--out]` | 동작을 입히고 검사해서 게임 폴더를 만듦 |

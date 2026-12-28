@@ -77,6 +77,13 @@ export const ELBOW_WARN = 10;
 export const ELBOW_ERROR = 22;
 export const KNEE_WARN = 10;
 export const KNEE_ERROR = 19;
+/**
+ * 정상 방향으로 너무 굽어 그려진 각도 (도). 파츠는 곧게 서 있어야 리그의 기본 자세가 되는데,
+ * 팔꿈치·무릎이 크게 휜 채 그려지면 기본 자세부터 휘어 보인다. 출처 없는 임시 값이라
+ * 불합격으로 막지 않고 그림을 보고 답하게만 한다 (일부러 굽힌 자세면 ok).
+ */
+export const ELBOW_FLEX_LOOK = 30;
+export const KNEE_FLEX_LOOK = 20;
 /** 전에 쓰던 이름. 팔꿈치의 경고 기준과 같다. */
 export const BEND_LIMIT = ELBOW_WARN;
 /**
@@ -154,10 +161,13 @@ export function handAsymmetry(h: HandLandmarks): number {
 }
 
 /** 손가락을 위로 세운 그림에서, 보이는 면과 엄지의 쪽으로 오른손인지 왼손인지를 낸다. */
-export function sideFromEvidence(surface?: string, thumb?: string): HandSide | null {
+export function sideFromEvidence(surface?: string, thumb?: string, fingers?: string): HandSide | null {
   if ((surface !== 'palm' && surface !== 'back') || (thumb !== 'left' && thumb !== 'right')) return null;
-  // 손바닥이 보이면 엄지가 오른쪽에 있는 것이 오른손, 손등이 보이면 엄지가 왼쪽에 있는 것이 오른손.
-  return (surface === 'palm') === (thumb === 'right') ? 'right' : 'left';
+  if (fingers !== undefined && fingers !== 'up' && fingers !== 'down') return null;
+  // 손가락이 위일 때: 손바닥이 보이면 엄지가 오른쪽에 있는 것이 오른손, 손등이 보이면 엄지가 왼쪽에 있는 것이 오른손.
+  // 손가락이 아래면 엄지의 좌우가 뒤집힌다 (손바닥·엄지 오른쪽·손가락 아래 = 왼손).
+  const thumbUp = fingers === 'down' ? (thumb === 'right' ? 'left' : 'right') : thumb;
+  return (surface === 'palm') === (thumbUp === 'right') ? 'right' : 'left';
 }
 
 /** 손 인식 모델의 판정 (src/vision/handside.ts의 결과에서 필요한 것만). */
@@ -178,7 +188,7 @@ export interface HandInput {
 export interface LimbInput { name: string; id: number; side: 'R' | 'L'; landmarks: LimbLandmarks }
 
 /** 기준 그림과 견준 방향 판정 하나 (direction.ts의 DirectionItem과 같은 꼴). */
-export interface DirectionFinding { part: string; id: number; verdict: Verdict; code?: string; asDrawn: number; mirrored: number; why: string; /** 좌우로 뒤집었을 때 원래 그림과 같은 픽셀의 몫 (0..1). 질문 글에만 쓴다. */ symmetry?: number }
+export interface DirectionFinding { part: string; id: number; verdict: Verdict; code?: string; asDrawn: number; mirrored: number; why: string; /** 좌우로 뒤집었을 때 원래 그림과 같은 픽셀의 몫 (0..1). 질문 글에만 쓴다. */ symmetry?: number; /** 머리만: 얼굴 살색 무게중심의 가로 자리 (0..1, direction.ts headFaceSide). */ face?: number }
 
 /**
  * 기준값과 그 출처 (검사 기준표의 번호). source가 없는 것은 잠정 값이라 혼자서 불합격을 내지 않는다: 물을지 말지만 정한다.
@@ -189,6 +199,8 @@ const LIMITS = {
   elbowError: { value: ELBOW_ERROR, unit: '도', about: '팔꿈치가 거꾸로 젖혀진 각도 (넘으면 불합격)', source: '[10] 미국 CDC 관절 각도 자료, 674명 가운데 가장 큰 값 22도' },
   kneeWarn: { value: KNEE_WARN, unit: '도', about: '무릎이 거꾸로(정강이가 앞으로) 젖혀진 각도 (넘으면 그림을 보고 답해야 합격)', source: '[9] Beighton 기준: 10도 넘게 젖혀지면 과신전 (PMC12297819)' },
   kneeError: { value: KNEE_ERROR, unit: '도', about: '무릎이 거꾸로 젖혀진 각도 (넘으면 불합격)', source: '[10] 미국 CDC 관절 각도 자료, 674명 가운데 가장 큰 값 19도' },
+  elbowFlex: { value: ELBOW_FLEX_LOOK, unit: '도', about: '팔꿈치가 정상 방향으로 굽어 그려진 각도 (넘으면 그림을 보고 답해야 합격)', basis: '출처 없는 임시 값. 파츠는 곧게 그려야 기본 자세가 곧다. 묻기만 정함' },
+  kneeFlex: { value: KNEE_FLEX_LOOK, unit: '도', about: '무릎이 정상 방향으로 굽어 그려진 각도 (넘으면 그림을 보고 답해야 합격)', basis: '출처 없는 임시 값. 파츠는 곧게 그려야 기본 자세가 곧다. 묻기만 정함' },
   footOpposite: { value: 0, unit: '쌍', about: '서로 반대쪽을 향한 발끝', source: '정의: 옆에서 본 그림은 두 발끝이 같은 쪽을 향한다 (검사 기준표 나4)' },
   mirrored: { value: 0, unit: '개', about: '기준 그림과 좌우가 반대인 파츠', source: '정의: 기준 그림과 반대면 틀렸다 (검사 기준표 나5)' },
   roster: { value: 0, unit: '개', about: '빠졌거나 같은 이름이 겹친 부위', source: '정의: 사람형 리그에는 머리, 몸통, 두 팔, 두 손, 두 다리가 하나씩 있다 (검사 기준표 가4)' },
@@ -345,16 +357,18 @@ const armKo = (side: 'R' | 'L'): string => (side === 'R' ? '화면 앞쪽 팔(�
 const SOURCE_KO: Record<string, string> = { model: '손 인식 모델', 'model+answer': '손 인식 모델과 눈 확인 답', answer: '눈 확인 답', human: '사용자가 --human-hand로 직접 확인한 답' };
 
 /** 손 하나에 대한 답을 읽는다. 쓸 수 없는 값(ok 같은 것)은 invalid에 적어, 무엇이 유효한 값인지 알려줄 수 있게 한다. */
-export function readHandAnswer(id: number, checks: Record<string, string> | undefined): { side: HandSide | null; conflict: boolean; evidence: 'full' | 'weak' | 'none'; surface?: string; thumb?: string; direct?: string; invalid: string[] } {
-  const direct = checks?.[`hand_${id}_is`], surface = checks?.[`hand_${id}_surface`], thumb = checks?.[`hand_${id}_thumb`];
+export function readHandAnswer(id: number, checks: Record<string, string> | undefined): { side: HandSide | null; conflict: boolean; evidence: 'full' | 'weak' | 'none'; surface?: string; thumb?: string; fingers?: string; direct?: string; invalid: string[] } {
+  const direct = checks?.[`hand_${id}_is`], surface = checks?.[`hand_${id}_surface`], thumb = checks?.[`hand_${id}_thumb_drawn`], fingers = checks?.[`hand_${id}_fingers`];
   const invalid: string[] = [];
   if (surface !== undefined && !['palm', 'back', 'unsure'].includes(surface)) invalid.push(`hand_${id}_surface='${surface}' (palm|back|unsure 중 하나여야 해요)`);
-  if (thumb !== undefined && !['left', 'right', 'hidden', 'unsure'].includes(thumb)) invalid.push(`hand_${id}_thumb='${thumb}' (left|right|hidden|unsure 중 하나여야 해요)`);
+  if (thumb !== undefined && !['left', 'right', 'hidden', 'unsure'].includes(thumb)) invalid.push(`hand_${id}_thumb_drawn='${thumb}' (left|right|hidden|unsure 중 하나여야 해요)`);
+  if (fingers !== undefined && !['up', 'down', 'sideways', 'unsure'].includes(fingers)) invalid.push(`hand_${id}_fingers='${fingers}' (up|down|sideways|unsure 중 하나여야 해요)`);
+  if (checks?.[`hand_${id}_thumb`] !== undefined) invalid.push(`hand_${id}_thumb는 옛 이름이라 쓰지 않아요 (가운데 돌린 그림 기준이었어요). 그려진 그대로의 hand_${id}_thumb_drawn과 hand_${id}_fingers에 다시 답해 주세요`);
   if (direct !== undefined && !['right', 'left', 'unsure'].includes(direct)) invalid.push(`hand_${id}_is='${direct}' (right|left|unsure 중 하나여야 해요)`);
-  const derived = sideFromEvidence(surface, thumb);
+  const derived = sideFromEvidence(surface, thumb, fingers);
   const d = direct === 'right' || direct === 'left' ? direct : null;
-  if (d && derived && d !== derived) return { side: null, conflict: true, evidence: 'full', surface, thumb, direct, invalid };
-  return { side: d ?? derived, conflict: false, evidence: derived ? 'full' : d ? 'weak' : 'none', surface, thumb, direct, invalid };
+  if (d && derived && d !== derived) return { side: null, conflict: true, evidence: 'full', surface, thumb, fingers, direct, invalid };
+  return { side: d ?? derived, conflict: false, evidence: derived ? 'full' : d ? 'weak' : 'none', surface, thumb, fingers, direct, invalid };
 }
 
 /**
@@ -396,6 +410,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     if (model) { measured.model = model.side ?? 'undecided'; measured.model_score = model.score; measured.model_presence = model.presence; }
     if (ans.surface) measured.surface = ans.surface;
     if (ans.thumb) measured.thumb = ans.thumb;
+    if (ans.fingers) measured.fingers = ans.fingers;
     if (ans.direct) measured.is = ans.direct;
     const base = { check: 'hand_side' as const, part: h.name, id: h.id, blocking: true, measured, table: '나1' };
     const invalidNote = ans.invalid.length && r.source !== 'human' ? ` 답 파일에 쓸 수 없는 값이 있어요: ${ans.invalid.join(', ')}. 그 답은 쓰지 않았어요.` : '';
@@ -403,7 +418,7 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     // 답 파일의 hand_<번호>_by는 비서도 적을 수 있어서 쓰지 않는다. 적혀 있으면 그렇다고 알린다.
     const byLine = checks?.[`hand_${h.id}_by`] !== undefined && r.source !== 'human' ? ` 답 파일의 hand_${h.id}_by는 사람의 확인으로 치지 않아요.` : '';
     const askHuman = `사용자가 debug/hands.webp를 직접 보고 정한 쪽을 --human-hand ${h.id}=right 또는 --human-hand ${h.id}=left로 주어야 해요.${byLine}`;
-    if (ans.conflict && r.source !== 'human') { items.push({ ...base, verdict: 'unknown', code: 'HAND_ANSWER_CONFLICT', why: `답이 서로 맞지 않아요: ${ans.surface === 'palm' ? '손바닥' : '손등'}이 보이고 엄지가 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}이면 ${ko(sideFromEvidence(ans.surface, ans.thumb)!)}인데, ${ko(ans.direct as HandSide)}이라고 답했어요. 큰 그림을 다시 보고 답해 주세요. 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요.${invalidNote}` }); continue; }
+    if (ans.conflict && r.source !== 'human') { items.push({ ...base, verdict: 'unknown', code: 'HAND_ANSWER_CONFLICT', why: `답이 서로 맞지 않아요: ${ans.surface === 'palm' ? '손바닥' : '손등'}이 보이고 엄지가 그려진 그대로 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}에 있고 손가락이 ${ans.fingers === 'down' ? '아래' : '위'}를 향하면 ${ko(sideFromEvidence(ans.surface, ans.thumb, ans.fingers)!)}인데, ${ko(ans.direct as HandSide)}이라고 답했어요. 큰 그림을 다시 보고 답해 주세요. 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요.${invalidNote}` }); continue; }
     if (r.modelConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_MODEL_CONFLICT', why: `손 인식 모델은 ${ko(model!.side!)}으로 판정했는데(점수 ${model!.score.toFixed(2)}) 눈 확인 답은 ${ko(ans.side!)}이에요. 둘이 달라서 리깅을 시작하지 않아요. ${askHuman}${invalidNote}` }); continue; }
     if (!r.side) { items.push({ ...base, verdict: 'unknown', code: 'HAND_SIDE_UNKNOWN', why: `오른손인지 왼손인지 아직 확인되지 않았어요.${model ? ` 손 인식 모델은 판정하지 못했어요: ${model.why}` : ''} debug/hands.webp를 보고 답하고, ${askHuman}${invalidNote}` }); continue; }
     measured.side = r.side; measured.source = r.source;
@@ -604,6 +619,13 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
       ok: `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 젖혀져 보이지만, 그림을 보고 바른 방향이라고 답했어요.`,
       problemCode: code, problem: `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 꺾여 그려져 있어요 (${how}). 그림을 보고 그렇다고 답했어요. ${rule}`,
     });
+    else if (-wrong > (arm ? ELBOW_FLEX_LOOK : KNEE_FLEX_LOOK)) look({ ...base, measured: { ...measured, flex_deg: +(-wrong).toFixed(1), flex_limit: arm ? ELBOW_FLEX_LOOK : KNEE_FLEX_LOOK } }, 'warn', l.name, arm ? GATE_LIMITS.elbowFlex : GATE_LIMITS.kneeFlex, {
+      ask: `${l.id}번 파츠(${l.name}): ${iGa(joint)} 정상 방향으로 ${(-wrong).toFixed(0)}도 굽어 그려져 있어요. 파츠는 곧게 그려야 기본 자세가 곧은데, 이만큼 휘면 서 있는 모습부터 휘어 보여요. debug/numbered.webp에서 이 파츠를 보고 답해 주세요. 일부러 굽힌 자세로 그린 것이고 서 있는 모습이 자연스러우면 ok, 이상하게 휘어 그려졌으면 problem.`,
+      openCode: arm ? 'ARM_BENT_REVIEW' : 'LEG_BENT_REVIEW',
+      open: `${iGa(joint)} 정상 방향으로 ${(-wrong).toFixed(0)}도 굽어 그려져 있어요. 곧게 그려야 할 파츠가 휘어 보이는지 그림을 보고 답해야 합격이에요.`,
+      ok: `${iGa(joint)} ${(-wrong).toFixed(0)}도 굽어 그려져 있지만, 그림을 보고 괜찮다고 답했어요.`,
+      problemCode: arm ? 'ARM_BENT_TOO_MUCH' : 'LEG_BENT_TOO_MUCH', problem: `${iGa(joint)} ${(-wrong).toFixed(0)}도 굽어 그려져 있어요. 그림을 보고 이상하게 휘었다고 답했어요. 곧게 내린 모습으로 다시 받으세요.`,
+    });
     else items.push({ ...base, measured, blocking: true, verdict: 'pass', why: Math.abs(b) <= 3 ? '곧게 그려졌어요.' : wrong > 0 ? `${iGa(joint)} ${wrong.toFixed(0)}도 거꾸로 휘어 보이지만 과신전 기준(${warn}도) 안이에요.` : `${iGa(joint)} 정상 방향으로 ${Math.abs(b).toFixed(0)}도 굽어 있어요.` });
   };
   // 팔의 위아래(나6): 위쪽 끝이 어깨여야 한다. 아래쪽 끝이 훨씬 넓고 위쪽 끝이 손목만큼 가늘면 뒤바뀐 것일 수 있다.
@@ -723,6 +745,18 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     const bent = bendOf.get(d.part);
     const bentNote = bent !== undefined && Math.abs(bent) > 3 ? ` 이 파츠는 ${Math.abs(bent).toFixed(0)}도 ${bent > 0 ? '거꾸로' : '정상 방향으로'} 굽어 재졌어요. 좌우가 뒤집혔거나 위아래가 뒤바뀐 그림이면 굽은 방향이 반대로 재지니, 어깨(골반) 쪽 끝이 위에 있는지도 같이 봐 주세요.` : '';
     if (d.verdict === 'pass') items.push({ ...base, blocking: true, verdict: 'pass', why: d.why });
+    else if (d.verdict === 'fail' && d.code === 'PART_MIRRORED' && d.part === 'head' && (d.face ?? 0) >= 0.58) {
+      // 얼굴 살색은 또렷이 오른쪽(보는 쪽)에 몰려 있는데 맞춤 점수만 뒤집혔다고 한다. 검은 머리카락·코트 같은 단색 덩어리는
+      // 뒤집어 얹어도 단색끼리 겹쳐 점수가 높게 나온다 (잔저스 0.62 대 0.73, 얼굴 자리 0.633). 불합격 대신 묻는다.
+      // 0.58은 실제 머리 잰 값(옆모습 0.607~0.708, 정면 0.497) 사이 임시 값이라 묻기만 정한다.
+      const both = `${d.why} 그런데 얼굴 살색은 머리 폭의 ${(d.face! * 100).toFixed(0)}% 자리(오른쪽)에 몰려 있어 얼굴은 오른쪽을 봐요. 단색 덩어리가 크면 맞춤이 틀릴 수 있어요.`;
+      look({ ...base, measured: { ...measured, face_skin: d.face! } }, 'ask', d.part, undefined, {
+        ask: `${d.id}번 파츠(${d.part}): ${both} debug/numbered.webp의 이 파츠와 기준 그림(debug/reference.webp의 왼쪽)을 견줘 보고, 같은 방향이면 ok, 좌우가 뒤집혀 그려졌으면 problem.`,
+        openCode: 'DIRECTION_UNSURE', open: `${both} 그림을 보고 답해야 리깅해요.`,
+        ok: `${both} 그림을 보고 기준 그림과 같은 방향이라고 답했어요.`,
+        problemCode: 'PART_MIRRORED', problem: `좌우가 뒤집혀 그려진 파츠예요. 기준 그림과 견줘 보고 그렇다고 답했어요 (맞춘 점수: 그대로 ${d.asDrawn.toFixed(2)}, 뒤집어서 ${d.mirrored.toFixed(2)}).`,
+      });
+    }
     else if (d.verdict === 'fail' && d.code === 'PART_MIRRORED' && toeRight.has(d.part)) {
       // 발끝과 기준 그림 맞춤이 서로 다른 말을 한다. 다리는 옷에 가리면 맞춤이 거꾸로 나오므로, 불합격을 내지도 말없이 넘기지도 않고 묻는다.
       const both = `${d.why} 그런데 두 발끝은 또렷이 화면 오른쪽을 향해요. 다리가 옷에 가려 있으면 맞춤이 틀릴 수 있어요.`;

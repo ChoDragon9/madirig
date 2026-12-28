@@ -76,7 +76,7 @@ export interface RunReport {
   placements: Array<{ part: string; on: string; source: string; confidence: number }>;
   reference: null | { scales: Record<string, number> | null; matches: Record<string, { score: number; scale: number; rot: number; x: number; y: number }> };
   candidates: Array<{
-    id: number; score: number; pass: boolean; verdict: Verdict; summary: string; diff: string;
+    id: number; score: number; /** 눈 확인 답이 남아 있으면 true. 답이 오면 점수가 바뀔 수 있다. */ score_provisional: boolean; pass: boolean; verdict: Verdict; summary: string; diff: string;
     files: { rig: string; score: string; preview?: string; poses?: string; seams?: string; bends?: string };
     /** 모든 검사의 결과 줄. look은 보고 답할 질문의 이름과 지금 상태. */
     checks: Array<CheckLine & { look?: { id: string; state: 'open' | 'cleared' | 'rejected' } }>;
@@ -84,6 +84,10 @@ export interface RunReport {
     global: Array<{ key: string; label: string; value: string; pass: boolean; kind: string }>;
   }>;
   best: number;
+  /** 눈 확인 답이 남아 1안 점수가 임시인지. 답이 다 오면 false(확정). */
+  score_provisional: boolean;
+  /** 남은 눈 확인 질문 수 (pending + 1안에서 보고 답할 것). */
+  pending_questions: number;
   /** 서로 다른 합격 안이 셋보다 적으면 그 까닭. */
   shortage: Shortage | null;
   /** 고치거나 답해야 하는 것만. */
@@ -99,6 +103,8 @@ export interface RunReport {
   show: string[];
   timings_ms: Record<string, number>;
   next: string[];
+  /** 비율 게이트에 쓴 체형 종류 (--body). */
+  body: string | null;
 }
 
 interface BuildArgs {
@@ -106,6 +112,7 @@ interface BuildArgs {
   names: NamingResult; split: SplitResult; place: PlaceResult; solved: SolveResult; questions: Question[]; pending: string[]; eyeFailed: string[];
   guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean; handsSwapped: boolean; anatomy: AnatomyReport;
   humanConfirm?: { by: string; at: string; input_sha256: string; hands: Record<string, string> };
+  body?: string;
 }
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
@@ -166,12 +173,16 @@ export function buildReport(a: BuildArgs): RunReport {
   if (a.names.parts.some(p => p.role === 'hand')) show.push('debug/hands.webp');
   if (a.guide) show.push(a.guide.file);
 
-  const j = best.judged, name = (l: CheckLine): string => `${l.where ? `${l.where} ` : ''}${l.label}`, list = (v: CheckLine[]): string => v.slice(0, 4).map(name).join(', ') + (v.length > 4 ? ` 외 ${v.length - 4}건` : '');
+  const j = best.judged;
+  const pendingQuestions = new Set([...a.pending, ...j.open.filter(l => !l.settledAt).map(l => lookId(l))]).size;
+  const scoreProvisional = pendingQuestions > 0;
+  const name = (l: CheckLine): string => `${l.where ? `${l.where} ` : ''}${l.label}`, list = (v: CheckLine[]): string => v.slice(0, 4).map(name).join(', ') + (v.length > 4 ? ` 외 ${v.length - 4}건` : '');
   const verdict = status === 'ok'
     ? `합격한 안이 ${a.solved.rigs.filter(r => r.pass).length}개 있어요. 1안은 ${best.score.toFixed(1)}점이에요.${j.cleared.length ? ` 경고 ${j.cleared.length}건은 그림을 보고 괜찮다고 답했어요.` : ''}`
     : status === 'review' ? `아직 합격이 아니에요. 오류는 없지만 그림을 보고 답할 것이 ${j.open.length}건 남았어요: ${list(j.open)}. 1안은 ${best.score.toFixed(1)}점이에요.`
       : status === 'unjudged' ? `합격인지 판정하지 못했어요. 재지 못한 검사가 ${j.unjudged.length}건 있어요: ${list(j.unjudged)}.`
         : `합격한 안이 없어요. 1안은 ${best.score.toFixed(1)}점이고 ${list([...j.errors, ...j.rejected])}에서 떨어졌어요.${a.guide ? ' 그림을 고쳐야 하는 곳은 수정 가이드에 있어요.' : ''}`;
+  const verdictText = scoreProvisional ? `${verdict} 점수는 임시예요 (눈 확인 ${pendingQuestions}건 남음). 답이 오면 점수가 바뀔 수 있어요.` : verdict;
 
   const next: string[] = [];
   const looks = j.open.filter(l => l.code !== 'ATTACH_UNSURE' && l.code !== 'EYE_CHECK_PENDING').length;
@@ -187,13 +198,13 @@ export function buildReport(a: BuildArgs): RunReport {
   if (humanHands.length) notices.unshift({ code: 'HAND_HUMAN_NEEDED', title: '손 좌우를 사람이 직접 확인해 준 값으로 통과함', kind: 'input', where: humanHands.map(i => i.part).join(', '), candidate: 0, detail: `--human-hand로 준 값으로 통과했어요. 확인 기록: ${a.humanConfirm ? `by=${a.humanConfirm.by}, at=${a.humanConfirm.at}, input_sha256=${a.humanConfirm.input_sha256}, hands=${JSON.stringify(a.humanConfirm.hands)}` : '없음'}. 점수만 보고 통합 기준으로 삼지 마세요.`, fix: '사용자가 확인하지 않았다면 손 좌우 틀림으로 보고 그림을 다시 받으세요.' });
 
   return {
-    tool: 'madirig', version: a.version, status, name: a.name, verdict,
+    tool: 'madirig', version: a.version, status, name: a.name, verdict: verdictText, score_provisional: scoreProvisional, pending_questions: pendingQuestions, body: a.body ?? null,
     input: { image: a.input, sha256: a.sha, size: [a.sheet.w, a.sheet.h], reference: a.refPath ?? null, mode: a.split.mode },
     parts: a.names.parts.map(p => ({ id: p.id, name: p.name, role: p.role, confidence: Math.round(p.confidence * 100) / 100, why: p.why })),
     placements: a.place.placements.map(p => ({ part: p.part, on: p.anchor, source: p.source, confidence: Math.round(p.confidence * 100) / 100 })),
     reference: a.refPath ? { scales: a.place.scaleHints, matches: a.place.matches } : null,
     candidates: a.solved.rigs.map((r, i) => ({
-      id: i + 1, score: r.score, pass: r.pass, verdict: r.verdict, summary: r.summary, diff: r.diff, files: files(i + 1),
+      id: i + 1, score: r.score, score_provisional: a.pending.length > 0 || r.judged.open.some(l => !l.settledAt), pass: r.pass, verdict: r.verdict, summary: r.summary, diff: r.diff, files: files(i + 1),
       checks: r.lines.map(l => { const state = lookState(r, l); return state ? { ...l, look: { id: lookId(l), state } } : l; }),
       joints: r.joints.map(j => ({ joint: j.joint, kind: j.kind, score: j.score, pass: j.pass, fails: j.fails, cue: j.cue })),
       global: r.global.map(g => ({ key: g.key, label: g.label, value: g.value, pass: g.pass, kind: g.kind })),
@@ -280,7 +291,7 @@ export function reportMarkdown(r: RunReport & { _joints?: never }, rigs?: Solved
 
   L.push(...anatomyMarkdown(r.anatomy));
   L.push('## 세 안', '', '| 안 | 점수 | 판정 | 어떤 안인가 | 1안과 다른 점 |', '|---|---|---|---|---|');
-  for (const c of r.candidates) L.push(`| ${c.id} | ${c.score.toFixed(1)} | ${VERDICT_KO[c.verdict]} | ${c.summary} | ${c.diff || '(기준)'} |`);
+  for (const c of r.candidates) L.push(`| ${c.id} | ${c.score.toFixed(1)}${c.score_provisional ? ' (임시)' : ''} | ${VERDICT_KO[c.verdict]} | ${c.summary} | ${c.diff || '(기준)'} |`);
   L.push('');
   if (r.shortage) L.push(`서로 다른 합격 안이 ${r.shortage.passing}개예요 (${r.shortage.wanted}개를 내려고 해요). 까닭: ${r.shortage.why}`, '');
   for (const c of r.candidates) {

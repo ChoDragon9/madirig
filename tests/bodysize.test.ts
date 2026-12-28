@@ -25,11 +25,11 @@ test('나16 맞는 예: 어른 몸, 2등신과 4등신 몸, 주먹과 비스듬�
   assert.equal(handSizeCheck(body({ hands: [{ length: h.length! * 0.5 }] }))!.pass, true);
 });
 
-test('나16 틀린 예: 손이 1.3배, 1.5배, 1.7배로 크면 기준 그림의 손도 같은 크기여도 보고 답해야 하고, 80점을 넘지 못한다', () => {
+test('나16 틀린 예: 손이 1.3배, 1.5배, 1.7배로 크면 기준 그림의 손도 같은 크기여도 보고 답해야 하고, 크게 벗어날수록 점수가 깎인다', () => {
   for (const hand of [1.3, 1.5, 1.7]) for (const ref of [undefined, 1]) {
     const gs = bodySizeChecks(body({ hand, hands: [{ ref }, { ref }] })), g = gs.find(x => x.where === '손')!;
     assert.equal(g.pass, false); assert.equal(g.code, 'PROPORTION_ODD'); assert.equal(g.id, '나16'); assert.equal(verdict(gs), 'review', `${hand}배`);
-    assert.ok(withProportion(100, gs) <= 80, `${hand}배: ${withProportion(100, gs)}`); assert.match(g.detail, /너무 커요/); assert.equal(/일부러 이렇게/.test(g.detail), ref === 1);
+    assert.ok(withProportion(100, gs) < 100, `${hand}배: ${withProportion(100, gs)}`); if (hand >= 1.5) assert.ok(withProportion(100, gs) <= 80, `${hand}배: ${withProportion(100, gs)}`); assert.match(g.detail, /너무 커요/); assert.equal(/일부러 이렇게/.test(g.detail), ref === 1);
     assert.deepEqual(g.redraw!.map(r => [r.part, +(r.times! * hand).toFixed(2)]), [['hand_R', 1], ['hand_L', 1]]);
   }
   // 클수록 점수가 낮다.
@@ -119,10 +119,16 @@ test('나16 팔, 다리, 발: 한쪽 팔만 길거나 다리가 짧거나 발이
 });
 
 test('나16 팔, 다리, 발의 경계', () => {
-  assert.deepEqual(Object.values(LIMB_LOOK).map(l => [l.min.value, l.max.value]), [[0.25, 0.54], [0.33, 0.79], [0.05, 0.21]]);
+  assert.deepEqual(Object.values(LIMB_LOOK).map(l => [l.min.value, l.max.value]), [[0.29, 0.47], [0.44, 0.68], [0.05, 0.21]]);
   const b = body({ heads: 5 }), at = (kind: 'arms' | 'legs' | 'feet', v: number): boolean => limbSizeChecks({ ...b, arms: [], legs: [], feet: [], [kind]: [{ side: 'R', len: v * (kind === 'feet' ? 1000 : 800) }] })[0].pass;
-  assert.deepEqual([0.249, 0.251, 0.539, 0.541].map(v => at('arms', v)), [false, true, true, false]);
-  assert.deepEqual([0.329, 0.331, 0.789, 0.791].map(v => at('legs', v)), [false, true, true, false]);
+  assert.deepEqual([0.289, 0.291, 0.469, 0.471].map(v => at('arms', v)), [false, true, true, false]);
+  assert.deepEqual([0.439, 0.441, 0.679, 0.681].map(v => at('legs', v)), [false, true, true, false]);
+  // 상체가 길고 하체가 짧은 몸(다리 0.40)은 옛 범위(0.33~0.79)에서는 통과했지만 이제는 묻는다. 불합격은 아니다.
+  const short = limbSizeChecks({ ...b, arms: [], feet: [], legs: [{ side: 'R', len: 0.40 * 800 }] })[0];
+  assert.equal(short.pass, false); assert.equal(short.grade, 'warn'); assert.equal(verdict([short]), 'review');
+  // 4등신보다 작은 몸(아이·치비)은 다리가 짧아도 옛 넓은 범위로 본다.
+  const kid = body({ heads: 3 }), kat = (v: number): boolean => limbSizeChecks({ ...kid, arms: [], feet: [], legs: [{ side: 'R', len: v * (1000 - 1000 / 3) }] })[0].pass;
+  assert.deepEqual([0.329, 0.40, 0.75, 0.791].map(kat), [false, true, true, false]);
   assert.deepEqual([0.049, 0.051, 0.209, 0.211].map(v => at('feet', v)), [false, true, true, false]);
 });
 
@@ -138,3 +144,41 @@ test('나16 손 크기의 답: 관절 자리만 다른 안에서는 같은 질�
 });
 
 test('나16은 run의 판정에 꼭 있어야 하는 검사다', () => { assert.ok((RUN_NEEDS as readonly string[]).includes('나16')); });
+
+test('체형 종류 6가지: 아기 기준에선 짧은 다리 통과, 청소년·성인 기준에선 같은 몸이 경고', async () => {
+  const { BODY_TYPES, BODY_LIMB, bodyTypeOf } = await import('../src/solve/bodysize.js');
+  assert.deepEqual(BODY_TYPES, ['arcobaleno_baby', 'child', 'teen', 'adult', 'large', 'special']);
+  const b = body({ heads: 7 }), leg = (bodyType?: string): GlobalItem => limbSizeChecks({ ...b, arms: [], feet: [], legs: [{ side: 'R', len: 0.40 * (1000 - 1000 / 7) }], ...(bodyType ? { body: bodyType as never } : {}) })[0];
+  assert.equal(leg('arcobaleno_baby').pass, true);
+  assert.equal(leg('child').pass, true);
+  for (const t of ['teen', 'adult', 'large', 'special']) { assert.equal(leg(t).pass, false, t); assert.equal(leg(t).grade, 'warn', t); }
+  assert.match(leg('arcobaleno_baby').detail, /체형 기준은 아르코발레노 아기\(arcobaleno_baby\) \(--body 옵션\)/);
+  // 성인·거구·특수는 다리 아래 한계가 청소년보다 높다 (다리 긴 편).
+  assert.ok(BODY_LIMB.adult.leg.min.value > BODY_LIMB.teen.leg.min.value);
+  assert.equal(BODY_LIMB.large.leg.min.value, BODY_LIMB.adult.leg.min.value);
+  // 옵션 없으면 등신 자동 판정 (단위 검사 수준; run 실행은 --body 필수라 거부한다).
+  assert.deepEqual(bodyTypeOf({ height: 1000, head: 500 }), { type: 'arcobaleno_baby', source: 'auto' });
+  assert.deepEqual(bodyTypeOf({ height: 1000, head: 1000 / 3.5 }), { type: 'child', source: 'auto' });
+  assert.deepEqual(bodyTypeOf({ height: 1000, head: 1000 / 7 }), { type: 'teen', source: 'auto' });
+});
+
+test('run은 체형(--body) 없이 실행을 거부하고 종류를 안내한다', async () => {
+  const { cmdRun } = await import('../src/cli/run.js');
+  const write = process.stdout.write.bind(process.stdout); let buf = '';
+  process.stdout.write = ((s: string) => { buf += s; return true; }) as typeof process.stdout.write;
+  try {
+    assert.equal(await cmdRun({ input: '없는그림.png', noAsk: true, noPreview: true, maxRefine: 1 }), 1);
+    assert.equal(await cmdRun({ input: '없는그림.png', noAsk: true, noPreview: true, maxRefine: 1, body: 'wrong' as never }), 1);
+  } finally { process.stdout.write = write; }
+  assert.match(buf, /BODY_TYPE_REQUIRED/); assert.match(buf, /arcobaleno_baby/); assert.match(buf, /special/);
+});
+
+test('나16 정상 범위 경계: 성인 팔 30.0%(뱌쿠란)·다리 47%처럼 경계 안이면 점수를 깎지 않고, 밖이면 벗어난 만큼 깎는다', () => {
+  const b = body({ heads: 7 }), rest = 1000 - 1000 / 7;
+  const at = (kind: 'arms' | 'legs', v: number) => limbSizeChecks({ ...b, arms: [], legs: [], feet: [], body: 'adult', [kind]: [{ side: 'R', len: v * rest }] })[0];
+  for (const [kind, v] of [['arms', 0.30], ['arms', 0.47], ['legs', 0.47], ['legs', 0.70]] as const) { const g = at(kind, v); assert.equal(g.pass, true, `${kind} ${v}`); assert.equal(g.share, 100, `${kind} ${v}: ${g.share}`); }
+  const just = at('arms', 0.29), far = at('arms', 0.20);
+  assert.equal(just.pass, false); assert.ok(just.share! > 90 && just.share! < 100, `${just.share}`); assert.ok(far.share! < just.share!);
+  const legJust = at('legs', 0.453), legFar = at('legs', 0.40);
+  assert.ok(legJust.share! > 90, `${legJust.share}`); assert.ok(legFar.share! < legJust.share!);
+});

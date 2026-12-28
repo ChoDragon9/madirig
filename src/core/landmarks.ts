@@ -171,6 +171,12 @@ export function limbLandmarks(part: PartPiece, kind: 'arm' | 'leg', extraLength 
     cand(p, capR * 1.35, '둥근 끝 중심보다 안쪽', 0.7),
     cand(p, capR * 1.75, '둥근 끝 중심보다 더 안쪽', 0.5),
     cand(p, capR * 0.75, '둥근 끝 중심보다 바깥쪽', 0.4),
+    // 다리만: 허벅지 위쪽이 긴 옷자락에 가려진 그림은 축점이 그려진 끝보다 위에 있어야 해부 고관절과 맞는다.
+    ...(kind === 'leg' ? [
+      cand(p, -capR * 1.0, '옷에 가려진 허벅지 위쪽 축점', 0.55),
+      cand(p, -capR * 2.2, '옷에 가려진 허벅지 위쪽 축점, 더 위', 0.45),
+      cand(p, -capR * 3.6, '옷에 가려진 허벅지 위쪽 축점, 아주 위', 0.38),
+    ] : []),
   ];
 
   let dist: Candidate[] = [];
@@ -388,13 +394,23 @@ export function torsoLandmarks(part: PartPiece): TorsoLandmarks {
       const x = cxl + dx * radius * (side === 'R' ? 1 : -1), y = lobe.bottom - radius * a;
       return { x, y, cue, prior, t: y - part.box.y };
     };
-    return [
+    const out = [
       mk(1.15, 0, '다리 구멍 가운데, 끝이 가려지게', 0.8),
       mk(1.5, 0, '다리 구멍 가운데, 더 깊이', 0.65),
       mk(0.9, 0, '다리 구멍 가운데, 얕게', 0.5),
       mk(1.15, 0.3, '다리 구멍에서 안쪽으로', 0.5),
       mk(1.9, 0, '다리 구멍 가운데, 아주 깊이', 0.4),
     ];
+    // 긴 코트: 몸통 아래 끝이 골반이 아니라 옷자락(무릎 가까이)이라, 그 기준으로 잡으면 고관절이 한참 아래로 내려가 다리 뼈가 짧게 재진다
+    // (2026-12-28 스쿠알로·레비 등 긴 코트 종 다리 32~39%). 허리 아래 해부 고관절 자리 후보를 같이 낸다.
+    const waistY = part.box.y + waistT;
+    if (lobe.bottom - waistY > radius * 3) {
+      const midX = (lobes.left.x0 + lobes.right.x1) / 2;
+      for (const [a, prior] of [[1.0, 0.72], [2.0, 0.6], [0.2, 0.5], [-1.2, 0.62], [-2.6, 0.52]] as const)
+        // 허리 높이에서는 옷이 좁아 다리 구멍 가운데가 실루엣 밖일 수 있어 몸 가운데 쪽으로 당긴다.
+        out.push({ x: cxl * 0.45 + midX * 0.55, y: waistY + radius * a, cue: '긴 옷자락에 가려진 해부 고관절', prior, t: waistT + radius * a });
+    }
+    return out;
   };
   return { profile: p, neck, neckWidth, shoulderT, waistT, shoulder, hip, lobes, bottomY };
 }

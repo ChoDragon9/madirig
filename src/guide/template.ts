@@ -3,7 +3,7 @@
 // 상자 크기는 어른 비율(bodysize의 HUMAN, Winter 표)에서 온 값이라 캐릭터에 따라 달라질 수 있는 안내값이다.
 // 템플릿 선과 점은 자리 안내용일 뿐, 최종 그림에는 남으면 안 된다.
 import { Raster, newRaster, strokeLine, fillCircle, drawText, textWidth, RGBA } from '../core/raster.js';
-import { HUMAN } from '../solve/bodysize.js';
+import { HUMAN, type BodyType } from '../solve/bodysize.js';
 
 export interface TemplateJoint { name: string; /** 상자 안 상대 자리 (0~1) */ x: number; y: number }
 export interface TemplatePart {
@@ -28,6 +28,29 @@ export const TEMPLATE_PARTS: TemplatePart[] = [
   { name: 'leg_R', ko: '앞쪽 다리', w: HUMAN.foot + 0.01, h: HUMAN.leg + 0.07, joints: [J('hip', 0.32, 0.04), J('knee', 0.34, 0.245 / (HUMAN.leg + 0.07)), J('ankle', 0.30, 0.90)] },
   { name: 'leg_L', ko: '뒤쪽 다리', w: HUMAN.foot + 0.01, h: HUMAN.leg + 0.07, joints: [J('hip', 0.32, 0.04), J('knee', 0.34, 0.245 / (HUMAN.leg + 0.07)), J('ankle', 0.30, 0.90)] },
 ];
+
+/** 체형별 비율 숫자 (전신 키를 1로 본 몫). 요청서에 그대로 쓸 수 있게 출력 JSON에도 넣는다. 아기는 머리 크고 다리 짧다. */
+export const BODY_RATIO: Record<BodyType, { head: number; torso: number; leg: number; arm: number; hand: number; width: number }> = {
+  arcobaleno_baby: { head: 0.40, torso: 0.25, leg: 0.25, arm: 0.22, hand: 0.12, width: 1.1 },
+  child: { head: 0.28, torso: 0.28, leg: 0.35, arm: 0.27, hand: 0.11, width: 1 },
+  teen: { head: 0.16, torso: 0.30, leg: 0.45, arm: 0.32, hand: HUMAN.hand, width: 1 },
+  adult: { head: HUMAN.head, torso: 0.30, leg: HUMAN.leg, arm: HUMAN.arm, hand: HUMAN.hand, width: 1 },
+  large: { head: 0.12, torso: 0.32, leg: 0.47, arm: 0.34, hand: 0.12, width: 1.4 },
+  special: { head: HUMAN.head, torso: 0.30, leg: HUMAN.leg, arm: HUMAN.arm, hand: HUMAN.hand, width: 1 },
+};
+/** 체형에 맞춘 파츠 상자. 기본(adult)은 옛 HUMAN 비율 그대로다. */
+export function templatePartsFor(body: BodyType = 'adult'): TemplatePart[] {
+  const r = BODY_RATIO[body];
+  return TEMPLATE_PARTS.map(p => {
+    if (p.name === 'head') return { ...p, w: r.head * 0.85, h: r.head };
+    if (p.name.startsWith('hair')) return { ...p, w: r.head * 0.95, h: p.h * r.head / HUMAN.head };
+    if (p.name === 'torso') return { ...p, w: p.w * r.width, h: r.torso };
+    if (p.name.startsWith('arm')) return { ...p, w: p.w * r.width, h: r.arm + 0.03, joints: p.joints.map(j => j.name === 'elbow' ? { ...j, y: 0.56 } : j) };
+    if (p.name.startsWith('hand')) return { ...p, w: (HUMAN.handWidth + 0.01) * r.width, h: r.hand };
+    if (p.name.startsWith('leg')) return { ...p, w: p.w * r.width, h: r.leg + 0.07, joints: p.joints.map(j => j.name === 'knee' ? { ...j, y: 0.5 } : j) };
+    return p;
+  });
+}
 
 export interface PlacedPart extends TemplatePart {
   /** 템플릿 그림 px */

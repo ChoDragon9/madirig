@@ -1,7 +1,7 @@
 // 나10~나14: 몸 비율 검사. 기준표의 틀린 예와 맞는 예, 그리고 경계를 값만 넣어 시험한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FEET_LIMIT, HEADS_LIMITS, LIKE_LIMIT, RATIO_LIMITS, SYMMETRY_LIMIT, feetCheck, headsCheck, ratioCheck, similarity, symmetryCheck, shortLimbs, evenAnkles, shareOf } from '../src/solve/bodycheck.js';
+import { FEET_LIMIT, HEADS_LIMITS, LIKE_LIMIT, RATIO_LIMITS, SYMMETRY_LIMIT, feetCheck, headsCheck, postureCheck, ratioCheck, similarity, symmetryCheck, shortLimbs, evenAnkles, shareOf } from '../src/solve/bodycheck.js';
 import { LIKE_ASK, type GlobalItem } from '../src/solve/solve.js';
 import { checkLine, isProvisional, judge } from '../src/core/verdict.js';
 
@@ -62,10 +62,12 @@ test('나13 등신: 머리카락까지 머리로 재서 1.2등신이 된 것은 
   assert.deepEqual([149, 150, 900, 901].map(h => headsCheck(h, 100).pass), [false, true, true, false]);
 });
 
-test('비율 점수: 기준 안쪽은 100점, 보고 답할 선에서 50점, 그 밖은 0점까지 줄어든다', () => {
-  const low = { full: 0.7, look: 0.5, zero: 0.3 }, high = { full: 1.1, look: 1.3, zero: 1.7 };
+test('비율 점수: 정상 범위 안(경계 포함)은 100점, 밖은 벗어난 만큼 0점까지 줄어든다', () => {
+  const low = { full: 0.7, zero: 0.3 }, high = { full: 1.1, zero: 1.7 };
   assert.deepEqual([0.7, 1, 1.1].map(v => shareOf(v, low, high)), [100, 100, 100]);
-  for (const [v, want] of [[0.5, 50], [1.3, 50], [1.2, 75], [1.5, 25], [1.7, 0], [3, 0], [0.3, 0], [0, 0]]) assert.ok(Math.abs(shareOf(v, low, high) - want) < 0.01, `${v}: ${shareOf(v, low, high)}`);
+  for (const [v, want] of [[0.5, 50], [1.4, 50], [1.25, 75], [1.55, 25], [1.7, 0], [3, 0], [0.3, 0], [0, 0]]) assert.ok(Math.abs(shareOf(v, low, high) - want) < 0.01, `${v}: ${shareOf(v, low, high)}`);
+  // 경계 바로 밖은 조금만 깎인다 (정상인데 반으로 깎던 옛 곡선과 다르다).
+  assert.ok(shareOf(1.11, low, high) > 98); assert.ok(shareOf(0.69, low, high) > 97);
   // 기준을 넘은 뼈 비율, 좌우 차, 등신은 만점을 받지 못하고, 안쪽은 만점이다.
   assert.ok(ratioCheck([{ label: '팔 R', up: 260, lo: 40 }])!.share! < 50); assert.equal(ratioCheck([{ label: '팔 R', up: 100, lo: 100 }])!.share, 100);
   assert.ok(symmetryCheck([{ label: '위팔', r: 100, l: 60 }])!.share! < 50); assert.equal(symmetryCheck([{ label: '위팔', r: 100, l: 95 }])!.share, 100);
@@ -113,4 +115,13 @@ test('좌우 발목: 한쪽만 바짓단에서 찾았으면 서로 맞는 높이
   // 맞는 짝이 없으면 더 믿을 만한 쪽, 같으면 낮은 쪽.
   assert.equal(evenAnkles([shoe, hem], [[shoe], [hem]]), 0.106);
   assert.equal(evenAnkles([{ up: 0.25, prior: 0.5 }, { up: 0.1, prior: 0.5 }], [[], []]), 0.1);
+});
+
+test('나19 기본 자세: 고쿠데라·엔마 수치(기울기 6.8도·목 8.5%)는 묻고, 곧은 자세는 통과한다', () => {
+  const bad = postureCheck(-6.8, 0.085);
+  assert.equal(bad.pass, false); assert.equal(bad.grade, 'ask'); assert.equal(bad.code, 'POSTURE_REVIEW');
+  assert.equal(postureCheck(3, 0.05).pass, true);
+  // 아기·거구는 목 한계가 넓다.
+  assert.equal(postureCheck(3, 0.09, true).pass, true);
+  assert.equal(postureCheck(3, 0.09).pass, false);
 });

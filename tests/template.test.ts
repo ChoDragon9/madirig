@@ -41,3 +41,13 @@ test('템플릿: 그림에 상자와 점이 실제로 그려지고, 안내 문�
   assert.match(TEMPLATE_NOTE, /남기지 마세요/);
   assert.equal(TEMPLATE_PARTS.length, 10);
 });
+
+test('템플릿 체형: 아기는 머리 크고 다리 짧게, 비율 숫자가 나온다', async () => {
+  const { templatePartsFor, BODY_RATIO } = await import('../src/guide/template.js');
+  const baby = templateLayout(1000, templatePartsFor('arcobaleno_baby')), adult = templateLayout(1000, templatePartsFor('adult'));
+  const h = (l: typeof baby, n: string): number => l.parts.find(p => p.name === n)!.box.h;
+  assert.ok(h(baby, 'head') > h(adult, 'head') * 2); assert.ok(h(baby, 'leg_R') < h(adult, 'leg_R'));
+  assert.equal(BODY_RATIO.arcobaleno_baby.head, 0.40); assert.ok(BODY_RATIO.teen.leg < BODY_RATIO.adult.leg);
+  const large = templateLayout(1000, templatePartsFor('large'));
+  assert.ok(large.parts.find(p => p.name === 'torso')!.box.w > adult.parts.find(p => p.name === 'torso')!.box.w);
+});

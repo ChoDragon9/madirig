@@ -103,7 +103,7 @@ test('사전 검수: 모델이 못 가린 손은 답이 없으면 멈추고, 비
   const g = anatomyGate(hs(), [], [], undefined);
   assert.equal(g.verdict, 'unknown');
   assert.ok(g.items.some(i => i.code === 'HAND_SIDE_UNKNOWN' && i.id === 9));
-  const ok = anatomyGate(hs(), [], [], { hand_9_surface: 'back', hand_9_thumb: 'left', hand_9_is: 'right' });
+  const ok = anatomyGate(hs(), [], [], { hand_9_surface: 'back', hand_9_thumb_drawn: 'right', hand_9_fingers: 'down', hand_9_is: 'right' });
   assert.equal(ok.verdict, 'unknown');
   assert.equal(ok.items.find(i => i.id === 9)!.code, 'HAND_HUMAN_NEEDED'); assert.equal(ok.items.find(i => i.id === 9)!.blocking, true);
   // 답 파일에 무엇을 더 적어도 그대로다.
@@ -145,6 +145,13 @@ test('손 인식: 손목 방향을 두 가지로 넣어 판정이 갈리면 정�
   for (const d of [down, [0, -1]] as Array<[number, number]>) { const r = classifyHandBothWays(img, d, split); assert.equal(r.side, null); assert.match(r.why, /답이 갈려요/); }
   // 거꾸로 넣은 그림을 손으로 알아보지 못하면 갈린 것이 아니다.
   assert.equal(classifyHandBothWays(img, down, fake(0.95, 0.95, 0.1)).side, one);
+  // 거꾸로 넣어도 반대쪽으로 보이지만 바른 방향을 훨씬 또렷이 알아보면(엔마 먼 손 0.99 대 0.58) 바른 판정을 쓴다.
+  assert.equal(classifyHandBothWays(img, down, fake(0.95, 0.95, 0.6)).side, one);
+  // 차이 0.2여도 바른 방향이 또렷하면 쓴다 (토리카부토 먼 손 0.994 대 0.761, 차이 0.233).
+  assert.equal(classifyHandBothWays(img, down, fake(0.95, 0.95, 0.8)).side, one);
+  // 반대로 손목을 잘못 찾은 방향이면 거꾸로 넣은 쪽이 더 또렷하므로 정하지 않는다.
+  assert.equal(classifyHandBothWays(img, [0, -1], fake(0.95, 0.95, 0.6)).side, null);
+  assert.equal(classifyHandBothWays(img, [0, -1], fake(0.95, 0.95, 0.8)).side, null);
 });
 
 test('손끝 방향: 네 방향으로 돌려 넣고, 모델이 손으로 가장 잘 알아본 방향에서 찾은 손끝 쪽을 그림 좌표로 되돌린다', () => {

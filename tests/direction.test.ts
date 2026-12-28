@@ -4,8 +4,23 @@ import assert from 'node:assert/strict';
 import { drawPuppetSheet } from './helpers/puppet.js';
 import { splitSheet } from '../src/core/split.js';
 import { mirrorPiece, mirrorX } from '../src/core/refmatch.js';
-import { directionGate, directionVerdict, referenceFacesOtherWay, needsFacingCheck, selfSymmetry, DirectionItem, DIR_MARGIN, DIR_MIN_SCORE } from '../src/core/direction.js';
+import { directionGate, directionVerdict, referenceFacesOtherWay, needsFacingCheck, selfSymmetry, headFaceSide, FACE_RIGHT_CLEAR, DirectionItem, DIR_MARGIN, DIR_MIN_SCORE } from '../src/core/direction.js';
 import { load, direction } from './helpers/place.js';
+
+test('머리 얼굴 자리: 옆모습은 살색이 보는 쪽으로 몰리고, 뒤집으면 반대쪽으로 몰린다', () => {
+  // 왼쪽 절반 검은 머리카락, 오른쪽 절반 살색 얼굴인 가짜 머리.
+  const w = 40, h = 40, data = new Uint8ClampedArray(w * h * 4), mask = new Uint8Array(w * h).fill(1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4, skin = x >= w / 2;
+    data[o] = skin ? 230 : 20; data[o + 1] = skin ? 180 : 20; data[o + 2] = skin ? 150 : 20; data[o + 3] = 255;
+  }
+  const piece = { id: 1, box: { x: 0, y: 0, w, h }, image: { w, h, data }, mask, area: w * h, cx: w / 2, cy: h / 2 };
+  assert.ok(headFaceSide(piece)! >= FACE_RIGHT_CLEAR, `오른쪽 얼굴: ${headFaceSide(piece)}`);
+  assert.ok(headFaceSide(mirrorPiece(piece))! < 1 - FACE_RIGHT_CLEAR, `뒤집은 얼굴: ${headFaceSide(mirrorPiece(piece))}`);
+  // 살색이 없으면(투구·로봇) 재지 못한다.
+  const dark = { ...piece, image: { w, h, data: new Uint8ClampedArray(data.map((v, i) => i % 4 === 3 ? 255 : 20)) } };
+  assert.equal(headFaceSide(dark), undefined);
+});
 
 test('방향 판정: 점수 차가 0.08 이상이고 이긴 쪽이 0.6 이상일 때만 가린 것으로 친다', () => {
   assert.equal(DIR_MARGIN, 0.08);

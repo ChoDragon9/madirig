@@ -57,12 +57,16 @@ const sureArm = (view: RefView, side: Side, torso: Xf): Xf | null => {
  */
 export function limbSpots(a: Analysis, view: RefView | undefined, legs: readonly string[]): Spots {
   const torso = sureTorso(a, view, legs), out: Spots = {}; if (!torso || !view || !a.torso) return out;
+  // 소켓은 몸통 파츠 위에 있어야 한다. 기준 그림에서 팔을 엉뚱한 곳에서 찾으면 소켓이 몸통에서 한참 떨어진 자리로 계산돼, 팔이 몸에서 떨어져 조립된다 (2026-12-28 바질·라우지: 어깨가 몸통 상자에서 1000px 넘게 밖). 몸통 상자를 긴 변의 35%만큼 넓힌 밖이면 그 찾기는 버리고 윤곽 자리로 고른다 (잠정. 소켓이 옷 밖으로 조금 나가는 것은 이 안에 든다).
+  const tb = a.parts.get('torso')!.piece.box, margin = Math.max(tb.w, tb.h) * 0.35;
+  const onTorso = (p: [number, number]): boolean => p[0] >= tb.x - margin && p[0] <= tb.x + tb.w + margin && p[1] >= tb.y - margin && p[1] <= tb.y + tb.h + margin;
   for (const [joint, limb] of [['shoulder', 'arm'], ['hip', 'leg']] as const) {
     const seen: Partial<Record<Side, Spot>> = {};
     for (const s of SIDES) {
       const l = a[limb][s], m = limb === 'arm' ? sureArm(view, s, torso) : legs.includes(`leg_${s}`) ? view.found[`leg_${s}`] : undefined;
       if (!l || !m || a.shared.has(`${limb}_${s}`)) continue;
-      const c: [number, number] = [l.prox[0].x, l.prox[0].y]; seen[s] = { child: c, parent: xfInvert(torso, ...xfApply(m, ...c)), by: 'seen' };
+      const c: [number, number] = [l.prox[0].x, l.prox[0].y], parent = xfInvert(torso, ...xfApply(m, ...c));
+      if (onTorso(parent)) seen[s] = { child: c, parent, by: 'seen' };
     }
     if (seen.R && seen.L && Math.abs(seen.R.parent[1] - seen.L.parent[1]) > rough(a) * PAIR_APART) continue;
     for (const s of SIDES) {
@@ -282,7 +286,7 @@ export function spotGaps(a: Analysis, built: Built, view: RefView | undefined, l
 const SIDE: Record<Side, string> = { R: '앞쪽', L: '뒤쪽' }, pct = (v: number): string => `${(Math.abs(v) * 100).toFixed(1)}%`;
 /** 끝이 팔로 보이는지까지는 확인하지 못한 긴 팔은 이만큼부터 묻는다 (잠정. 살과 손의 색이 같은 팔은 끝을 가릴 수 없고, 가히리의 맞는 팔이 손의 자리가 흔들려 5.3%까지 길게 재졌다). */
 const LONG_UNSURE = 0.06;
-const share = (v: number, limit: number): number => shareOf(Math.abs(v), null, { full: limit / 2, look: limit, zero: limit * 3.5 });
+const share = (v: number, limit: number): number => shareOf(Math.abs(v), null, { full: limit, zero: limit * 2.5 });
 
 /**
  * 나18: 다리와 옷의 자리, 어깨와 팔 길이를 기준 그림과 견준다. 기준 그림에서 몸통을 찾지 못해 견줄 수 없으면(g가 null) 묻는다.
@@ -315,12 +319,14 @@ export function spotChecks(g: SpotGaps | null, ko: (part: string) => string = p 
     });
   }
   const armOff = g.arms.filter(x => x.v < -A.value || x.v > (x.sure ? A.value : LONG_UNSURE)), shOff = g.shoulders.filter(x => Math.abs(x.v) > A.value), missing = SIDES.filter(s => !g.arms.some(x => x.side === s));
-  const said = [...shOff.map(x => `${SIDE[x.side]} 어깨가 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '높아요' : '낮아요'}. 몸통 그림의 어깨(소매 구멍)가 기준 그림과 같은 높이인지 봐 주세요`), ...armOff.map(x => `${SIDE[x.side]} 팔이 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '짧아요' : '길어요'}. ${x.over ? `손이 소매 끝을 덮어서 그래요. 손 그림의 손목(소매 속으로 들어가는 쪽)을 약 ${Math.round(x.over)}px 더 길게 그려 다시 받으세요` : '어깨와 손목의 자리가 맞으면, 팔 그림을 지금의 약 ' + `${x.times.toFixed(2)}배 길이로 다시 받으세요`}`)];
+  // 키의 절반 넘게 어긋난 팔은 그림 길이가 아니라 붙인 자리가 틀린 것이다 (팔 전체가 키의 35%쯤이라, 그보다 크게 짧을 수 없다). 그런 값으로 다시 그리라고 하면 안 된다 (2026-12-28 바질: 112% 짧다며 4.27배로 다시 받으라고 했었다).
+  const misplaced = (v: number): boolean => Math.abs(v) > 0.5;
+  const said = [...shOff.map(x => `${SIDE[x.side]} 어깨가 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '높아요' : '낮아요'}. 몸통 그림의 어깨(소매 구멍)가 기준 그림과 같은 높이인지 봐 주세요`), ...armOff.map(x => misplaced(x.v) ? `${SIDE[x.side]} 팔이 몸에서 떨어져 붙은 것으로 보여요 (키의 ${pct(x.v)}만큼 어긋남). 그림 길이가 아니라 관절 자리가 틀린 것이니, 다시 그리지 말고 조립 그림을 봐 주세요` : `${SIDE[x.side]} 팔이 기준 그림보다 키의 ${pct(x.v)}만큼 ${x.v < 0 ? '짧아요' : '길어요'}. ${x.over ? `손이 소매 끝을 덮어서 그래요. 손 그림의 손목(소매 속으로 들어가는 쪽)을 약 ${Math.round(x.over)}px 더 길게 그려 다시 받으세요` : '어깨와 손목의 자리가 맞으면, 팔 그림을 지금의 약 ' + `${x.times.toFixed(2)}배 길이로 다시 받으세요`}`)];
   const worst = Math.max(0, ...g.shoulders.map(x => Math.abs(x.v)), ...g.arms.filter(x => x.sure || armOff.includes(x)).map(x => Math.abs(x.v)));
   out.push({
     ...base, ...(g.arms.length || g.shoulders.length ? { share: share(worst, A.value) } : { kind: 'info' as const, grade: 'info' as const }), label: '어깨와 팔 (기준 그림 대비)', where: '어깨와 팔', same: [...shOff.map(x => way(`shoulder_${x.side}`, x.v)), ...armOff.map(x => way(`arm_${x.side}`, x.v))].join(' '),
     value: [...g.shoulders.map(x => `${SIDE[x.side]} 어깨 ${pct(x.v)} ${x.v < 0 ? '높음' : '낮음'}`), ...g.arms.map(x => `${SIDE[x.side]} 팔 ${sign(x.v)}`)].join(', ') || '재지 못함', pass: !said.length, limits: [A],
-    redraw: armOff.map(x => (x.over ? { part: `hand_${x.side}`, what: 'stub' as const, px: Math.round(x.over) } : { part: `arm_${x.side}`, what: 'length' as const, times: x.times })),
+    redraw: armOff.filter(x => !misplaced(x.v)).map(x => (x.over ? { part: `hand_${x.side}`, what: 'stub' as const, px: Math.round(x.over) } : { part: `arm_${x.side}`, what: 'length' as const, times: x.times })),
     detail: `키에 견준 차이이고, 임시 기준은 ${pct(A.value)} 이하예요.${said.length ? ` ${said.join('. ')}.` : ''}${missing.length ? ` ${missing.map(s => SIDE[s]).join('과 ')} 팔 길이는 기준 그림에서 손이나 팔이 가려지거나 굽어 있어 재지 못했어요.` : ''}`,
   });
   return out;

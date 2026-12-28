@@ -14,7 +14,7 @@ test('해부학 사전 검수: 엄지가 있는 손은 답이 없으면 리깅�
   const hands = stopped(r).parts.filter(p => p.role === 'hand');
   assert.equal(hands.length, 2);
   const q = JSON.parse(await readFile(join(r.dir, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; show: string; blocking: boolean; options?: string[] }> };
-  for (const h of hands) for (const k of ['surface', 'thumb', 'is']) {
+  for (const h of hands) for (const k of ['surface', 'thumb_drawn', 'fingers', 'is']) {
     const hq = q.questions.find(x => x.id === `hand_${h.id}_${k}`);
     assert.ok(hq, `hand_${h.id}_${k}`);
     assert.equal(hq!.show, 'debug/hands.webp');
@@ -28,7 +28,7 @@ test('해부학 사전 검수: 두 손이 모두 왼손이면 리깅하지 않�
   const first = await run({ thumbs: true });
   const hands = stopped(first).parts.filter(p => p.role === 'hand');
   const checks: Record<string, string> = { hair: 'ok', view: 'ok' };
-  for (const h of hands) { checks[`hand_${h.id}_surface`] = 'palm'; checks[`hand_${h.id}_thumb`] = 'left'; checks[`hand_${h.id}_is`] = 'left'; }
+  for (const h of hands) { checks[`hand_${h.id}_surface`] = 'palm'; checks[`hand_${h.id}_thumb_drawn`] = 'right'; checks[`hand_${h.id}_fingers`] = 'down'; checks[`hand_${h.id}_is`] = 'left'; }
   const answers = join(first.dir, 'answers.json');
   await writeFile(answers, JSON.stringify({ checks }));
   const r = await run({ thumbs: true }, { answers });
@@ -50,8 +50,8 @@ test('해부학 사전 검수: 손 답이 서로 맞지 않으면 다시 묻는�
   const first = await run({ thumbs: true });
   const hands = stopped(first).parts.filter(p => p.role === 'hand');
   const checks: Record<string, string> = {};
-  // 손바닥이 보이고 엄지가 오른쪽이면 오른손인데, 왼손이라고 답한 경우.
-  for (const h of hands) { checks[`hand_${h.id}_surface`] = 'palm'; checks[`hand_${h.id}_thumb`] = 'right'; checks[`hand_${h.id}_is`] = 'left'; }
+  // 손바닥·엄지 왼쪽·손가락 아래면 오른손인데, 왼손이라고 답한 경우.
+  for (const h of hands) { checks[`hand_${h.id}_surface`] = 'palm'; checks[`hand_${h.id}_thumb_drawn`] = 'left'; checks[`hand_${h.id}_fingers`] = 'down'; checks[`hand_${h.id}_is`] = 'left'; }
   const answers = join(first.dir, 'answers.json');
   await writeFile(answers, JSON.stringify({ checks }));
   const r = await run({ thumbs: true }, { answers });

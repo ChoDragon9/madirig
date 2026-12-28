@@ -13,8 +13,8 @@ import { BendResult, measureBend, bendLines, pivotLine, drawnShare, safeRange, s
 import { restLine } from './restcheck.js';
 import { contactLines } from './contact.js';
 import { SheetKey, acrossLines, fringeLines } from './edgeline.js';
-import { LIKE_LIMIT, evenAnkles, feetCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
-import { type BodySize, bodySizeChecks, withProportion } from './bodysize.js';
+import { LIKE_LIMIT, evenAnkles, feetCheck, postureCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
+import { type BodySize, type BodyType, bodySizeChecks, withProportion } from './bodysize.js';
 import { type Spot, type Spots, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, withSpot, wristSpots } from './refplace.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
@@ -185,6 +185,8 @@ export interface SolveOptions {
   refUnseen?: boolean;
   /** 손 좌우를 사람이 직접 확인해 준 값(--human-hand)으로 통과했다. 점수에 상한을 둔다. */
   humanHand?: boolean;
+  /** 체형 종류 (--body). 없으면 등신으로 자동 판정한다. */
+  body?: BodyType;
   /** 기준 그림과, 거기서 찾은 파츠의 변환(시트 → 기준 그림)과 맞은 점수. 색과 관절점을 견준다. */
   refView?: { ref: Raster; found: Record<string, Xf>; score: Record<string, number> };
   /** 시트에서 지운 배경색 (가10). 없으면 모르는 것으로 친다. */
@@ -218,7 +220,7 @@ export const pickTie = (a: Evaluated, b: Evaluated): number => {
   const ka = JSON.stringify(a.pick), kb = JSON.stringify(b.pick);
   return ka < kb ? -1 : ka > kb ? 1 : 0;
 };
-const byScore = (a: Evaluated, b: Evaluated): number => b.report.score - a.report.score || pickTie(a, b);
+const byScore = (a: Evaluated, b: Evaluated): number => (b.report.searchScore ?? b.report.score) - (a.report.searchScore ?? a.report.score) || pickTie(a, b);
 
 /** 기준 그림에서 찾은 파츠를 색과 관절점을 견주는 데 써도 될 만큼 맞은 점수 (잠정). */
 const REF_SURE = 0.6;
@@ -352,7 +354,7 @@ export class Solver {
     if (!inp) return null;
     const rep = checkRigidJoint(inp);
     this.cache.set(key, rep);
-    this.log({ phase, scale: scaleName, joint, child: [r1(pick.child[0]), r1(pick.child[1])], parent: [r1(pick.parent[0]), r1(pick.parent[1])], cue: pick.cue, score: rep.score, fails: rep.fails });
+    this.log({ phase, scale: scaleName, joint, child: [r1(pick.child[0]), r1(pick.child[1])], parent: [r1(pick.parent[0]), r1(pick.parent[1])], cue: pick.cue, score: rep.searchScore ?? rep.score, fails: rep.fails });
     return rep;
   }
 
@@ -397,7 +399,19 @@ export class Solver {
   /** 후보를 모두 재고, 깨끗한 것이 없으면 둘레를 조금씩 옮겨 본다. 점수순. */
   private poolOf(joint: string, list: readonly JointPick[], scale: Record<string, number>, scaleName: string): Evaluated[] {
     const kind = joint.split('_')[0], out: Evaluated[] = [];
-    for (const pick of list) { const report = this.evalRigid(joint, pick, scale, 'candidate', scaleName); if (report) out.push({ pick, report }); }
+    // 축점과 소켓은 각자 파츠 상자 근처에 있어야 한다. 한참 밖에 있는 후보는 그림이 아니라 자리 계산이 틀린 것이라, 그대로 고르면 팔이 몸에서 떨어져 조립되고 키까지 부풀어 작게 보인다 (2026-12-28 바질·라우지: 어깨 소켓이 몸통에서 1000px 넘게 밖). 상자를 긴 변의 35%만큼 넓힌 밖의 후보는 버리고, 전부 밖이면 가장자리로 당긴 후보만 남겨 이음매 검사가 판단하게 한다 (잠정).
+    const sane = (pick: JointPick): JointPick | null => {
+      const inp = this.rigidInput(joint, pick, scale); if (!inp) return pick;
+      const near = (p: [number, number], piece: PartPiece): boolean => { const b = piece.box, m = Math.max(b.w, b.h) * 0.35; return p[0] >= b.x - m && p[0] <= b.x + b.w + m && p[1] >= b.y - m && p[1] <= b.y + b.h + m; };
+      return near(pick.parent, inp.parent) && near(pick.child, inp.child) ? pick : null;
+    };
+    const kept = list.map(sane).filter((p): p is JointPick => !!p);
+    const picks = kept.length ? kept : list.map(pick => {
+      const inp = this.rigidInput(joint, pick, scale); if (!inp) return pick;
+      const clampTo = (p: [number, number], piece: PartPiece): [number, number] => { const b = piece.box, m = Math.max(b.w, b.h) * 0.35; return [Math.max(b.x - m, Math.min(b.x + b.w + m, p[0])), Math.max(b.y - m, Math.min(b.y + b.h + m, p[1]))]; };
+      return { ...pick, parent: clampTo(pick.parent, inp.parent), child: clampTo(pick.child, inp.child), cue: `${pick.cue} (파츠 밖이라 가장자리로 당김)` };
+    });
+    for (const pick of picks) { const report = this.evalRigid(joint, pick, scale, 'candidate', scaleName); if (report) out.push({ pick, report }); }
     out.sort(byScore);
     // 목과 손목: 윤곽선이 옆으로 어긋난 후보는 이어지게 옮긴 것으로 바꾼다.
     if (kind === 'neck' || kind === 'wrist') {
@@ -407,7 +421,7 @@ export class Solver {
         if (!al || al.pick === e.pick) return;
         const report = this.evalRigid(joint, al.pick, scale, 'refine', scaleName);
         // 옮겨서 다른 검사가 새로 걸리면 옮기지 않는다.
-        if (report && (report.clean || !e.report.clean) && report.score > e.report.score - 6) out[i] = { pick: al.pick, report };
+        if (report && (report.clean || !e.report.clean) && (report.searchScore ?? report.score) > (e.report.searchScore ?? e.report.score) - 6) out[i] = { pick: al.pick, report };
       });
       out.sort(byScore);
     }
@@ -432,7 +446,7 @@ export class Solver {
                 cue: cur.pick.cue.includes('재시도') ? cur.pick.cue : `${cur.pick.cue} (재시도로 옮김)`, prior: cur.pick.prior * 0.97,
               };
               const report = this.evalRigid(joint, pick, scale, 'refine', scaleName);
-              if (report && report.score > best.report.score + 0.05) best = { pick, report };
+              if (report && (report.searchScore ?? report.score) > (best.report.searchScore ?? best.report.score) + 0.05) best = { pick, report };
             }
             if (best !== cur) { cur = best; improved = true; out.push(best); } else stall++;
           }
@@ -459,14 +473,24 @@ export class Solver {
     const solo = (side: Side): Evaluated | undefined => this.pickRigid(`${kind}_${side}`, scale, scaleName, preset);
     if (!pr.length || !pl.length) return { R: solo('R'), L: solo('L') };
     const label = (e: Evaluated): string => e.pick.cue.replace(' (재시도로 옮김)', '');
-    const key = (e: Evaluated): number => preset !== 'tight' && preset !== 'cue' ? e.report.score
-      : preset === 'tight' ? (e.report.clean ? 1000 : 0) + (e.report.depth ?? 0) * 100 + e.report.score / 100
-      : (e.report.clean ? 1000 : 0) + e.pick.prior * 100 + e.report.score / 100;
-    const best = (pool: Evaluated[], lb: string): Evaluated | undefined => pool.filter(e => label(e) === lb).sort((a, b) => key(b) - key(a) || pickTie(a, b))[0];
+    const key = (e: Evaluated): number => preset !== 'tight' && preset !== 'cue' ? e.report.searchScore ?? e.report.score
+      : preset === 'tight' ? (e.report.clean ? 1000 : 0) + (e.report.depth ?? 0) * 100 + (e.report.searchScore ?? e.report.score) / 100
+      : (e.report.clean ? 1000 : 0) + e.pick.prior * 100 + (e.report.searchScore ?? e.report.score) / 100;
+    const best = (pool: Evaluated[], lb: string): Evaluated | undefined => {
+      const list = pool.filter(e => label(e) === lb).sort((a, b) => key(b) - key(a) || pickTie(a, b));
+      // 해부 고관절은 점수가 비슷한 clean 후보 가운데 가장 높은 자리(해부 자리에 가까운 쪽)를 쓴다.
+      if (kind === 'hip' && lb.includes('해부 고관절') && list[0]?.report.clean) {
+        const top = key(list[0]);
+        return list.filter(e => e.report.clean && key(e) >= top - 1.5).sort((a, b) => a.pick.parent[1] - b.pick.parent[1])[0] ?? list[0];
+      }
+      return list[0];
+    };
     const pairs: Array<{ v: number; R: Evaluated; L: Evaluated }> = [];
     for (const lb of new Set(pr.map(label))) {
       const r = best(pr, lb), l = best(pl, lb);
-      if (r && l) pairs.push({ v: key(r) + key(l), R: r, L: l });
+      // 긴 옷자락에 가려진 해부 고관절 후보는 이음매 점수가 조금 낮아도 우선한다. 옷자락 기준 자리는 다리 뼈를 짧게 재서 몸 비율을 크게 깎기 때문이다.
+      const coat = kind === 'hip' && lb.includes('해부 고관절') && r?.report.clean && l?.report.clean ? 3 + (lb.includes('가려진 허벅지') ? 3 : 0) : 0;
+      if (r && l) pairs.push({ v: key(r) + key(l) + coat, R: r, L: l });
     }
     if (!pairs.length) return { R: solo('R'), L: solo('L') };
     pairs.sort((a, b) => b.v - a.v || pickTie(a.R, b.R) || pickTie(a.L, b.L));
@@ -793,7 +817,7 @@ export class Solver {
 
   /** 리그 전체를 보는 검사들. 하나에 함수 하나씩이다. 자기 검사만 고치면 된다. 해당이 없으면 null을 준다. */
   private globalChecks(built: Built, choice: RigChoice): GlobalItem[] {
-    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), ...bodySizeChecks(this.bodySize(built, choice)), ...this.placeGaps(built), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
+    return [this.lengthRatio(built, choice), this.symmetry(built, choice), this.footLevel(built), this.balance(built), this.posture(built), ...bodySizeChecks(this.bodySize(built, choice)), ...this.placeGaps(built), this.handPair(choice), this.likeness(built), this.props(built), this.unnamed(), ...this.gateLooks(), this.eyes()].filter(i => i !== null);
   }
 
   /** 나10: 위팔과 아래팔, 허벅지와 정강이의 길이 비율. only를 주면 팔이나 다리만 본다. */
@@ -828,6 +852,18 @@ export class Solver {
     return sR !== undefined && sL !== undefined && leg ? feetCheck(sR, sL, leg) : null;
   }
 
+  /** 나19: 기본 자세 몸통 기울기와 목 높이. 대기 클립이 얹히기 전 자세를 본다. */
+  private posture(built: Built): GlobalItem | null {
+    const j = (n: string) => built.joints.find(x => x.name === n), neck = j('neck'), hips = SIDES.map(s => j(`hip_${s}`)).filter(Boolean), shs = SIDES.map(s => j(`shoulder_${s}`)).filter(Boolean);
+    const H = -built.rig.bounds.y0;
+    if (!neck || !hips.length || !shs.length || H <= 0) return null;
+    const hipX = hips.reduce((a, x) => a + x!.x, 0) / hips.length, hipY = hips.reduce((a, x) => a + x!.y, 0) / hips.length;
+    const lean = Math.atan2(neck.x - hipX, hipY - neck.y) * 180 / Math.PI;
+    const neckH = (Math.min(...shs.map(x => x!.y)) - neck.y) / H;
+    const small = this.opt.body !== undefined && this.opt.body !== 'teen' && this.opt.body !== 'adult';
+    return postureCheck(lean, neckH, small);
+  }
+
   /** 아1: 기본 자세에서 무게중심이 두 발 사이에 있는지. */
   private balance(built: Built): GlobalItem | null {
     const a = this.opt.analysis, rig = built.rig;
@@ -857,7 +893,7 @@ export class Solver {
 
   /** 나13, 나16에 넣을 크기들 (리그 좌표). 정수리는 머리 파츠의 꼭대기다: 무기, 모자, 앞머리는 키에 넣지 않는다 (사람의 키도 머리카락을 빼고 잰다). */
   private bodySize(built: Built, choice: RigChoice): BodySize {
-    const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [] };
+    const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [], ...(this.opt.body ? { body: this.opt.body } : {}) };
     const topOf = (n: string): number[] => { const x = built.xf.get(n), p = built.pieces.get(n); return x && p ? [xfApply(x, p.cx, p.box.y)[1]] : []; };
     const [crown] = topOf('head'), hx = built.xf.get('head');
     if (hx && a.head && crown !== undefined && (built.soles.R ?? built.soles.L) !== undefined) { out.height = -crown; out.head = xfApply(hx, ...a.head.chin)[1] - crown; }

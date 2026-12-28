@@ -33,11 +33,19 @@ test('나18 틀린 예: 옷이 낮거나 높고, 다리가 짧고, 팔이 짧거
     [{ shoulders: [{ side: 'R', v: -arm }] }, '어깨와 팔', /앞쪽 어깨가 .*높아요/, []],
   ];
   for (const [o, where, say, redraw] of cases) {
-    const gs = spotChecks(gaps(o)), g = of(gs, where); assert.equal(g.pass, false, JSON.stringify(o)); assert.equal(verdict(gs), 'review', JSON.stringify(o)); assert.match(g.detail, say); assert.deepEqual(g.redraw, redraw); assert.ok(g.share! < 50); assert.ok(PROBLEMS[g.code as keyof typeof PROBLEMS]);
+    const gs = spotChecks(gaps(o)), g = of(gs, where); assert.equal(g.pass, false, JSON.stringify(o)); assert.equal(verdict(gs), 'review', JSON.stringify(o)); assert.match(g.detail, say); assert.deepEqual(g.redraw, redraw); assert.ok(g.share! < 100, `${g.share}`); assert.ok(PROBLEMS[g.code as keyof typeof PROBLEMS]);
   }
+  // 경계 바로 밖(0.5%포인트)은 조금만 깎이고, 경계 안은 깎이지 않는다.
+  assert.ok(of(spotChecks(gaps({ leg: { v: -leg, side: 'R', lift: 40, times: 1.1 } })), '다리와 옷').share! > 80);
+  assert.equal(of(spotChecks(gaps()), '다리와 옷').share, 100);
   // 다리가 짧게 붙어 옷이 다리를 더 가린 것은 다리만 고치면 된다. 그러고도 남는 만큼만 옷을 고치라고 한다.
   const short = { v: -0.05, side: 'R' as const, lift: 40, times: 1.1 }, parts = (v: number): string[] => of(spotChecks(gaps({ leg: short, ...hem(v) })), '다리와 옷').redraw!.map(r => r.part);
   assert.deepEqual(parts(0.06), ['leg_R', 'leg_L']); assert.deepEqual(parts(0.12), ['leg_R', 'leg_L', 'torso']);
+});
+
+test('나18: 키의 절반 넘게 어긋난 팔은 그림 길이가 아니라 붙인 자리가 틀린 것이라, 다시 그리라고 하지 않는다', () => {
+  const g = of(spotChecks(gaps({ arms: [{ side: 'R', v: -1.123, sure: true, times: 4.27 }] })), '어깨와 팔');
+  assert.equal(g.pass, false); assert.deepEqual(g.redraw, []); assert.match(g.detail, /몸에서 떨어져 붙은 것/); assert.doesNotMatch(g.detail, /4\.27배/);
 });
 
 test('나18: 기준 그림에서 몸통이나 다리를 찾지 못하면 합격으로 넘기지 않고 묻는다', () => {
@@ -106,6 +114,8 @@ test('기준 그림의 자리: 좌우 높이가 크게 다르면 믿지 않고, 
   const one = limbSpots(a, v, ['leg_R']); assert.equal(one.hip_L!.by, 'pair'); assert.equal(one.hip_L!.parent[1], one.hip_R!.parent[1]);
   const apart = limbSpots(a, { ...v, found: { ...v.found, leg_L: { ...v.found.leg_L, ty: v.found.leg_L.ty + 80 } } }, LEGS); assert.equal(apart.hip_R, undefined); assert.equal(apart.hip_L, undefined);
   assert.deepEqual(limbSpots(a, undefined, LEGS), {});
+  // 팔을 엉뚱한 곳에서 찾아 소켓이 몸통에서 한참 떨어지면 그 자리는 버린다. 그대로 쓰면 팔이 몸에서 떨어져 조립된다.
+  const far = limbSpots(a, puppetView({}, {}, { arm_R: [900, 15], arm_L: [900, 15] }), LEGS); assert.equal(far.shoulder_R, undefined); assert.equal(far.shoulder_L, undefined); assert.ok(far.hip_R, '다리 자리는 그대로 쓴다');
 });
 
 test('기준 그림의 자리: 이음매가 깨끗한 후보 가운데 가장 가까운 것만 남기고, 촘촘히 재서 오류가 난 후보는 건너뛰고, 없으면 null이다', () => {

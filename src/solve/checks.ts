@@ -35,6 +35,8 @@ export interface JointReport {
   joint: string;
   kind: 'rigid' | 'mesh';
   score: number;
+  /** 자리 고르기에만 쓰는 점수 (알림 항목도 포함). 최종 score는 알림을 깎지 않는다. */
+  searchScore?: number;
   /** 오류가 없다 (경고는 남아 있을 수 있다). */
   pass: boolean;
   /** 오류도 경고도 없다. */
@@ -167,7 +169,10 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
     k.call.rigid_scan(set, n, k.put(inp.parent.mask), k.put(inp.child.mask), k.put(Float64Array.from(angles)), angles.length, at);
   });
   const [gapMax, expMax, contourMax, worstAngle, discN, coverP, coverC0, inside] = k.doubles(at, 8);
-  const cover = (1 - coverP / Math.max(1, discN)) + (1 - coverC0 / Math.max(1, discN));
+  // 자식 끝이 부모에 가려진 관절(긴 옷자락 속 고관절 등)은 자식이 원까지 닿지 않는 게 정상이다.
+  // 부모가 원을 덮고 자식 끝이 안 보이면(노출 검사 통과) 자식 몫은 세지 않는다. 구멍 검사 다1은 그대로라 비치는 틈은 계속 막힌다.
+  const hiddenChild = coverP / Math.max(1, discN) >= 0.95 && expMax <= LIMITS.exposed;
+  const cover = (1 - coverP / Math.max(1, discN)) + (hiddenChild ? 0 : 1 - coverC0 / Math.max(1, discN));
   // 관절점이 두 파츠 가장자리에서 얼마나 안쪽인지.
   const depth = inside / res / w;
 
@@ -197,17 +202,23 @@ export function checkRigidJoint(inp: RigidInput): JointReport {
     color: seamItem('color', colorV, { skipped: colorSkipped, limit: LIMITS.color }),
   };
   const search: Record<string, Pick<CheckItem, 'value' | 'limit' | 'skipped'>> = { ...items, contour: { value: contourMax, limit: LIMITS.contour, skipped: !inp.widths || !!inp.skipContour } };
-  let score = 100;
-  for (const k of Object.keys(WEIGHT) as Array<keyof typeof WEIGHT>) {
-    const it = search[k];
-    if (it.skipped) continue;
-    // 합격선 안에서는 조금만, 넘으면 크게 깎는다.
-    const over = Math.max(0, it.value - it.limit) / Math.max(1e-9, CAP[k] - it.limit);
-    const within = Math.min(1, it.value / it.limit);
-    score -= WEIGHT[k] * (Math.min(1, over) * 0.85 + within * 0.15 * (it.value <= it.limit ? 1 : 1));
-  }
-  score += (inp.pick.prior - 0.5) * 6;
-  return { joint: inp.name, kind: 'rigid', score: Math.max(0, Math.min(100, Math.round(score * 10) / 10)), ...settle(items), items, worstAngle, skin: !colorSkipped, ...(tone === undefined ? {} : { tone, parentSkin, parentDoubt }), cue: inp.pick.cue,
+  // 알림(info) 항목은 최종 점수에서 깎지 않는다. 폭 차이(다5)는 원래 알림이고, 소맷부리 손목의 끝 보임·윤곽 계단은
+  // 소매가 손목보다 넓은 맞는 그림에서도 나오는 것이라 알리기만 한다고 해 놓고 점수에서 깎으면 게이트가 모순된다
+  // (데몬 스페이드 88.8: 손목 83.6/82.8의 감점이 전부 알림 항목이었다).
+  // 다만 자리 고르기(searchScore)에서는 예전처럼 다 본다. 빼면 배율·자리 선택이 달라져 더 나쁜 안이 골라졌다.
+  const deduct = (infoToo: boolean): number => {
+    let score = 100;
+    for (const k of Object.keys(WEIGHT) as Array<keyof typeof WEIGHT>) {
+      const it = search[k];
+      if (it.skipped) continue;
+      if (!infoToo && (k === 'width' || (inp.cuff && (k === 'exposed' || k === 'contour')))) continue;
+      const over = Math.max(0, it.value - it.limit) / Math.max(1e-9, CAP[k] - it.limit);
+      const within = Math.min(1, it.value / it.limit);
+      score -= WEIGHT[k] * (Math.min(1, over) * 0.85 + within * 0.15);
+    }
+    return Math.max(0, Math.min(100, Math.round((score + (inp.pick.prior - 0.5) * 6) * 10) / 10));
+  };
+  return { joint: inp.name, kind: 'rigid', score: deduct(false), searchScore: deduct(true), ...settle(items), items, worstAngle, skin: !colorSkipped, ...(tone === undefined ? {} : { tone, parentSkin, parentDoubt }), cue: inp.pick.cue,
     depth: Math.round(depth * 1000) / 1000, coverParent: Math.round(coverP / Math.max(1, discN) * 1000) / 1000, coverChild: Math.round(coverC0 / Math.max(1, discN) * 1000) / 1000 };
 }
 

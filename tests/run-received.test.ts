@@ -23,7 +23,7 @@ test('다시 받은 파츠: parts 폴더에 단색 배경 그림을 덮어쓰고
   const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr);
   process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
   const again = async (answers?: string): Promise<number> => {
-    try { return await cmdRun({ input: join(first.dir, 'parts'), ref: first.refPath!, out: first.dir, noAsk: true, noPreview: true, maxRefine: 40, ...(answers ? { answers } : {}) }); }
+    try { return await cmdRun({ input: join(first.dir, 'parts'), ref: first.refPath!, out: first.dir, noAsk: true, noPreview: true, maxRefine: 40, body: 'teen', ...(answers ? { answers } : {}) }); }
     finally { process.stdout.write = write; process.stderr.write = err; }
   };
   // 그림이 바뀌었으니, 앞에서 옛 그림을 보고 한 답(팔의 좌우 방향)은 쓰이지 않고 다시 묻는다.

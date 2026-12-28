@@ -36,7 +36,7 @@ export function log(msg: string): void {
 
 const HELP = `madirig <명령> [옵션]
 
-  run <파츠 이미지|폴더> --ref 기준그림 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--human-hand 번호=right|left|none,... --human-confirm 기록.json]
+  run <파츠 이미지|폴더> --ref 기준그림 --body 체형 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--no-cache] [--human-hand 번호=right|left|none,... --human-confirm 기록.json]
       분리 → 이름 → 사전 검수 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 수정 가이드까지 한 번에
       기준 그림(조립된 전신 그림)은 꼭 있어야 한다. <이름>_ref.png가 입력 옆에 있으면 --ref 없이도 자동으로 쓴다
       리깅 전에 손 좌우(손 인식 모델), 팔꿈치 방향, 팔의 위아래, 발끝 방향, 보는 쪽, 파츠의 좌우(기준 그림과 견줌)를
@@ -45,6 +45,8 @@ const HELP = `madirig <명령> [옵션]
       --human-hand는 모델이 가리지 못한 손을 사용자가 debug/hands.webp로 직접 보고 확인한 쪽이다 (예: --human-hand 8=left,9=right). 손처럼 보이는데
       손이 아닌 이름이 붙은 조각은 사용자가 손이 아니라고 확인하면 none (예: --human-hand 11=none)
       답 파일(--answers)에 적은 손 좌우만으로는 통과하지 않는다. 비서는 사용자가 정해 준 쪽만 이 옵션에 옮긴다
+      입력·답·체형·옵션·버전이 안 바뀌면 이전 결과를 재사용한다 (출력 cached: true). 다시 계산하려면 --no-cache를 준다
+      --body는 필수다: arcobaleno_baby(아르코발레노 아기), child(어린이), teen(청소년), adult(성인), large(거구·로봇), special(특수) 가운데 하나로, 비율 게이트 범위를 정한다. 없으면 실행을 거부한다
   animate <파츠 이미지|run 결과 폴더|rig.json> [--style 묶음] [--setup 설정.json] [--motions 파일,...] [--only 동작,...] [--out 폴더] [--height 640] [--candidate 1]
       리그에 동작을 입히고 검사해서 게임에 넣는 폴더(game/)와 확인용 페이지(demo.html)를 만든다. 이미지를 주면 run부터 한다
       손과 팔의 방향 검수를 통과하지 못한 그림에는 동작을 입히지 않는다. run의 옵션(--ref, --answers 등)도 쓸 수 있다
@@ -60,7 +62,7 @@ const HELP = `madirig <명령> [옵션]
   handside <손 그림> [--axis 도]        손 그림 한 장이 오른손인지 왼손인지 손 인식 모델로 가린다
       --axis는 손목에서 손끝으로 가는 방향 (0 오른쪽, 90 아래, 270 위). 없으면 윤곽에서 찾는다
   split <파츠 이미지> [--out 폴더]      파츠만 나누고 번호 그림을 낸다
-  template [--out 파일.png] [--height 1248] [--parts 이름,...]
+  template [--out 파일.png] [--height 1248] [--parts 이름,...] [--body 체형]
       파츠 요청 템플릿 그림을 뽑는다. 파츠마다 경계 상자(점선)와 관절 위치 점(빨간 점)을 전신 키 기준 같은 배율로 찍는다.
       생성기에 파츠 시트를 요청할 때 같이 주면 배율·손 크기·관절 자리 문제를 줄인다. 최종 그림에는 선·점·글자를 남기지 말라고 함께 안내한다
   check <rig.json> [--answers 답.json]  리그 파일의 뼈, 숫자, 웨이트, 굽힌 메시, 검사한 각도, 가만히 세운 그림을 검사한다
@@ -78,11 +80,11 @@ const HELP = `madirig <명령> [옵션]
            4 해부학 사전 검수 불합격 (손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향이라 리깅 안 함), 1 오류
 `;
 
-const RUN = ['out', 'name', 'ref', 'answers', 'no-ask', 'no-preview', 'no-vision', 'human-hand', 'human-confirm', 'max-refine', 'key-tolerance'];
+const RUN = ['out', 'name', 'ref', 'answers', 'no-ask', 'no-preview', 'no-vision', 'human-hand', 'human-confirm', 'max-refine', 'key-tolerance', 'body', 'no-cache'];
 /** 명령마다 쓸 수 있는 옵션. motion은 하위 명령마다 달라서 따로 본다. */
 const OPTIONS: Record<string, string[]> = {
   run: RUN, animate: [...RUN, 'style', 'setup', 'motions', 'only', 'candidate', 'height'], split: ['out'], check: ['answers'], quad: ['answers'], preview: ['out', 'poses', 'width', 'height'], export: ['format'],
-  handside: ['axis'], template: ['out', 'height', 'parts'], bundle: ['out', 'candidate', 'motion'], overview: ['out'], doctor: [], explain: [], schema: [],
+  handside: ['axis'], template: ['out', 'height', 'parts', 'body'], bundle: ['out', 'candidate', 'motion'], overview: ['out'], doctor: [], explain: [], schema: [],
 };
 
 /** --human-hand 값과 사용자 확인 기록 파일을 대조한다. 기록이 없으면 거부한다. */
@@ -123,7 +125,7 @@ export async function main(argv: string[]): Promise<number> {
         return EXIT.OK;
       }
       case 'template':
-        return await cmdTemplate({ out: str(args.options.out), height: need(args.options, 'height'), parts: (str(args.options.parts) ?? '').split(',').map(q => q.trim()).filter(Boolean) });
+        return await cmdTemplate({ out: str(args.options.out), height: need(args.options, 'height'), parts: (str(args.options.parts) ?? '').split(',').map(q => q.trim()).filter(Boolean), body: str(args.options.body) as never });
       case 'split':
         return await cmdSplit(args.positional[0], str(args.options.out));
       case 'run': {
@@ -133,7 +135,7 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdRun({
           input, ref: str(args.options.ref), out: str(args.options.out), answers: str(args.options.answers), name: str(args.options.name),
           noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true, humanHands: checked.hands, humanConfirm: checked.confirm,
-          maxRefine: need(args.options, 'max-refine') ?? 40, keyTolerance: need(args.options, 'key-tolerance'),
+          maxRefine: need(args.options, 'max-refine') ?? 40, keyTolerance: need(args.options, 'key-tolerance'), body: str(args.options.body) as never, noCache: args.options['no-cache'] === true,
         });
       }
       case 'animate': {
@@ -148,7 +150,7 @@ export async function main(argv: string[]): Promise<number> {
           only: list(args.options.only).length ? list(args.options.only) : undefined, candidate, height: Math.round(height), noPreview: args.options['no-preview'] === true,
           run: {
             ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, humanHands: checked.hands, humanConfirm: checked.confirm, maxRefine: need(args.options, 'max-refine') ?? 40,
-            keyTolerance: need(args.options, 'key-tolerance'),
+            keyTolerance: need(args.options, 'key-tolerance'), body: str(args.options.body) as never, noCache: args.options['no-cache'] === true,
           },
         });
       }
