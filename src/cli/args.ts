@@ -1,6 +1,7 @@
 // 명령줄 인자를 읽는다. 외부 라이브러리 없이.
 import { nearName } from '../motion/setup.js';
 import type { HumanHand } from '../core/anatomy.js';
+import { HAND_KINDS, type HandKind, type HandReview } from '../core/handkind.js';
 
 export interface Args {
   command: string;
@@ -96,4 +97,31 @@ export function checkHumanConfirm(hands: Record<string, HumanHand> | undefined, 
   const keys = Object.keys(hands), recKeys = Object.keys(rec);
   if (keys.length !== recKeys.length || keys.some(k => rec[k] !== hands[k])) throw new Error(`사용자 확인 기록의 손이 --human-hand 값과 달라요. 기록: ${JSON.stringify(rec)}, 옵션: ${JSON.stringify(hands)}. 사용자가 확인한 값 그대로 주세요.`);
   return { by: 'user', at: r.at, input_sha256: r.input_sha256, hands: { ...hands } };
+}
+
+/**
+ * 검수자 확인 기록(--hand-review)의 모양을 살핀다. 지문·종류·증거가 지금 입력과 맞는지는 run이 대조한다.
+ * 기록: {"by":"또렷","at":"2026-12-28T22:50:00+09:00","input_sha256":"입력 그림 sha256","hand_kind":"glove",
+ *        "hands":{"5":{"side":"right","surface":"back","thumb":"right","fingers":"down","mark":"back"}}}
+ */
+export function checkHandReview(record: unknown): HandReview {
+  const how = '--hand-review <기록.json>을 주세요. 기록은 검수자가 debug/hands.webp를 직접 보고 남기는 파일로, {"by":"또렷","at":"2026-12-28T22:50:00+09:00","input_sha256":"입력 그림 sha256","hand_kind":"glove","hands":{"5":{"side":"right","surface":"back","thumb":"right","fingers":"down","mark":"back"}}} 형식이에요.';
+  if (!record || typeof record !== 'object') throw new Error(`검수자 확인 기록을 읽을 수 없어요. ${how}`);
+  const r = record as { by?: unknown; at?: unknown; input_sha256?: unknown; hand_kind?: unknown; hands?: unknown };
+  if (typeof r.by !== 'string' || !r.by.trim() || typeof r.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)$/.test(r.at)
+    || typeof r.input_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.input_sha256)
+    || typeof r.hand_kind !== 'string' || !HAND_KINDS.includes(r.hand_kind as HandKind) || r.hand_kind === 'bare'
+    || !r.hands || typeof r.hands !== 'object' || !Object.keys(r.hands).length) throw new Error(`검수자 확인 기록 형식이 맞지 않아요. ${how}`);
+  const hands: HandReview['hands'] = {};
+  for (const [id, v] of Object.entries(r.hands as Record<string, unknown>)) {
+    const h = v as { side?: unknown; surface?: unknown; thumb?: unknown; fingers?: unknown; mark?: unknown } | null;
+    if (!/^\d+$/.test(id) || !h || typeof h !== 'object'
+      || (h.side !== 'right' && h.side !== 'left')
+      || (h.surface !== 'palm' && h.surface !== 'back')
+      || (h.thumb !== 'left' && h.thumb !== 'right')
+      || (h.fingers !== 'up' && h.fingers !== 'down')
+      || (h.mark !== 'palm' && h.mark !== 'back')) throw new Error(`검수자 확인 기록의 ${id}번 손 증거 형식이 맞지 않아요. ${how}`);
+    hands[id] = { side: h.side, surface: h.surface, thumb: h.thumb, fingers: h.fingers, mark: h.mark };
+  }
+  return { by: r.by.trim(), at: r.at, input_sha256: r.input_sha256, hand_kind: r.hand_kind as HandKind, hands };
 }

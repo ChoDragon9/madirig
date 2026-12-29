@@ -30,6 +30,8 @@ export interface Analysis {
   parts: Map<string, PartInfo>;
   head?: HeadLandmarks;
   torso?: TorsoLandmarks;
+  /** 머리+몸통 합본이면 목 경계 자리 (시트 px)와 머리 높이. 머리 파츠가 따로 없어 head가 비어 있다. */
+  headTorso?: { neck: [number, number]; headHeight: number };
   arm: Partial<Record<Side, LimbLandmarks>>;
   leg: Partial<Record<Side, LimbLandmarks>>;
   hand: Partial<Record<Side, HandLandmarks>>;
@@ -141,12 +143,19 @@ export interface Built {
  * run은 늘 share를 준다: 없는 부위를 말없이 반대쪽 그림으로 채우지 않는다 (검사 기준표 가4).
  * flipHands에 적힌 손은 반대쪽 끝을 손목으로 쓴다 (그림을 보고 손목을 반대로 찾았다고 답한 손, 나15).
  */
-export function analyze(parts: PartInfo[], opts: { share?: Set<string>; flipHands?: Set<string> } = {}): Analysis {
+export function analyze(parts: PartInfo[], opts: { share?: Set<string>; flipHands?: Set<string>; headTorsoNeckT?: number } = {}): Analysis {
   const map = new Map(parts.map(p => [p.named.name, p]));
+  // 머리+몸통 합본은 몸통 자리로 조립한다. 이름(head_torso)은 그대로 두어 그림 파일 이름과 보고서가 선언을 잃지 않는다.
+  const combined = map.get('head_torso');
+  if (combined && !map.has('torso')) map.set('torso', combined);
   const a: Analysis = { parts: map, arm: {}, leg: {}, hand: {}, shared: new Map() };
   const head = map.get('head'), torso = map.get('torso');
   if (head) a.head = headLandmarks(head.piece);
-  if (torso) a.torso = torsoLandmarks(torso.piece);
+  if (torso) a.torso = torsoLandmarks(torso.piece, { neckT: opts.headTorsoNeckT });
+  if (torso && opts.headTorsoNeckT !== undefined && a.torso) {
+    const c = a.torso.neck[0];
+    a.headTorso = { neck: [c.x, c.y], headHeight: opts.headTorsoNeckT };
+  }
   for (const kind of ['hand', 'arm', 'leg'] as const) {
     for (const side of SIDES) {
       let info = map.get(`${kind}_${side}`);
@@ -277,7 +286,7 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
   const pelvis: [number, number] = hipR && hipL ? [(hipR[0] + hipL[0]) / 2, (hipR[1] + hipL[1]) / 2]
     : hipR ?? hipL ?? profilePoint(tl.profile, tl.profile.L * 0.85);
   const waist = profilePoint(tl.profile, tl.waistT);
-  const neckT: [number, number] = choice.neck?.parent ?? profilePoint(tl.profile, 2);
+  const neckT: [number, number] = choice.neck?.parent ?? a.headTorso?.neck ?? profilePoint(tl.profile, 2); // 합본은 목 경계가 가슴 뼈 끝이다
   bones.push({ name: 'root', parent: null, x: 0, y: 0, angle: 0, len: 40 }); // 자리는 나중에 정한다.
   bones.push({ name: 'hip', parent: 'root', x: pelvis[0], y: pelvis[1], angle: angleOf(waist[0] - pelvis[0], waist[1] - pelvis[1]), len: Math.hypot(waist[0] - pelvis[0], waist[1] - pelvis[1]) });
   bones.push({ name: 'chest', parent: 'hip', x: waist[0], y: waist[1], angle: angleOf(neckT[0] - waist[0], neckT[1] - waist[1]), len: Math.hypot(neckT[0] - waist[0], neckT[1] - waist[1]) });
@@ -301,7 +310,8 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
       width: Math.min(hl.neckWidth * m.s, tl.neckWidth), childInFront: true, childDir: [0, -1], parentDir: [0, 1], range: rangeOf('neck'),
       widths: { parent: tl.neckWidth, child: hl.neckWidth * m.s }, cue: choice.neck.cue, prior: choice.neck.prior,
     });
-  } else if (!head) notes.push({ code: 'NO_HEAD', message: '머리 파츠가 없어요.' });
+  } else if (!head && !a.headTorso) notes.push({ code: 'NO_HEAD', message: '머리 파츠가 없어요.' });
+  // 합본: 머리가 몸통 파츠에 붙어 있어 머리만 따로 흔드는 뼈·관절은 만들지 않는다. 가슴 뼈가 목 경계까지 이어진다.
 
   // 팔과 손.
   for (const side of SIDES) {
@@ -413,7 +423,7 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     if (!bones.find(b => b.name === pl.bone)) notes.push({ code: 'PLACEMENT_BONE_MISSING', message: `${pl.part}를 붙일 뼈 ${pl.bone}가 없어 가슴 뼈에 붙였어요.` });
   }
   for (const p of pendingPl) unplaced.push(p.part);
-  for (const [n, info] of a.parts) if (!xf.has(n) && !a.shared.has(n) && !unplaced.includes(n) && info.named.name === n) unplaced.push(n);
+  for (const [n, info] of a.parts) if (!xf.has(n) && !a.shared.has(n) && !unplaced.includes(n) && info.named.name === n && !(n === 'head_torso' && xf.has('torso'))) unplaced.push(n);
 
   // 원점: 두 발 사이, 바닥.
   const soles = Object.values(soleY) as number[];
@@ -458,7 +468,7 @@ export function assemble(a: Analysis, choice: RigChoice, placements: Placement[]
     }
     const mainBone = wf ? bones[weights[0][0]].name : bones[single].name;
     parts.push({
-      name: n, image: `../../parts/${a.shared.get(n) ?? n}.png`, size: [piece.box.w, piece.box.h], bone: mainBone,
+      name: n, image: `../../parts/${a.shared.get(n) ?? a.parts.get(n)?.named.name ?? n}.png`, size: [piece.box.w, piece.box.h], bone: mainBone,
       vertices, uvs: g.uvs.map(v => Math.round(v * 1000) / 1000), triangles: g.triangles, weights,
       place: [m.s * m.cos, m.s * m.sin, -m.s * m.sin, m.s * m.cos, ...xfApply(m, piece.box.x, piece.box.y)].map(v => Math.round(v * 1e6) / 1e6) as [number, number, number, number, number, number],
     });

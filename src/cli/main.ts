@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseArgs, str, need, checkArgs, humanHands, checkHumanConfirm } from './args.js';
+import { parseArgs, str, need, checkArgs, humanHands, checkHumanConfirm, checkHandReview } from './args.js';
 import { explain, PROBLEMS } from '../core/problems.js';
 import { doctor } from './doctor.js';
 import { cmdSplit } from './split.js';
@@ -36,7 +36,7 @@ export function log(msg: string): void {
 
 const HELP = `madirig <명령> [옵션]
 
-  run <파츠 이미지|폴더> --ref 기준그림 --body 체형 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--no-cache] [--human-hand 번호=right|left|none,... --human-confirm 기록.json]
+  run <파츠 이미지|폴더> --ref 기준그림 --body 체형 --hand-kind 손종류 [--out 폴더] [--answers 답.json] [--no-ask] [--no-preview] [--no-vision] [--no-cache] [--human-hand 번호=right|left|none,... --human-confirm 기록.json] [--made-by 만든쪽 --hand-review 기록.json] [--require-structure]
       분리 → 이름 → 사전 검수 → 관절 후보 → 조립 → 검수 → 재시도 → 3안 → 미리보기 → 수정 가이드까지 한 번에
       기준 그림(조립된 전신 그림)은 꼭 있어야 한다. <이름>_ref.png가 입력 옆에 있으면 --ref 없이도 자동으로 쓴다
       리깅 전에 손 좌우(손 인식 모델), 팔꿈치 방향, 팔의 위아래, 발끝 방향, 보는 쪽, 파츠의 좌우(기준 그림과 견줌)를
@@ -47,6 +47,18 @@ const HELP = `madirig <명령> [옵션]
       답 파일(--answers)에 적은 손 좌우만으로는 통과하지 않는다. 비서는 사용자가 정해 준 쪽만 이 옵션에 옮긴다
       입력·답·체형·옵션·버전이 안 바뀌면 이전 결과를 재사용한다 (출력 cached: true). 다시 계산하려면 --no-cache를 준다
       --body는 필수다: arcobaleno_baby(아르코발레노 아기), child(어린이), teen(청소년), adult(성인), large(거구·로봇), special(특수) 가운데 하나로, 비율 게이트 범위를 정한다. 없으면 실행을 거부한다
+      --hand-kind도 필수다: bare(맨손), glove(장갑·권투장갑·붕대), mech(로봇·금속·갑옷 손) 가운데 하나로, 손 좌우·크기 기준을 정한다. 없으면 실행을 거부한다
+      장갑·기계 손은 손 인식 모델이 못 알아보는 것이 정상이라, 엄지 쪽·보이는 면·표식(장갑 솔기·패드, 기계 손 판) 증거 두 가지 이상이 같은 쪽을 가리켜야 하고,
+      검수자가 debug/hands.webp를 보고 남긴 확인 기록(--hand-review)이 있어야 리깅한다 (모델 판정이 증거와 맞으면 기록 없이도 된다). 이 길로 지나간 손은 점수 상한 94.9
+      장갑·기계 손은 만든 쪽 이름(--made-by, 예: --made-by 말랑)이 필수다. 검수자 이름과 같으면 기록을 거부하고, 두 이름은 보고서에 남는다.
+      이름이 다르다는 것만으로 기록을 검수자가 썼다고 증명되지는 않는다. 장갑·기계 손은 사용자 확인(--human-hand) 경로에서도 증거 두 가지 검사를 건너뛰지 않는다
+      머리+몸통 합본은 답 파일 parts에 head_torso라고 선언하고 {"head_torso":{"neck":비율}}로 목 경계(턱 아래 목이 시작하는 높이, 파츠 상자 위쪽부터의 비율)를 적는다.
+      합본 선언이 있을 때만 head와 torso가 따로 없어도 되고, 따로 그린 머리·몸통과 같이 있으면 막는다. 표정본은 head_torso_<표정>으로 선언하며 몸통이 기본본과 같아야 한다. 머리만 따로 흔드는 모션은 없다
+      구간 파츠는 답 파일 parts에 upper_arm_R/L, forearm_R/L, thigh_R/L, shin_R/L, foot_R/L로 선언한다. 팔은 위팔+아래팔, 다리는 허벅지+정강이+발이 다 있어야 팔다리로 인정하고,
+      일부만 있으면 막으며, 통째 arm_R/leg_R와 같이 있어도 막는다. 위팔÷아래팔·허벅지÷정강이 비율이 0.5~2배(임시 값)를 벗어나면 막는다. 통과한 구간은 겹침을 두고 이어 붙여 합본 arm_R/leg_R로 리깅하고 보고서 segments에 구간 길이·비율을 남긴다
+      구조 잠금은 답 파일 structure로 선언한다 (말랑 템플릿 기대값 형식: template, canvas, boxes, joints, ratios, reference{id, hash}).
+      --require-structure를 주면 structure 선언과 reference.id(또는 reference.hash)가 없을 때 막고, 선언이 있으면 boxes를 캔버스 대비 비율로 환산해 실제 상자·경계·관절 자리와 대조해 허용 오차(임시 값, 실측으로 확정)를 넘으면 막는다.
+      참조 그림 고정은 그림체·정체성 고정용이라 비율·손 크기 검사는 그대로 유지되며, 구조 잠금 선언이 그 검사를 대체하거나 우회하지 않는다
   animate <파츠 이미지|run 결과 폴더|rig.json> [--style 묶음] [--setup 설정.json] [--motions 파일,...] [--only 동작,...] [--out 폴더] [--height 640] [--candidate 1]
       리그에 동작을 입히고 검사해서 게임에 넣는 폴더(game/)와 확인용 페이지(demo.html)를 만든다. 이미지를 주면 run부터 한다
       손과 팔의 방향 검수를 통과하지 못한 그림에는 동작을 입히지 않는다. run의 옵션(--ref, --answers 등)도 쓸 수 있다
@@ -80,7 +92,7 @@ const HELP = `madirig <명령> [옵션]
            4 해부학 사전 검수 불합격 (손, 팔, 머리, 몸통, 다리가 몸에 맞지 않는 방향이라 리깅 안 함), 1 오류
 `;
 
-const RUN = ['out', 'name', 'ref', 'answers', 'no-ask', 'no-preview', 'no-vision', 'human-hand', 'human-confirm', 'max-refine', 'key-tolerance', 'body', 'no-cache'];
+const RUN = ['out', 'name', 'ref', 'answers', 'no-ask', 'no-preview', 'no-vision', 'human-hand', 'human-confirm', 'hand-kind', 'hand-review', 'made-by', 'max-refine', 'key-tolerance', 'body', 'no-cache', 'require-structure'];
 /** 명령마다 쓸 수 있는 옵션. motion은 하위 명령마다 달라서 따로 본다. */
 const OPTIONS: Record<string, string[]> = {
   run: RUN, animate: [...RUN, 'style', 'setup', 'motions', 'only', 'candidate', 'height'], split: ['out'], check: ['answers'], quad: ['answers'], preview: ['out', 'poses', 'width', 'height'], export: ['format'],
@@ -96,6 +108,15 @@ async function checkedHumanHands(options: Record<string, string | boolean>): Pro
   let record: unknown;
   try { record = JSON.parse(await readFile(file, 'utf8')); } catch { throw new Error(`사용자 확인 기록 파일을 읽을 수 없어요: ${file}`); }
   return { hands, confirm: checkHumanConfirm(hands, record) };
+}
+
+/** --hand-review 기록 파일을 읽어 모양을 살핀다. 지문·증거 대조는 run이 한다. */
+async function checkedHandReview(options: Record<string, string | boolean>): Promise<ReturnType<typeof checkHandReview> | undefined> {
+  const file = str(options['hand-review']);
+  if (!file) return undefined;
+  let record: unknown;
+  try { record = JSON.parse(await readFile(file, 'utf8')); } catch { throw new Error(`검수자 확인 기록 파일을 읽을 수 없어요: ${file}`); }
+  return checkHandReview(record);
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -135,7 +156,7 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdRun({
           input, ref: str(args.options.ref), out: str(args.options.out), answers: str(args.options.answers), name: str(args.options.name),
           noAsk: args.options['no-ask'] === true, noPreview: args.options['no-preview'] === true, noVision: args.options['no-vision'] === true, humanHands: checked.hands, humanConfirm: checked.confirm,
-          maxRefine: need(args.options, 'max-refine') ?? 40, keyTolerance: need(args.options, 'key-tolerance'), body: str(args.options.body) as never, noCache: args.options['no-cache'] === true,
+          maxRefine: need(args.options, 'max-refine') ?? 40, keyTolerance: need(args.options, 'key-tolerance'), body: str(args.options.body) as never, handKind: str(args.options['hand-kind']) as never, handReview: await checkedHandReview(args.options), madeBy: str(args.options['made-by']), noCache: args.options['no-cache'] === true, requireStructure: args.options['require-structure'] === true,
         });
       }
       case 'animate': {
@@ -150,7 +171,7 @@ export async function main(argv: string[]): Promise<number> {
           only: list(args.options.only).length ? list(args.options.only) : undefined, candidate, height: Math.round(height), noPreview: args.options['no-preview'] === true,
           run: {
             ref: str(args.options.ref), answers: str(args.options.answers), noAsk: args.options['no-ask'] === true, noVision: args.options['no-vision'] === true, humanHands: checked.hands, humanConfirm: checked.confirm, maxRefine: need(args.options, 'max-refine') ?? 40,
-            keyTolerance: need(args.options, 'key-tolerance'), body: str(args.options.body) as never, noCache: args.options['no-cache'] === true,
+            keyTolerance: need(args.options, 'key-tolerance'), body: str(args.options.body) as never, handKind: str(args.options['hand-kind']) as never, handReview: await checkedHandReview(args.options), madeBy: str(args.options['made-by']), noCache: args.options['no-cache'] === true, requireStructure: args.options['require-structure'] === true,
           },
         });
       }

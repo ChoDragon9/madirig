@@ -24,7 +24,7 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
     process.stderr.write = (() => true) as typeof process.stderr.write;
     try { return { code: await cmdRun(o), out: buf }; } finally { process.stdout.write = write; process.stderr.write = err; }
   };
-  const first = await quiet({ input: sheet, out: dir, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen' });
+  const first = await quiet({ input: sheet, out: dir, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen', handKind: 'bare' });
   assert.equal(first.code, EXIT.NEEDS_INPUT);
   const res = JSON.parse(first.out) as { status: string; questions: string; answer_template: string; show: string[] };
   assert.equal(res.status, 'needs_input');
@@ -39,7 +39,7 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
   const answers = join(dir, 'answers.json');
   await writeFile(answers, JSON.stringify(t));
   // 이름을 알고 나면 사전 검수가 돈다. 계산으로 가리지 못한 좌우 방향은 리깅하기 전에 한꺼번에 묻는다 (검사 기준표 나5).
-  const asked = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen' });
+  const asked = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen', handKind: 'bare' });
   assert.equal(asked.code, EXIT.NEEDS_INPUT);
   assert.equal((JSON.parse(asked.out) as { reason: string }).reason, 'ANATOMY_CHECK_NEEDED');
   assert.ok(!(await exists(join(dir, 'candidates'))), '답을 받기 전에는 리깅하지 않는다');
@@ -50,9 +50,9 @@ test('비서 왕복: 이름 모르는 소품이 있으면 멈춰서 묻고, 답�
   for (const x of lookQs) assert.ok(x.id in t2.checks, `${x.id}: 답 틀에 자리가 있어야 한다`);
   // unsure는 답이 아니다. 다시 묻는다.
   await writeFile(answers, JSON.stringify({ ...t, checks: { ...t.checks, ...Object.fromEntries(lookQs.map(x => [x.id, 'unsure'])) } }));
-  assert.equal((await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen' })).code, EXIT.NEEDS_INPUT);
+  assert.equal((await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen', handKind: 'bare' })).code, EXIT.NEEDS_INPUT);
   await writeFile(answers, JSON.stringify({ ...t, checks: { ...t.checks, ...Object.fromEntries(lookQs.map(x => [x.id, 'ok'])) } }));
-  const second = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen' });
+  const second = await quiet({ input: sheet, out: dir, answers, noAsk: false, noPreview: true, maxRefine: 40, body: 'teen', handKind: 'bare' });
   assert.notEqual(second.code, EXIT.NEEDS_INPUT);
   assert.notEqual(second.code, EXIT.ERROR);
   const report = JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')) as RunReport;

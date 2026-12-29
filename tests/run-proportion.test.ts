@@ -17,7 +17,7 @@ const SIZE_OPEN: Looks = Object.fromEntries(Object.entries(LOOKS_OK).filter(([k]
 const runFolder = async (parts: string, ref: string, out: string): Promise<void> => {
   const w = process.stdout.write.bind(process.stdout), e = process.stderr.write.bind(process.stderr);
   process.stdout.write = (() => true) as typeof process.stdout.write; process.stderr.write = (() => true) as typeof process.stderr.write;
-  try { await cmdRun({ input: parts, ref, out, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen' }); } finally { process.stdout.write = w; process.stderr.write = e; }
+  try { await cmdRun({ input: parts, ref, out, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen', handKind: 'bare' }); } finally { process.stdout.write = w; process.stderr.write = e; }
 };
 
 test('나16 손 크기: 시트와 기준 그림의 손이 함께 큰 캐릭터는 답하기 전에는 합격이 아니고 90점대가 나오지 않으며, 이상하다고 답하면 작게 다시 받으라는 요청서가 나온다', async () => {

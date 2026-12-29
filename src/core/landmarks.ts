@@ -310,27 +310,32 @@ function median(a: Float32Array, from: number, to: number): number {
   return v[v.length >> 1] ?? 0;
 }
 
-export function torsoLandmarks(part: PartPiece): TorsoLandmarks {
+/** neckT를 주면 머리+몸통 합본이다: 그 높이(파츠 상자 위쪽부터 px, 축 t와 같은 자리)를 목 경계로 보고 경계 아래만 몸통으로 잰다. */
+export function torsoLandmarks(part: PartPiece, opts: { neckT?: number } = {}): TorsoLandmarks {
   const p = buildProfile(part, { ux: 0, uy: 1 });
   const L = p.L;
   const { w, h } = part.box;
-  // 목: 맨 위의 좁은 그루터기.
-  const wRef = Math.max(...Array.from(p.wid.slice(0, Math.max(2, Math.round(L * 0.05)))));
-  const bodyW = median(p.wid, Math.round(L * 0.2), Math.round(L * 0.6));
-  let neckBase = 0;
-  while (neckBase < L * 0.3 && p.wid[neckBase] <= Math.min(wRef * 1.4, bodyW * 0.55)) neckBase++;
-  const neckWidth = median(p.wid, Math.round(neckBase * 0.3), Math.max(1, neckBase - 1));
+  // 목: 맨 위의 좁은 그루터기. 합본이면 선언한 목 경계가 목 자리다 (머리만 따로 흔드는 관절은 만들지 않는다).
+  const combined = opts.neckT !== undefined && opts.neckT > 0 && opts.neckT < L;
+  const top = combined ? Math.round(opts.neckT!) : 0;
+  const wRef = Math.max(...Array.from(p.wid.slice(top, Math.max(top + 2, Math.round(top + (L - top) * 0.05)))));
+  const bodyW = median(p.wid, Math.round(top + (L - top) * 0.2), Math.round(top + (L - top) * 0.6));
+  let neckBase = top;
+  if (!combined) while (neckBase < L * 0.3 && p.wid[neckBase] <= Math.min(wRef * 1.4, bodyW * 0.55)) neckBase++;
+  const neckWidth = combined ? median(p.wid, Math.max(0, top - 2), Math.min(L - 1, top + 2)) : median(p.wid, Math.round(neckBase * 0.3), Math.max(1, neckBase - 1));
   let shoulderT = neckBase;
-  while (shoulderT < L * 0.4 && p.wid[shoulderT] < bodyW * 0.8) shoulderT++;
-  const neck: Candidate[] = [
+  while (shoulderT < top + (L - top) * 0.4 && p.wid[shoulderT] < bodyW * 0.8) shoulderT++;
+  const neck: Candidate[] = combined ? [
+    cand(p, top, '합본 목 경계', 0.9),
+  ] : [
     cand(p, neckBase * 0.55, '목 가운데', 0.8),
     cand(p, neckBase * 0.8, '목 아래쪽(깃 가까이)', 0.6),
     cand(p, neckBase * 0.3, '목 위쪽', 0.6),
   ];
-  // 허리: 가운데 구간에서 가장 좁은 곳, 뚜렷하지 않으면 길이의 58%.
-  const w0 = Math.round(L * 0.42), w1 = Math.round(L * 0.72);
+  // 허리: 몸통 구간 가운데에서 가장 좁은 곳, 뚜렷하지 않으면 몸통 길이의 58%.
+  const w0 = Math.round(top + (L - top) * 0.42), w1 = Math.round(top + (L - top) * 0.72);
   const tw = argExt(p.wid, w0, w1, -1);
-  const waistT = (tw > w0 + 3 && tw < w1 - 3 && p.wid[tw] < bodyW * 0.97) ? tw : Math.round(L * 0.58);
+  const waistT = (tw > w0 + 3 && tw < w1 - 3 && p.wid[tw] < bodyW * 0.97) ? tw : Math.round(top + (L - top) * 0.58);
 
   // 아래쪽 윤곽에서 두 다리 구멍(둥근 덩이)과 가랑이를 찾는다.
   const bottom = new Float32Array(w).fill(-1);

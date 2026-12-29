@@ -13,7 +13,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** crashed: 결과를 내지 못함. no_reference: 견줄 기준 그림이 없어 돌리지 않음. 나머지는 run의 상태 그대로. */
 export interface SmokeRow { name: string; code: number | null; status: string; reason?: string; codes: string[]; unseen: number; seconds: number; out: string; error?: string }
-export interface SmokeOptions { dir: string; refs?: string; out?: string; expect?: string; only?: string[]; jobs?: number; noVision?: boolean; maxRefine?: number; /** 체형 종류 (--body, 필수). */ body?: string; /** 이 저장소 폴더의 빌드로 돌린다 (고치기 전 코드와 견줄 때). 없으면 지금 코드. */ root?: string }
+export interface SmokeOptions { dir: string; refs?: string; out?: string; expect?: string; only?: string[]; jobs?: number; noVision?: boolean; maxRefine?: number; /** 체형 종류 (--body, 필수). */ body?: string; /** 손 종류 (--hand-kind). 없으면 bare로 돌린다 (점검용). */ handKind?: string; /** 이 저장소 폴더의 빌드로 돌린다 (고치기 전 코드와 견줄 때). 없으면 지금 코드. */ root?: string }
 export interface SmokeResult { status: 'ok' | 'problem'; out: string; summary: string; checked: number; rows: SmokeRow[]; problems: string[]; changed: string[]; note: string }
 type Sheet = { name: string; sheet: string; ref: string | null };
 
@@ -46,7 +46,7 @@ async function one(s: Sheet, o: SmokeOptions, out: string): Promise<SmokeRow> {
   const t0 = Date.now(), dir = join(out, s.name), row: SmokeRow = { name: s.name, code: null, status: 'no_reference', codes: [], unseen: 0, seconds: 0, out: dir };
   if (!s.ref) return { ...row, error: `${basename(s.name)}_ref.png가 없거나 여럿이에요` };
   await mkdir(dir, { recursive: true });
-  const ans = join(out, `${s.name}.answers.json`), args = ['run', s.sheet, '--ref', s.ref, '--out', dir, '--no-ask', '--no-preview', '--body', o.body ?? 'teen', ...(o.noVision ? ['--no-vision'] : []), ...(o.maxRefine !== undefined ? ['--max-refine', String(o.maxRefine)] : [])];
+  const ans = join(out, `${s.name}.answers.json`), args = ['run', s.sheet, '--ref', s.ref, '--out', dir, '--no-ask', '--no-preview', '--body', o.body ?? 'teen', '--hand-kind', o.handKind ?? 'bare', ...(o.noVision ? ['--no-vision'] : []), ...(o.maxRefine !== undefined ? ['--max-refine', String(o.maxRefine)] : [])];
   let r = await madirig(args, o.root);
   // 그림을 보고 답할 질문에서만 멈췄으면, 보지 않은 채 ok로 채워 리깅까지 돌려 본다. 도구가 도는지 보려는 것이라 이 결과는 합격이 아니다.
   if (r.code === 3 && r.line?.reason === 'ANATOMY_CHECK_NEEDED') {

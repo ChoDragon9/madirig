@@ -205,7 +205,7 @@ export function placeWithReference(a: Analysis, ref: RefImage, attach: Record<st
   const notes: PlaceResult['notes'] = [];
   const torso = a.parts.get('torso');
   if (!torso) return placeWithoutReference(a);
-  const names = [...a.parts.keys()].filter(n => !a.shared.has(n));
+  const names = [...a.parts.keys()].filter(n => !a.shared.has(n) && n !== 'head_torso'); // 합본은 torso 별칭으로 한 번만 찾는다
   const piece = (n: string): PartPiece => a.parts.get(n)!.piece;
   const matches = new Map<string, RefMatch>();
 

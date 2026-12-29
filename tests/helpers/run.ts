@@ -44,7 +44,7 @@ export async function run(opts: PuppetOptions, extra: Partial<RunOptions> = {}, 
   let code: number;
   // 손 인식 모델은 따로 시험한다 (tests/vision.test.ts). 여기서는 꺼서 빨리 돈다.
   try {
-    const once = (): Promise<number> => cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen', ...extra });
+    const once = (): Promise<number> => cmdRun({ input: sheet, out: dir, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen', handKind: 'bare', madeBy: '말랑', ...extra });
     code = await once();
     if (looks && code === 5 && await seeScale(dir, extra.answers!, looks)) code = await once();
   }

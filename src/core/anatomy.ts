@@ -18,6 +18,7 @@ import { EXTRA_LIKE } from './naming.js';
 import { ORDER_MARGIN, ORDER_MIN_SCORE, ORDER_SAME, ORDER_SHARED } from './order.js';
 import type { OrderPair } from './order.js';
 import type { RefFinding } from './refcheck.js';
+import { evidenceVerdict, HAND_KO, type HandKind } from './handkind.js';
 
 export type Verdict = 'pass' | 'fail' | 'unknown';
 export type HandSide = 'right' | 'left';
@@ -26,7 +27,7 @@ export type HumanHand = HandSide | 'none';
 
 export interface AnatomyItem {
   /** 검사 이름: roster(있어야 할 부위가 하나씩 있는지), hand_angle(손목을 맞는 끝에서 찾았는지: 손이 팔에 거꾸로 붙지 않는지), hand_side, hand_named(손 조각이 다른 이름으로 숨지 않았는지), arm_ends(팔의 위아래), arm_bend, leg_bend, foot_dir, direction(기준 그림과 같은 방향인지), limb_order(가까운 팔다리가 앞인지), facing(보는 쪽), ref_match(기준 그림에서 파츠를 찾았는지), hands_intact(손 그림이 온전한지), part_pure(한 파츠에 다른 부위가 없는지), ref_self(기준 그림 자체가 맞는지). */
-  check: 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'hand_named' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'limb_order' | 'facing' | 'ref_match' | 'hands_intact' | 'part_pure' | 'ref_self';
+  check: 'head_torso' | 'segments' | 'structure_lock' | 'roster' | 'extra_part' | 'torso_name' | 'hand_angle' | 'hand_side' | 'hand_named' | 'arm_ends' | 'arm_bend' | 'leg_bend' | 'foot_dir' | 'direction' | 'limb_order' | 'facing' | 'ref_match' | 'hands_intact' | 'part_pure' | 'ref_self';
   part: string;
   id: number;
   verdict: Verdict;
@@ -240,8 +241,8 @@ const LOOK_TEXT: Record<string, string> = {
   '가13': '기준 그림 자체가 맞는지 눈으로 봄',
   '가4': '이름 없는 조각이 이미 찾은 팔, 다리, 손과 닮음',
 };
-const CHECK_LABEL: Record<AnatomyItem['check'], string> = { roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', hand_named: '손 조각이 다른 이름으로 숨지 않았는가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', limb_order: '가까운 팔다리가 앞, 먼 팔다리가 뒤인가', facing: '캐릭터가 오른쪽을 보는가', ref_match: '기준 그림에서 파츠를 찾았는가', hands_intact: '손 그림 자체가 온전한가', part_pure: '한 파츠에 다른 부위가 함께 그려지지 않았는가', ref_self: '기준 그림 자체가 맞는가' };
-const CHECK_TABLE: Record<AnatomyItem['check'], string> = { roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', hand_named: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', limb_order: '나9', arm_ends: '나6', facing: '나7', ref_match: '가6', hands_intact: '가11', part_pure: '가12', ref_self: '가13' };
+const CHECK_LABEL: Record<AnatomyItem['check'], string> = { segments: '구간 파츠 짝과 길이 비율이 맞는가', head_torso: '머리+몸통 합본 선언과 목 경계가 맞는가', structure_lock: '그림이 잠근 구조 템플릿과 맞는가', roster: '있어야 할 부위가 다 있고 더 있지 않은가', extra_part: '있어야 할 부위가 더 있지 않은가', torso_name: '몸통이라고 이름 붙인 조각이 몸통이 맞는가', hand_angle: '손이 말이 되는 각도로 붙었는가', hand_side: '손이 맞는 쪽인가', hand_named: '손 조각이 다른 이름으로 숨지 않았는가', arm_ends: '팔의 위아래가 바뀌지 않았는가', arm_bend: '팔꿈치가 거꾸로 그려지지 않았는가', leg_bend: '무릎이 거꾸로 그려지지 않았는가', foot_dir: '두 발끝이 같은 쪽을 보는가', direction: '파츠가 기준 그림과 좌우로 뒤집히지 않았는가', limb_order: '가까운 팔다리가 앞, 먼 팔다리가 뒤인가', facing: '캐릭터가 오른쪽을 보는가', ref_match: '기준 그림에서 파츠를 찾았는가', hands_intact: '손 그림 자체가 온전한가', part_pure: '한 파츠에 다른 부위가 함께 그려지지 않았는가', ref_self: '기준 그림 자체가 맞는가' };
+const CHECK_TABLE: Record<AnatomyItem['check'], string> = { segments: '가4', head_torso: '가4', structure_lock: '가4', roster: '가4', extra_part: '가4', torso_name: '가5', hand_angle: '나15', hand_side: '나1', hand_named: '나1', arm_bend: '나2', leg_bend: '나3', foot_dir: '나4', direction: '나5', limb_order: '나9', arm_ends: '나6', facing: '나7', ref_match: '가6', hands_intact: '가11', part_pure: '가12', ref_self: '가13' };
 /** 질문마다 보고 답할 그림. 여기 없는 것은 번호 그림. */
 const CHECK_SHOW: Partial<Record<AnatomyItem['check'], string>> = { direction: 'debug/reference.webp', limb_order: 'debug/reference.webp', ref_match: 'debug/reference.webp', ref_self: 'debug/reference.webp', hand_angle: 'debug/hands.webp', hand_named: 'debug/hands.webp', hands_intact: 'debug/hands.webp' };
 export const gateShow = (check: AnatomyItem['check']): string => CHECK_SHOW[check] ?? 'debug/numbered.webp';
@@ -308,6 +309,10 @@ export interface GateOptions {
    * 답 파일은 비서가 쓰므로, 답 파일의 어떤 줄도 이 길을 대신하지 못한다.
    */
   human?: Record<string, HumanHand>;
+  /** 손 종류 (--hand-kind). glove·mech면 증거 두 가지가 맞아야 하고, 윤곽이 대칭이어도 증거 없이 통과하지 않는다. 없으면 bare로 본다. */
+  handKind?: HandKind;
+  /** 검수자가 확인 기록(--hand-review)으로 확인한 쪽. 파츠 번호 → 쪽. 기록의 지문·증거 대조는 run이 한다. */
+  handReview?: Record<string, HandSide>;
   /** 손일 수 있는데 손이 아닌 이름이 붙은 조각 (naming.ts의 hiddenHands). 사용자가 손이 아니라고(none) 확인해야 지나간다. */
   hiddenHands?: HiddenHand[];
   /** 있어야 할 부위를 센 결과 (naming.ts의 roster). 주면 결과에 roster 항목으로 들어간다. */
@@ -354,7 +359,7 @@ export function torsoDoubt(torso: { id: number; area: number; score: number } | 
 const needOf = (side: 'R' | 'L'): HandSide => (side === 'R' ? 'right' : 'left');
 const ko = (s: HandSide): string => (s === 'right' ? '오른손' : '왼손');
 const armKo = (side: 'R' | 'L'): string => (side === 'R' ? '화면 앞쪽 팔(캐릭터의 오른팔)' : '화면 뒤쪽 팔(캐릭터의 왼팔)');
-const SOURCE_KO: Record<string, string> = { model: '손 인식 모델', 'model+answer': '손 인식 모델과 눈 확인 답', answer: '눈 확인 답', human: '사용자가 --human-hand로 직접 확인한 답' };
+const SOURCE_KO: Record<string, string> = { model: '손 인식 모델', 'model+answer': '손 인식 모델과 눈 확인 답', answer: '눈 확인 답', human: '사용자가 --human-hand로 직접 확인한 답', evidence: '손 종류 증거 답', 'model+evidence': '손 인식 모델과 손 종류 증거', review: '손 종류 증거와 검수자 확인 기록' };
 
 /** 손 하나에 대한 답을 읽는다. 쓸 수 없는 값(ok 같은 것)은 invalid에 적어, 무엇이 유효한 값인지 알려줄 수 있게 한다. */
 export function readHandAnswer(id: number, checks: Record<string, string> | undefined): { side: HandSide | null; conflict: boolean; evidence: 'full' | 'weak' | 'none'; surface?: string; thumb?: string; fingers?: string; direct?: string; invalid: string[] } {
@@ -378,6 +383,9 @@ export function readHandAnswer(id: number, checks: Record<string, string> | unde
  *  1. 사용자가 명령 옵션으로 직접 확인해 준 쪽 (opts.human, --human-hand). 답 파일로는 줄 수 없다.
  *  2. 손 인식 모델의 판정. 눈 확인 답이 있는데 모델과 다르면 정하지 않고 사람에게 넘긴다.
  *  3. 모델이 판정하지 못했으면 눈 확인 답. 다만 비서의 답만으로는 통과시키지 않는다: 반대로 답해도 도구가 알 수 없어서, 맞는 손이라는 답은 사용자의 확인을 기다린다 (HAND_HUMAN_NEEDED).
+ *  장갑·기계 손(opts.handKind)은 모델이 못 알아보는 것이 정상이라, 엄지·면·표식 증거 두 가지 이상이 같은 쪽을 가리켜야 한다.
+ *  이 증거 검사는 사용자 확인(opts.human) 경로에서도 건너뛰지 않는다: 증거가 모자라거나 어긋나거나 확인한 쪽과 다르면 막는다.
+ *  증거가 맞아도 증거 답만으로는 통과하지 않고, 검수자 확인 기록(opts.handReview)·모델 판정·사용자 확인 중 하나가 그 쪽과 맞아야 한다 (HAND_REVIEW_NEEDED).
  * 손 두 개가 서로 반대여도 이름을 맞바꿔 통과시키지 않는다. 둘 다 반대쪽이면 불합격이다.
  */
 export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInput[], checks: Record<string, string> | undefined, opts: GateOptions = {}): AnatomyResult {
@@ -385,17 +393,28 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
   const handsSwapped = false;
 
   // 손.
+  const kind = opts.handKind ?? 'bare', special = kind !== 'bare';
   const read = hands.map(h => {
     const asym = h.landmarks ? handAsymmetry(h.landmarks) : 1;
     const ans = readHandAnswer(h.id, checks), model = h.model;
     const told = opts.human?.[h.id], human = told === 'none' ? undefined : told;
-    let side: HandSide | null = null, source = '', modelConflict = false;
+    const ev = special ? evidenceVerdict(h.id, checks) : null, reviewed = opts.handReview?.[h.id];
+    let side: HandSide | null = null, source = '', modelConflict = false, reviewConflict = false, humanConflict = false;
+    if (special && ev?.side && model?.side && ev.side !== model.side) modelConflict = true;
+    if (special && ev?.side && reviewed && reviewed !== ev.side) reviewConflict = true;
+    if (special && ev?.side && human && ev.side !== human) humanConflict = true;
     if (human) { side = human; source = 'human'; }
+    else if (special && ev) {
+      if (ev.side && model?.side && !modelConflict) { side = ev.side; source = 'model+evidence'; }
+      else if (ev.side && reviewed && !reviewConflict) { side = ev.side; source = 'review'; }
+      else if (ev.side) { side = ev.side; source = 'evidence'; }
+    }
     else if (!ans.conflict) {
       if (model?.side) { if (ans.side && ans.side !== model.side) modelConflict = true; else { side = model.side; source = ans.side ? 'model+answer' : 'model'; } }
       else if (ans.side) { side = ans.side; source = 'answer'; }
     }
-    return { h, asym, symmetric: asym < HAND_SYMMETRIC && !human, ans, model, side, source, modelConflict };
+    // 장갑·기계 손은 윤곽이 대칭이어도(엄지가 숨은 장갑 등) 증거 없이 통과하지 않는다.
+    return { h, asym, symmetric: asym < HAND_SYMMETRIC && !human && !special, ans, model, ev, reviewed, side, source, modelConflict, reviewConflict, humanConflict };
   });
   const live = read.filter(r => !r.symmetric);
   const decided = live.filter(r => r.side);
@@ -412,19 +431,26 @@ export function anatomyGate(hands: HandInput[], arms: LimbInput[], legs: LimbInp
     if (ans.thumb) measured.thumb = ans.thumb;
     if (ans.fingers) measured.fingers = ans.fingers;
     if (ans.direct) measured.is = ans.direct;
+    if (special) { measured.hand_kind = kind; const mark = checks?.[`hand_${h.id}_mark`]; if (mark) measured.mark = mark; if (r.ev) measured.evidence_count = r.ev.agreeing; }
     const base = { check: 'hand_side' as const, part: h.name, id: h.id, blocking: true, measured, table: '나1' };
-    const invalidNote = ans.invalid.length && r.source !== 'human' ? ` 답 파일에 쓸 수 없는 값이 있어요: ${ans.invalid.join(', ')}. 그 답은 쓰지 않았어요.` : '';
+    const invalids = [...ans.invalid, ...(r.ev?.invalid ?? [])].filter((v, i, a) => a.indexOf(v) === i);
+    const invalidNote = invalids.length && r.source !== 'human' ? ` 답 파일에 쓸 수 없는 값이 있어요: ${invalids.join(', ')}. 그 답은 쓰지 않았어요.` : '';
     if (r.symmetric) { items.push({ ...base, verdict: 'pass', why: `윤곽이 좌우 대칭이라(비대칭 ${(asym * 100).toFixed(1)}%) 오른손과 왼손의 구별이 없는 손 모양이에요.${invalidNote}` }); continue; }
     // 답 파일의 hand_<번호>_by는 비서도 적을 수 있어서 쓰지 않는다. 적혀 있으면 그렇다고 알린다.
     const byLine = checks?.[`hand_${h.id}_by`] !== undefined && r.source !== 'human' ? ` 답 파일의 hand_${h.id}_by는 사람의 확인으로 치지 않아요.` : '';
     const askHuman = `사용자가 debug/hands.webp를 직접 보고 정한 쪽을 --human-hand ${h.id}=right 또는 --human-hand ${h.id}=left로 주어야 해요.${byLine}`;
-    if (ans.conflict && r.source !== 'human') { items.push({ ...base, verdict: 'unknown', code: 'HAND_ANSWER_CONFLICT', why: `답이 서로 맞지 않아요: ${ans.surface === 'palm' ? '손바닥' : '손등'}이 보이고 엄지가 그려진 그대로 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}에 있고 손가락이 ${ans.fingers === 'down' ? '아래' : '위'}를 향하면 ${ko(sideFromEvidence(ans.surface, ans.thumb, ans.fingers)!)}인데, ${ko(ans.direct as HandSide)}이라고 답했어요. 큰 그림을 다시 보고 답해 주세요. 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요.${invalidNote}` }); continue; }
-    if (r.modelConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_MODEL_CONFLICT', why: `손 인식 모델은 ${ko(model!.side!)}으로 판정했는데(점수 ${model!.score.toFixed(2)}) 눈 확인 답은 ${ko(ans.side!)}이에요. 둘이 달라서 리깅을 시작하지 않아요. ${askHuman}${invalidNote}` }); continue; }
+    if (special && r.ev?.conflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_EVIDENCE_CONFLICT', why: `${HAND_KO[kind]} 증거가 서로 다른 쪽을 가리켜요 (엄지 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}, 보이는 면 ${ans.surface === 'palm' ? '손바닥' : ans.surface === 'back' ? '손등' : '모름'}, 표식 ${checks?.[`hand_${h.id}_mark`] === 'palm' ? '손바닥 쪽' : checks?.[`hand_${h.id}_mark`] === 'back' ? '손등 쪽' : '모름'}). debug/hands.webp를 다시 보고 증거 답을 고쳐 주세요. 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요.${invalidNote}` }); continue; }
+    if (special && r.reviewConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_REVIEW_CONFLICT', why: `증거 답은 ${ko(r.ev!.side!)}인데 검수자 확인 기록은 ${ko(r.reviewed!)}이에요. 둘이 달라서 리깅을 시작하지 않아요. 검수자에게 debug/hands.webp를 다시 보여 주고 기록을 새로 받아 주세요.${invalidNote}` }); continue; }
+    if (special && r.humanConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_EVIDENCE_CONFLICT', why: `${HAND_KO[kind]} 증거 두 가지 이상은 ${ko(r.ev!.side!)}을 가리키는데 사용자 확인(--human-hand)은 ${ko(r.side!)}이에요. 장갑·기계 손은 사용자 확인 경로에서도 증거 검사를 건너뛰지 않아요. debug/hands.webp를 다시 보고 증거 답과 확인한 쪽 가운데 틀린 쪽을 고쳐 주세요.${invalidNote}` }); continue; }
+    if (special && r.ev && r.ev.missing.length) { items.push({ ...base, verdict: 'unknown', code: 'HAND_EVIDENCE_NEEDED', why: `${HAND_KO[kind]}은 엄지가 붙은 쪽과 손등/손바닥 표식, 증거 두 가지가 같은 쪽을 가리켜야 가릴 수 있는데 ${r.ev.missing.join(', ')} 증거가 모자라요. debug/hands.webp를 보고 questions.json의 손 증거 질문에 답해 주세요. 사용자 확인(--human-hand)이 있어도 이 증거 검사는 건너뛰지 않아요. 엄지가 안 보이게 그려진 손이면 엄지 돌출이 보이게 다시 받아야 해요.${invalidNote}` }); continue; }
+    if (!special && ans.conflict && r.source !== 'human') { items.push({ ...base, verdict: 'unknown', code: 'HAND_ANSWER_CONFLICT', why: `답이 서로 맞지 않아요: ${ans.surface === 'palm' ? '손바닥' : '손등'}이 보이고 엄지가 그려진 그대로 ${ans.thumb === 'left' ? '왼쪽' : '오른쪽'}에 있고 손가락이 ${ans.fingers === 'down' ? '아래' : '위'}를 향하면 ${ko(sideFromEvidence(ans.surface, ans.thumb, ans.fingers)!)}인데, ${ko(ans.direct as HandSide)}이라고 답했어요. 큰 그림을 다시 보고 답해 주세요. 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요.${invalidNote}` }); continue; }
+    if (r.modelConflict) { items.push({ ...base, verdict: 'unknown', code: 'HAND_MODEL_CONFLICT', why: `손 인식 모델은 ${ko(model!.side!)}으로 판정했는데(점수 ${model!.score.toFixed(2)}) ${special ? '증거 답' : '눈 확인 답'}은 ${ko(special ? r.ev!.side! : ans.side!)}이에요. 둘이 달라서 리깅을 시작하지 않아요. ${askHuman}${invalidNote}` }); continue; }
     if (!r.side) { items.push({ ...base, verdict: 'unknown', code: 'HAND_SIDE_UNKNOWN', why: `오른손인지 왼손인지 아직 확인되지 않았어요.${model ? ` 손 인식 모델은 판정하지 못했어요: ${model.why}` : ''} debug/hands.webp를 보고 답하고, ${askHuman}${invalidNote}` }); continue; }
     measured.side = r.side; measured.source = r.source;
     if (r.source === 'answer') measured.evidence = ans.evidence;
     const need = needOf(h.side), by = SOURCE_KO[r.source] ?? r.source;
     if (r.side === need && r.source === 'answer') items.push({ ...base, verdict: 'unknown', code: 'HAND_HUMAN_NEEDED', why: `눈 확인 답은 ${ko(r.side)}이라 ${armKo(h.side)}에 맞지만, 손 인식 모델이 확인하지 못한 손이라 비서의 답만으로는 리깅하지 않아요 (반대로 답해도 도구가 알 수 없어요). ${askHuman}${invalidNote}` });
+    else if (r.side === need && r.source === 'evidence') items.push({ ...base, verdict: 'unknown', code: 'HAND_REVIEW_NEEDED', why: `${HAND_KO[kind]} 증거 ${r.ev!.agreeing}가지가 ${ko(r.side)}을 가리켜 ${armKo(h.side)}에 맞지만, 만든 쪽의 증거 답만으로는 리깅하지 않아요. 검수자가 debug/hands.webp를 보고 남긴 확인 기록을 --hand-review <기록.json>으로 주어야 해요 (기록은 이 그림과 증거 답에 묶여요).${invalidNote}` });
     else if (r.side === need) items.push({ ...base, verdict: 'pass', why: `${ko(r.side)}이고 ${armKo(h.side)}에 붙어요 (${by}).${invalidNote}` });
     else if (pairPending) items.push({ ...base, verdict: 'unknown', code: 'HAND_PAIR_PENDING', why: `이 손은 ${ko(r.side)}으로 판정됐는데(${by}) ${armKo(h.side)}에는 ${ko(need)}이 붙어야 해요. 다만 다른 손이 아직 확인되지 않아, 두 손을 바꿔 붙이면 되는 경우인지 그림을 다시 받아야 하는 경우인지 알 수 없어요. 다른 손의 답이 필요해요.${invalidNote}` });
     else items.push({ ...base, verdict: 'fail', code: 'HAND_WRONG_SIDE', why: `${ko(r.side)}으로 그려져 있는데 ${armKo(h.side)}에 붙는 손이라 ${ko(need)}이어야 해요 (${by}). 두 손이 모두 반대쪽이면 그림의 손 좌우가 바뀐 것이니 다시 받아야 해요 (이름만 틀린 것이면 답 파일에서 두 손 이름을 고쳐 다시 실행하세요).${invalidNote}` });

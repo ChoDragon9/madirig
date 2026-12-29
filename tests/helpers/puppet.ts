@@ -20,7 +20,7 @@ const CREAM: RGBA = [224, 216, 200, 255];
 export const SEEN = { hair: 'ok', view: 'ok', place_hair_back: 'ok' } as const;
 
 /** 파츠 이름. 시트에서 왼쪽에 그린 팔, 손, 다리가 앞쪽(R)이다. */
-export type PuppetPart = 'head' | 'hair_front' | 'hair_back' | 'torso' | 'arm_R' | 'arm_L' | 'hand_R' | 'hand_L' | 'leg_R' | 'leg_L' | 'prop' | 'hat';
+export type PuppetPart = 'head' | 'hair_front' | 'hair_back' | 'torso' | 'head_torso' | 'arm_R' | 'arm_L' | 'hand_R' | 'hand_L' | 'leg_R' | 'leg_L' | 'upper_arm_R' | 'upper_arm_L' | 'forearm_R' | 'forearm_L' | 'thigh_R' | 'thigh_L' | 'shin_R' | 'shin_L' | 'foot_R' | 'foot_L' | 'prop' | 'hat';
 
 export interface PuppetOptions {
   size?: number;
@@ -95,6 +95,10 @@ export interface PuppetOptions {
   sheetArm?: number;
   /** 시트에서만 두 다리의 위쪽을 이만큼 잘라 짧게 그린다 (망가뜨린 입력, 나18: 기준 그림의 자리에 붙이면 옷과 떨어진다). */
   sheetLegCut?: number;
+  /** 머리와 몸통을 한 파츠(head_torso)로 그린다. head와 torso는 따로 그리지 않는다. 목 경계는 상자 위쪽부터 약 0.38 비율이다. */
+  headTorso?: boolean;
+  /** 팔·다리를 구간 파츠(위팔·아래팔·허벅지·정강이·발)로 나눠 그린다. 기준 그림은 통째 팔다리로 그린다. */
+  segments?: boolean;
 }
 
 /** 기준 그림에만 쓰는 선택지. */
@@ -141,6 +145,15 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     dotO(400, 130, 58); dotO(470, 130, 58); dot(400, 130, 58, HAIR); dot(470, 130, 58, HAIR);
   } else if (name === 'hair_back') {
     dotO(720, 150, 105); dot(720, 150, 105, HAIR);
+  } else if (name === 'head_torso') {
+    // 머리+몸통 합본: 머리와 몸통이 목으로 이어진 한 조각. 기준 그림에서는 머리가 몸통에 붙은 자리(아래로 110)에 온다.
+    const dy = opts.headTorso && (opts as { refHeadTorso?: boolean }).refHeadTorso ? 110 : 0;
+    capO(170, 345, 170, 400, 44); capO(170, 450, 170, 560, 170); dotO(125, 600, 46); dotO(215, 600, 46);
+    cap(170, 450, 170, 560, 170, SHIRT); dot(125, 600, 46, PANTS); dot(215, 600, 46, PANTS);
+    cap(170, 235 + dy, 170, 400, 44, SKIN);
+    dotO(170, 150 + dy, 95); dot(170, 150 + dy, 95, SKIN);
+    dot(140, 150 + dy, 9, INK); dot(205, 150 + dy, 9, INK); cap(160, 195 + dy, 190, 195 + dy, 5, INK);
+    if (opts.marks) { dot(105, 160 + dy, 26, EAR); cap(118, 428, 222, 532, 30, GOLD); }
   } else if (name === 'torso') {
     // 몸통: 목, 윗몸, 두 다리 구멍
     capO(170, 345, 170, 400, 44); capO(170, 450, 170, 560, 170); dotO(125, 600, 46); dotO(215, 600, 46);
@@ -199,6 +212,18 @@ function drawPart(name: PuppetPart, opts: PuppetOptions, S: number, W: number, H
     const x = first ? 430 : 600, top = 700 + (opts.sheetLegCut ?? 0);
     capO(x, top, x, 925, 62); capO(x - 4, 952, x + 44, 962, 46);
     cap(x, top, x, 925, 62, opts.creamClothes ? CREAM : SKIN); cap(x - 4, 952, x + 44, 962, 46, BOOT); cap(x, 905, x, 940, 66, BOOT);
+  } else if (name === 'upper_arm_R' || name === 'upper_arm_L' || name === 'forearm_R' || name === 'forearm_L') {
+    // 구간 팔: 위팔은 소매, 아래팔은 살색. 칸을 나눠 따로 놓는다.
+    const upper = name.startsWith('upper');
+    const x = upper ? (first ? 380 : 560) : (first ? 465 : 645);
+    const y0 = upper ? 410 : 505, y1 = upper ? 515 : 610;
+    capO(x, y0, x + 4, y1, 52); cap(x, y0, x + 4, y1, 52, upper ? SHIRT : SKIN);
+    if (opts.marks) cap(x - 14, y0 + 15, x - 10, y1 - 15, 10, GOLD);
+  } else if (name === 'thigh_R' || name === 'thigh_L' || name === 'shin_R' || name === 'shin_L' || name === 'foot_R' || name === 'foot_L') {
+    // 구간 다리: 허벅지·정강이는 살색, 발은 장화. 발끝은 앞(오른쪽).
+    if (name.startsWith('thigh')) { const x = first ? 380 : 600; capO(x, 705, x, 805, 62); cap(x, 705, x, 805, 62, SKIN); }
+    else if (name.startsWith('shin')) { const x = first ? 480 : 700; capO(x, 705, x, 815, 56); cap(x, 705, x, 815, 56, SKIN); cap(x, 790, x, 825, 60, BOOT); }
+    else { const x = first ? 380 : 600; capO(x - 4, 900, x + 44, 910, 46); cap(x - 4, 900, x + 44, 910, 46, BOOT); }
   } else if (name === 'prop') {
     // 장화와 같은 색이면 기준 그림에서 장화 위에 얹혀 찾아지므로 다른 색으로 칠한다.
     // 길게 그린다: 기준 그림에서 주먹에 가려지는 몫이 작아야 소품을 찾을 수 있다.
@@ -279,7 +304,12 @@ function changeBackground(img: Raster, kind: PuppetOptions['background']): Raste
 }
 
 function partList(opts: PuppetOptions): PuppetPart[] {
-  const list: PuppetPart[] = ['head', 'hair_front', 'hair_back', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'];
+  const limbs: PuppetPart[] = opts.segments
+    ? ['upper_arm_R', 'upper_arm_L', 'forearm_R', 'forearm_L', 'hand_R', 'hand_L', 'thigh_R', 'thigh_L', 'shin_R', 'shin_L', 'foot_R', 'foot_L']
+    : ['arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L'];
+  const list: PuppetPart[] = opts.headTorso
+    ? ['head_torso', 'hair_front', 'hair_back', ...limbs]
+    : ['head', 'hair_front', 'hair_back', 'torso', ...limbs];
   if (opts.prop) list.push('prop');
   if (opts.hat) list.push('hat');
   return list.filter(n => !opts.omit?.includes(n));
@@ -320,17 +350,17 @@ export function drawPuppetSheet(opts: PuppetOptions = {}): Raster {
 export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOptions = {}): Raster {
   const S = (opts.size ?? 1024) / 1024;
   const W = Math.round(1024 * S), H = Math.round(1024 * S);
-  const clean: PuppetOptions = { size: opts.size, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, creamClothes: opts.creamClothes, trousers: opts.trousers, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, pants: opts.pants, taperedArm: opts.taperedArm || opts.upsideDownArm };
+  const clean: PuppetOptions = { size: opts.size, headTorso: opts.headTorso, omit: opts.omit, prop: opts.prop, thumbs: opts.thumbs, marks: opts.marks, hat: opts.hat, sleeves: opts.sleeves, creamClothes: opts.creamClothes, trousers: opts.trousers, whiteSleeves: opts.whiteSleeves, redFarArm: opts.redFarArm, pants: opts.pants, taperedArm: opts.taperedArm || opts.upsideDownArm };
   if (ref.bentArm) clean.bentArm = ref.bentArm;
   const img = newRaster(Math.round(560 * S), Math.round(980 * S), KEY);
   // 몸통의 시트 자리를 기준으로, 파츠마다 옮길 거리 (1024 기준 px). 가로로 100만큼 밀어 둘레에 여백을 둔다.
   const OX = 100;
   const at: Record<PuppetPart, [number, number]> = {
-    hair_back: [-555, 105], arm_L: [-290, 30], hand_L: [-582, 215], leg_L: [-385, -95], leg_R: [-305, -95], torso: [0, 0],
-    head: [0, 110], hair_front: [-265, 55], hat: [-20, -650], prop: ref.floatingProp ? [-477, -23] : [-794, -23], arm_R: [-350, 30], hand_R: [-662, 215],
+    hair_back: [-555, 105], arm_L: [-290, 30], hand_L: [-582, 215], leg_L: [-385, -95], leg_R: [-305, -95], torso: [0, 0], head_torso: [0, 0],
+    head: [0, 110], hair_front: [-265, 55], hat: [-20, -650], prop: ref.floatingProp ? [-477, -23] : [-794, -23], arm_R: [-350, 30], hand_R: [-662, 215], upper_arm_R: [0, 0], upper_arm_L: [0, 0], forearm_R: [0, 0], forearm_L: [0, 0], thigh_R: [0, 0], thigh_L: [0, 0], shin_R: [0, 0], shin_L: [0, 0], foot_R: [0, 0], foot_L: [0, 0],
     ...(ref.at ?? {}),
   };
-  const order: PuppetPart[] = ['hair_back', 'arm_L', 'hand_L', 'leg_L', 'leg_R', 'torso', 'head', 'hair_front', 'hat', 'arm_R', 'prop', 'hand_R'];
+  const order: PuppetPart[] = ['hair_back', 'arm_L', 'hand_L', 'leg_L', 'leg_R', 'torso', 'head_torso', 'head', 'hair_front', 'hat', 'arm_R', 'prop', 'hand_R'];
   if (ref.farArmInFront) order.splice(order.indexOf('arm_R'), 0, ...order.splice(order.indexOf('arm_L'), 1));
   const have = partList(clean);
   for (const name of order) {
@@ -340,7 +370,7 @@ export function drawPuppetReference(opts: PuppetOptions = {}, ref: PuppetRefOpti
     const [dx, dy] = at[name], k = /^hand_/.test(name) ? ref.handScale ?? 1 : 1;
     // 손을 줄여 그릴 때는 손목 끝(시트의 740 또는 860, 412)이 제자리에 있게 한다.
     if (k !== 1) { const hx = name === 'hand_R' ? 740 : 860; stamp(img, drawPart(name, clean, S * k, W, H), Math.round((dx + OX + hx * (1 - k)) * S), Math.round((dy + 412 * (1 - k)) * S)); continue; }
-    const part = drawPart(name, clean, S, W, H);
+    const part = drawPart(name, name === 'head_torso' ? { ...clean, refHeadTorso: true } as PuppetOptions : clean, S, W, H);
     if (ref.mirror?.includes(name)) flipInPlace(part, false);
     stamp(img, part, Math.round((dx + OX) * S), Math.round(dy * S));
   }

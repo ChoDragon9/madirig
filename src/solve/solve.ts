@@ -15,6 +15,7 @@ import { contactLines } from './contact.js';
 import { SheetKey, acrossLines, fringeLines } from './edgeline.js';
 import { LIKE_LIMIT, evenAnkles, feetCheck, postureCheck, ratioCheck, similarity, symmetryCheck } from './bodycheck.js';
 import { type BodySize, type BodyType, bodySizeChecks, withProportion } from './bodysize.js';
+import type { HandKind } from '../core/handkind.js';
 import { type Spot, type Spots, limbSpots, nearSpot, spotChecks, spotFor, spotGaps, withSpot, wristSpots } from './refplace.js';
 import { integrityLines } from '../core/integrity.js';
 import { CheckLine, Grade, Judged, Limit, Verdict, checkLine, judge, verdictRank } from '../core/verdict.js';
@@ -187,6 +188,8 @@ export interface SolveOptions {
   humanHand?: boolean;
   /** 체형 종류 (--body). 없으면 등신으로 자동 판정한다. */
   body?: BodyType;
+  /** 손 종류 (--hand-kind). glove·mech면 종류별 손 크기 상한을 쓴다. */
+  handKind?: HandKind;
   /** 기준 그림과, 거기서 찾은 파츠의 변환(시트 → 기준 그림)과 맞은 점수. 색과 관절점을 견준다. */
   refView?: { ref: Raster; found: Record<string, Xf>; score: Record<string, number> };
   /** 시트에서 지운 배경색 (가10). 없으면 모르는 것으로 친다. */
@@ -854,7 +857,10 @@ export class Solver {
 
   /** 나19: 기본 자세 몸통 기울기와 목 높이. 대기 클립이 얹히기 전 자세를 본다. */
   private posture(built: Built): GlobalItem | null {
-    const j = (n: string) => built.joints.find(x => x.name === n), neck = j('neck'), hips = SIDES.map(s => j(`hip_${s}`)).filter(Boolean), shs = SIDES.map(s => j(`shoulder_${s}`)).filter(Boolean);
+    const j = (n: string) => built.joints.find(x => x.name === n), hips = SIDES.map(s => j(`hip_${s}`)).filter(Boolean), shs = SIDES.map(s => j(`shoulder_${s}`)).filter(Boolean);
+    // 합본은 목 관절이 따로 없어 선언한 목 경계 자리를 목으로 본다.
+    const ht = this.opt.analysis.headTorso, txf = built.xf.get('torso');
+    const neck = j('neck') ?? (ht && txf ? (() => { const [x, y] = xfApply(txf, ...ht.neck); return { x, y }; })() : undefined);
     const H = -built.rig.bounds.y0;
     if (!neck || !hips.length || !shs.length || H <= 0) return null;
     const hipX = hips.reduce((a, x) => a + x!.x, 0) / hips.length, hipY = hips.reduce((a, x) => a + x!.y, 0) / hips.length;
@@ -893,10 +899,13 @@ export class Solver {
 
   /** 나13, 나16에 넣을 크기들 (리그 좌표). 정수리는 머리 파츠의 꼭대기다: 무기, 모자, 앞머리는 키에 넣지 않는다 (사람의 키도 머리카락을 빼고 잰다). */
   private bodySize(built: Built, choice: RigChoice): BodySize {
-    const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [], ...(this.opt.body ? { body: this.opt.body } : {}) };
+    const a = this.opt.analysis, len = lenOf(built.rig), out: BodySize = { hands: [], arms: [], legs: [], feet: [], ...(this.opt.body ? { body: this.opt.body } : {}), ...(this.opt.handKind ? { handKind: this.opt.handKind } : {}) };
     const topOf = (n: string): number[] => { const x = built.xf.get(n), p = built.pieces.get(n); return x && p ? [xfApply(x, p.cx, p.box.y)[1]] : []; };
     const [crown] = topOf('head'), hx = built.xf.get('head');
     if (hx && a.head && crown !== undefined && (built.soles.R ?? built.soles.L) !== undefined) { out.height = -crown; out.head = xfApply(hx, ...a.head.chin)[1] - crown; }
+    // 합본: 정수리는 합본 파츠 꼭대기, 머리 높이는 정수리부터 목 경계까지다.
+    const [htCrown] = topOf('torso'), txf2 = built.xf.get('torso');
+    if (!out.height && a.headTorso && txf2 && htCrown !== undefined && (built.soles.R ?? built.soles.L) !== undefined) { out.height = -htCrown; out.head = xfApply(txf2, ...a.headTorso.neck)[1] - htCrown; }
     out.drawn = SIDES.flatMap(s => [`arm_${s}`, `hand_${s}`]).map(n => ((built.xf.get(n)?.s ?? 0) / (built.xf.get('torso')?.s ?? 1)).toFixed(2)).join(',');
     // 한 장을 양쪽에 같이 쓰는 파츠는 한 번만 본다.
     for (const side of SIDES) {

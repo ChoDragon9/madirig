@@ -92,5 +92,5 @@ test('모든 명령: 틀리게 적은 옵션, 값이 빠진 옵션, 값을 준 �
   for (const c of ['split', 'check', 'preview', 'export', 'handside', 'bundle', 'overview', 'animate']) assert.match(await e(c, 'x', '--ouut', 'y'), /모르는 옵션이에요: --ouut/, c);
   for (const c of ['doctor', 'schema', 'explain']) assert.match(await e(c, '--out', 'y'), /이 명령에는 옵션이 없어요/, c);
   // 바르게 적은 옵션은 지나가서, 없는 파일이라는 말까지 간다.
-  assert.match(await e('run', 'x.png', '--no-ask', '--no-preview', '--no-vision', '--ref', 'r.png', '--max-refine', '3', '--body', 'teen'), /찾을 수 없어요: x\.png/);
+  assert.match(await e('run', 'x.png', '--no-ask', '--no-preview', '--no-vision', '--ref', 'r.png', '--max-refine', '3', '--body', 'teen', '--hand-kind', 'bare'), /찾을 수 없어요: x\.png/);
 });

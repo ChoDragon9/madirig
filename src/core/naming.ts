@@ -3,7 +3,7 @@ import { PartFeatures, measurePart, skinCandidates } from './measure.js';
 import { PartPiece } from './split.js';
 import { Lab } from './color.js';
 
-export type Role = 'head' | 'torso' | 'arm' | 'hand' | 'leg' | 'hair_front' | 'hair_back' | 'prop';
+export type Role = 'head' | 'torso' | 'head_torso' | 'arm' | 'hand' | 'leg' | 'segment' | 'hair_front' | 'hair_back' | 'prop';
 
 export interface NamedPart {
   id: number;
@@ -40,12 +40,33 @@ const twinOf = (name: string): string | null => { const m = /^(arm|hand|leg)_(R|
 export function roster(parts: NamedPart[], ans: RosterAnswers = {}): RosterEntry[] {
   const out: RosterEntry[] = [];
   const idsOf = (name: string): number[] => parts.filter(p => p.name === name).map(p => p.id);
+  // 머리+몸통 합본(head_torso) 선언이 하나만 있고 head/torso가 따로 없으면 머리와 몸통을 대신한다.
+  // 따로 있는 머리·몸통과 같이 있으면 머리 두 개 결함이라 대신하지 않고, 합본 게이트(headtorso.ts)가 막는다.
+  // 구간 파츠(위팔+아래팔, 허벅지+정강이+발)가 다 있으면 통째 팔·다리를 대신한다.
+  // 일부만 있거나 통째와 같이 있으면 구간 게이트(segments.ts)가 막으므로 여기서는 대신하지 않는다.
+  const segmentSets: Record<string, string[]> = {
+    arm_R: ['upper_arm_R', 'forearm_R'], arm_L: ['upper_arm_L', 'forearm_L'],
+    leg_R: ['thigh_R', 'shin_R', 'foot_R'], leg_L: ['thigh_L', 'shin_L', 'foot_L'],
+  };
+  const segmentOk = (name: string): number[] => {
+    const set = segmentSets[name];
+    if (!set || idsOf(name).length) return [];
+    const ids = set.flatMap(n => idsOf(n));
+    return set.every(n => idsOf(n).length === 1) ? ids : [];
+  };
+  const combined = idsOf('head_torso');
+  const combinedOk = combined.length === 1 && !idsOf('head').length && !idsOf('torso').length;
   for (const name of REQUIRED_PARTS) {
     const ids = idsOf(name);
+    if (combinedOk && (name === 'head' || name === 'torso')) { out.push({ name, state: 'present', ids: combined, note: 'head_torso 합본' }); continue; }
+    if (combined.length > 1 && (name === 'head' || name === 'torso')) { out.push({ name, state: 'duplicate', ids: combined }); continue; }
     if (ids.length > 1) { out.push({ name, state: 'duplicate', ids }); continue; }
     if (ids.length === 1) { out.push({ name, state: 'present', ids }); continue; }
+    const segIds = segmentOk(name);
+    if (segIds.length) { out.push({ name, state: 'present', ids: segIds, note: `${segmentSets[name].join('+')} 구간 합본` }); continue; }
     const reason = String(ans.absent?.[name] ?? '').trim(), twin = twinOf(name);
-    if (name !== 'torso' && reason.length >= 2) out.push({ name, state: 'absent', ids: [], note: reason });
+    // 머리와 몸통은 absent로 뺄 수 없다. 합본 선언이 있을 때만 따로 없어도 된다.
+    if (name !== 'torso' && name !== 'head' && reason.length >= 2) out.push({ name, state: 'absent', ids: [], note: reason });
     else if (twin && ans.same_as?.[name] === twin && idsOf(twin).length === 1) out.push({ name, state: 'shared', ids: [], note: twin });
     else out.push({ name, state: 'missing', ids: [] });
   }
@@ -53,7 +74,7 @@ export function roster(parts: NamedPart[], ans: RosterAnswers = {}): RosterEntry
   return out;
 }
 
-export const BODY_NAMES = ['head', 'torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back'] as const;
+export const BODY_NAMES = ['head', 'torso', 'head_torso', 'arm_R', 'arm_L', 'hand_R', 'hand_L', 'leg_R', 'leg_L', 'hair_front', 'hair_back'] as const;
 
 const hueDiff = (a: number, b: number): number => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 const within = (a: number, b: number, tol: number): boolean => Math.abs(a - b) / Math.max(a, b, 1e-9) <= tol;
@@ -260,7 +281,7 @@ const faceAndHands = (r: NamingResult): number => r.parts.filter(p => p.role ===
  * raw는 답을 덮어쓰기 전의 이름이다 (손을 다른 이름으로 바꿨는지 볼 때 쓴다).
  */
 export function readParts(pieces: PartPiece[], hints: Record<string, string> = {}): { skin: Lab | null; feats: PartFeatures[]; names: NamingResult; raw: NamingResult } {
-  const headId = Number(Object.keys(hints).find(k => String(hints[k]).trim() === 'head') ?? NaN);
+  const headId = Number(Object.keys(hints).find(k => ['head', 'head_torso'].includes(String(hints[k]).trim())) ?? NaN);
   const read = (skin: Lab | null) => {
     const feats = pieces.map(p => measurePart(p, skin)), names = nameParts(feats);
     // 머리에 살색이 30%는 있어야 그 색을 살색으로 친다 (nameParts가 머리를 고르는 값과 같다).
@@ -290,8 +311,11 @@ export function applyNameAnswers(result: NamingResult, answers: Record<string, s
     const p = parts.find(q => q.id === id);
     if (!p || !name) continue;
     const m = /^(arm|hand|leg)_(R|L)$/.exec(name);
+    const seg = /^(upper_arm|forearm|thigh|shin|foot)_(R|L)$/.exec(name);
     if (m) { p.role = m[1] as Role; p.side = m[2] as 'R' | 'L'; }
+    else if (seg) { p.role = 'segment'; p.side = seg[2] as 'R' | 'L'; }
     else if (name === 'head' || name === 'torso' || name === 'hair_front' || name === 'hair_back') { p.role = name; p.side = undefined; }
+    else if (name === 'head_torso' || /^head_torso_[a-z][a-z0-9]*$/.test(name)) { p.role = 'head_torso'; p.side = undefined; }
     else { p.role = 'prop'; p.side = undefined; }
     p.name = name; p.confidence = 1; p.why = ANSWERED;
   }
@@ -303,6 +327,12 @@ export function applyNameAnswers(result: NamingResult, answers: Record<string, s
     if (seen.has(p.name)) { p.role = 'prop'; p.side = undefined; p.name = `prop_${p.id}`; p.confidence = 0.3; p.why = '같은 이름을 답 파일이 다른 파츠에 줌'; }
   }
   const present = new Set(parts.map(p => p.role));
+  if (present.has('head_torso')) { present.add('head'); present.add('torso'); }
+  // 구간이 다 모인 팔다리는 있는 것으로 친다 (일부만 있으면 구간 게이트가 막는다).
+  const namesNow = new Set(parts.map(p => p.name));
+  if (['upper_arm_R', 'forearm_R', 'upper_arm_L', 'forearm_L'].some(n => namesNow.has(n))
+    && (['upper_arm_R', 'forearm_R'].every(n => namesNow.has(n)) || ['upper_arm_L', 'forearm_L'].every(n => namesNow.has(n)))) present.add('arm');
+  if (['thigh_R', 'shin_R', 'foot_R'].every(n => namesNow.has(n)) || ['thigh_L', 'shin_L', 'foot_L'].every(n => namesNow.has(n))) present.add('leg');
   const missing = (['head', 'torso', 'arm', 'hand', 'leg'] as Role[]).filter(r => !present.has(r));
   const body = parts.filter(p => p.role !== 'prop');
   return { parts, missing, minConfidence: body.length ? Math.min(...body.map(p => p.confidence)) : 0 };

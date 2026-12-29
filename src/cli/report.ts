@@ -8,6 +8,9 @@ import { Shortage, nextSteps } from '../solve/candidates.js';
 import { CheckLine, GRADE_KO, VERDICT_KO, Verdict, countLines, lookId, verdictRank } from '../core/verdict.js';
 import { MAX_SCREEN_HEIGHT } from '../core/screen.js';
 import type { AnatomyItem } from '../core/anatomy.js';
+import type { HeadTorsoInfo } from '../core/headtorso.js';
+import type { StructureLockInfo } from '../core/structure.js';
+import type { SegmentsInfo } from '../core/segments.js';
 
 export interface Question {
   id: string;
@@ -42,6 +45,10 @@ export interface Answers {
   same_as?: Record<string, string>;
   /** 파츠 이름 → 자리 미세 이동 (기준 파츠 그림의 px). */
   nudge?: Record<string, { dx?: number; dy?: number; scale?: number }>;
+  /** 머리+몸통 합본(head_torso) 선언의 목 경계. neck은 턱 아래 목이 시작하는 높이 비율 (파츠 상자 위쪽 0, 아래쪽 1). */
+  head_torso?: { neck?: number };
+  /** 구조 잠금 선언 (말랑 템플릿 기대값 파일 형식): template, canvas, boxes(파츠별 [x0,y0,x1,y1], 캔버스 대비 비율로 환산해 대조), joints(neck_ratio·shoulder_y_ratio·hip_y_ratio), ratios(hand_to_head_height, leg_percent·arm_percent 범위), reference{id, hash}. tolerance는 허용 오차(임시 값, 실측으로 확정). 참조 그림 선언이 비율·손 검사를 대신하지 않는다. */
+  structure?: { template?: string; canvas?: [number, number]; boxes?: Record<string, [number, number, number, number]>; joints?: { neck_ratio?: number; shoulder_y_ratio?: number; hip_y_ratio?: number }; ratios?: { hand_to_head_height?: number; leg_percent?: [number, number]; arm_percent?: [number, number] }; reference?: { id?: string | null; hash?: string | null }; lora?: { id?: string | null; version?: string | null }; tolerance?: number };
 }
 
 export interface GuideResult { file: string; zip: string; items: Array<{ part: string; joint?: string; code: string; title: string }> }
@@ -105,6 +112,18 @@ export interface RunReport {
   next: string[];
   /** 비율 게이트에 쓴 체형 종류 (--body). */
   body: string | null;
+  /** 손 종류 (--hand-kind): bare|glove|mech. */
+  hand_kind: string | null;
+  /** 만든 쪽 이름 (--made-by). 장갑·기계 손이면 필수, 아니면 null일 수 있다. 검수자 이름과 대조한다. */
+  made_by: string | null;
+  /** 검수자 확인 기록 (--hand-review)으로 통과했으면 그 기록, 아니면 null. */
+  hand_review: { by: string; at: string; input_sha256: string; hand_kind: string; hands: Record<string, unknown> } | null;
+  /** 머리+몸통 합본(head_torso)이면 선언과 잰 값 (목 경계, 머리 높이, 표정본 대조), 아니면 null. 머리만 따로 흔드는 모션은 없다. */
+  head_torso: HeadTorsoInfo | null;
+  /** 구조 잠금 선언과 대조 결과, 선언이 없으면 null. 참조 그림 정체성 일관성 자체는 판정하지 않고 선언만 기록한다. */
+  structure_lock: StructureLockInfo | null;
+  /** 구간 파츠(위팔·아래팔·허벅지·정강이·발) 선언이면 합본 사실과 구간 길이·비율, 아니면 null. */
+  segments: SegmentsInfo | null;
 }
 
 interface BuildArgs {
@@ -113,6 +132,12 @@ interface BuildArgs {
   guide: GuideResult | null; timings: Record<string, number>; preview: boolean; noAsk: boolean; handsSwapped: boolean; anatomy: AnatomyReport;
   humanConfirm?: { by: string; at: string; input_sha256: string; hands: Record<string, string> };
   body?: string;
+  handKind?: string;
+  handReview?: { by: string; at: string; input_sha256: string; hand_kind: string; hands: Record<string, unknown> };
+  madeBy?: string;
+  headTorso?: HeadTorsoInfo | null;
+  structureLock?: StructureLockInfo | null;
+  segments?: SegmentsInfo | null;
 }
 
 const doc = (code: string) => PROBLEMS[code] ?? { title: code, meaning: '', fix: '', kind: 'info' };
@@ -195,10 +220,12 @@ export function buildReport(a: BuildArgs): RunReport {
   if (anyPass) next.push('compare.webp에서 안들을 견줘 보고, 고른 안의 candidates/N/rig.json을 쓰세요.', '걷기·달리기 클립(contact_R/contact_L 이벤트, speed, plant)은 animate를 돌려야 나옵니다. run만으로는 클립을 확인할 수 없어요.');
   // --human-hand로 통과한 손은 점수만 보고 통합 기준으로 삼지 않게 보고서 맨 앞에 표시한다.
   const humanHands = a.anatomy.items.filter(i => i.measured.source === 'human');
+  const reviewHands = a.anatomy.items.filter(i => i.measured.source === 'review');
+  if (reviewHands.length) notices.unshift({ code: 'HAND_REVIEW_NEEDED', title: '장갑·기계 손 좌우를 검수자 확인 기록으로 통과함', kind: 'input', where: reviewHands.map(i => i.part).join(', '), candidate: 0, detail: `증거 답과 검수자 확인 기록(--hand-review)이 맞아 통과했어요. 만든 쪽: ${a.madeBy ?? '없음'}, 검수자: ${a.handReview?.by ?? '없음'} (둘이 같으면 거부해요. 다만 이름이 다르다는 것만으로 기록을 검수자가 썼다고 증명되지는 않으니 검수에서 대조하세요). 확인 기록: ${a.handReview ? `by=${a.handReview.by}, at=${a.handReview.at}, input_sha256=${a.handReview.input_sha256}, hand_kind=${a.handReview.hand_kind}, hands=${JSON.stringify(a.handReview.hands)}` : '없음'}. 점수는 94.9점에서 막혀 있어요. 점수만 보고 통합 기준으로 삼지 마세요.`, fix: '검수자가 직접 보고 남긴 기록이 아니면 손 좌우 틀림으로 보고 그림을 다시 받으세요.' });
   if (humanHands.length) notices.unshift({ code: 'HAND_HUMAN_NEEDED', title: '손 좌우를 사람이 직접 확인해 준 값으로 통과함', kind: 'input', where: humanHands.map(i => i.part).join(', '), candidate: 0, detail: `--human-hand로 준 값으로 통과했어요. 확인 기록: ${a.humanConfirm ? `by=${a.humanConfirm.by}, at=${a.humanConfirm.at}, input_sha256=${a.humanConfirm.input_sha256}, hands=${JSON.stringify(a.humanConfirm.hands)}` : '없음'}. 점수만 보고 통합 기준으로 삼지 마세요.`, fix: '사용자가 확인하지 않았다면 손 좌우 틀림으로 보고 그림을 다시 받으세요.' });
 
   return {
-    tool: 'madirig', version: a.version, status, name: a.name, verdict: verdictText, score_provisional: scoreProvisional, pending_questions: pendingQuestions, body: a.body ?? null,
+    tool: 'madirig', version: a.version, status, name: a.name, verdict: verdictText, score_provisional: scoreProvisional, pending_questions: pendingQuestions, body: a.body ?? null, hand_kind: a.handKind ?? null, made_by: a.madeBy ?? null, hand_review: a.handReview ?? null, head_torso: a.headTorso ?? null, structure_lock: a.structureLock ?? null, segments: a.segments ?? null,
     input: { image: a.input, sha256: a.sha, size: [a.sheet.w, a.sheet.h], reference: a.refPath ?? null, mode: a.split.mode },
     parts: a.names.parts.map(p => ({ id: p.id, name: p.name, role: p.role, confidence: Math.round(p.confidence * 100) / 100, why: p.why })),
     placements: a.place.placements.map(p => ({ part: p.part, on: p.anchor, source: p.source, confidence: Math.round(p.confidence * 100) / 100 })),
@@ -238,13 +265,13 @@ export function anatomyMarkdown(an: AnatomyReport): string[] {
   L.push('리깅하기 전에 손과 팔이 몸에 맞는 방향으로 그려졌는지 먼저 봐요. 여기서 떨어지면 리깅을 하지 않아요. "답 필요"는 그림을 보고 답해야 리깅하고, "확인 필요"는 리깅은 하지만 그림을 보고 답해야 합격이에요. 괄호 안은 검사 기준표의 번호예요.', '');
   L.push('| 검사 | 파츠 | 결과 | 잰 값이나 답 | 설명 |', '|---|---|---|---|---|');
   const res = (i: AnatomyItem): string => (i.verdict === 'pass' ? '통과' : i.verdict === 'fail' ? (i.blocking ? '**불합격**' : '알림') : i.blocking ? '**답 필요**' : i.grade === 'warn' ? '**확인 필요**' : '가리지 못함');
-  const KEY: Record<string, string> = { hands: '손 조각', pieces: '조각 수', found: '찾은 파츠', not_found: '못 찾은 파츠', ref_ok: '맞음', ref_wrong: '틀려 보임', ref_unmeasured: '재지 못함', arm_order: '두 팔의 앞뒤', leg_order: '두 다리의 앞뒤', arm_same: '두 팔이 같은 픽셀의 몫', leg_same: '두 다리가 같은 픽셀의 몫', arm_score_R: 'arm_R을 찾은 점수', arm_score_L: 'arm_L을 찾은 점수', leg_score_R: 'leg_R을 찾은 점수', leg_score_L: 'leg_L을 찾은 점수', asymmetry: '윤곽 비대칭', suspect: '의심한 까닭', model: '모델', model_score: '모델 점수', model_presence: '손으로 알아본 정도', source: '판정한 것', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝', as_drawn: '그대로 맞춘 점수', mirrored: '뒤집어 맞춘 점수', top_width: '위쪽 끝 폭', bottom_width: '아래쪽 끝 폭', end_ratio: '아래/위 폭 비', ratio_limit: '한도', top_over_wrist: '위쪽 끝/손목 폭', margin_needed: '가리는 데 필요한 차', reference: '기준 그림 판정', facing: '보는 쪽' };
+  const KEY: Record<string, string> = { hands: '손 조각', pieces: '조각 수', found: '찾은 파츠', not_found: '못 찾은 파츠', ref_ok: '맞음', ref_wrong: '틀려 보임', ref_unmeasured: '재지 못함', arm_order: '두 팔의 앞뒤', leg_order: '두 다리의 앞뒤', arm_same: '두 팔이 같은 픽셀의 몫', leg_same: '두 다리가 같은 픽셀의 몫', arm_score_R: 'arm_R을 찾은 점수', arm_score_L: 'arm_L을 찾은 점수', leg_score_R: 'leg_R을 찾은 점수', leg_score_L: 'leg_L을 찾은 점수', asymmetry: '윤곽 비대칭', suspect: '의심한 까닭', model: '모델', model_score: '모델 점수', model_presence: '손으로 알아본 정도', source: '판정한 것', surface: '보이는 면', thumb: '엄지', is: '답', side: '판정', evidence: '근거', hand_kind: '손 종류', mark: '표식', evidence_count: '맞은 증거 수', bend_deg: '굽은 각도(도)', limit_deg: '허용(도)', forward: '발끝', forward_R: '앞쪽 발끝', forward_L: '뒤쪽 발끝', as_drawn: '그대로 맞춘 점수', mirrored: '뒤집어 맞춘 점수', top_width: '위쪽 끝 폭', bottom_width: '아래쪽 끝 폭', end_ratio: '아래/위 폭 비', ratio_limit: '한도', top_over_wrist: '위쪽 끝/손목 폭', margin_needed: '가리는 데 필요한 차', reference: '기준 그림 판정', facing: '보는 쪽' };
   const ORDER_KO = { ok: '기준 그림과 같음', same: '같은 그림', swapped: '바뀌어 보임', both_front: '둘 다 앞', unknown: '가리지 못함' };
   const VAL: Record<string, Record<string, string>> = {
     arm_order: ORDER_KO, leg_order: ORDER_KO,
     surface: { palm: '손바닥', back: '손등', unsure: '모름' }, thumb: { left: '왼쪽', right: '오른쪽', hidden: '안 보임', unsure: '모름' },
-    is: { right: '오른손', left: '왼손', unsure: '모름' }, side: { right: '오른손', left: '왼손' }, evidence: { full: '면과 엄지로 확인', weak: '직접 답만 있음' },
-    model: { right: '오른손', left: '왼손', undecided: '판정 못함' }, source: { model: '손 인식 모델', 'model+answer': '모델과 눈 확인 답', answer: '눈 확인 답', human: '사람이 직접 확인' },
+    is: { right: '오른손', left: '왼손', unsure: '모름' }, side: { right: '오른손', left: '왼손' }, evidence: { full: '면과 엄지로 확인', weak: '직접 답만 있음' }, hand_kind: { bare: '맨손', glove: '장갑 손', mech: '기계 손' }, mark: { palm: '손바닥 쪽', back: '손등 쪽', unsure: '모름' },
+    model: { right: '오른손', left: '왼손', undecided: '판정 못함' }, source: { model: '손 인식 모델', 'model+answer': '모델과 눈 확인 답', answer: '눈 확인 답', human: '사람이 직접 확인', evidence: '손 종류 증거 답', 'model+evidence': '모델과 손 종류 증거', review: '증거와 검수자 확인 기록' },
     suspect: { read: '도구가 손으로 읽음', model: '모델이 손으로 알아봄', size: '손만 한 크기', human: '사용자가 손이라고 함' },
     reference: { pass: '같은 방향', fail: '뒤집힘', unknown: '가리지 못함' }, facing: { right: '오른쪽', left: '왼쪽', mixed: '두 발이 다름' },
     forward: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_R: { 1: '화면 오른쪽', '-1': '화면 왼쪽' }, forward_L: { 1: '화면 오른쪽', '-1': '화면 왼쪽' },

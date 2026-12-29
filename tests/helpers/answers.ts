@@ -26,7 +26,7 @@ export interface Again { code: number; dir: string; qs: Question[]; open: string
 export async function again(input: string, ref: string, a: Answers, out?: string): Promise<Again> {
   const at = await mkdtemp(join(tmpdir(), 'madirig-ans-')), answers = join(at, 'answers.json'), dir = out ?? join(at, 'out');
   await writeFile(answers, JSON.stringify(a));
-  const code = await quiet(() => cmdRun({ input, ref, out: dir, answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 10, body: 'teen' }));
+  const code = await quiet(() => cmdRun({ input, ref, out: dir, answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 10, body: 'teen', handKind: 'bare' }));
   const qs = await questions(dir);
   return { code, dir, qs, open: qs.filter(q => !q.answered || q.answer === 'unsure').map(q => q.id), report: await json<RunReport>(join(dir, 'report.json')) };
 }
@@ -67,6 +67,6 @@ export async function raw(input: string, ref: string, a: Answers, out: string, h
   const answers = join(await mkdtemp(join(tmpdir(), 'madirig-ans-')), 'answers.json'); await writeFile(answers, JSON.stringify(a));
   // --human-hand를 주는 시험은 사용자 확인 기록도 같이 준 것으로 친다 (기록 게이트 자체는 setup 시험에서 본다).
   const humanConfirm = humanHands ? { by: 'user' as const, at: '2026-12-27T11:00:00+09:00', input_sha256: createHash('sha256').update(await readFile((await loadInput(input)).hashPath)).digest('hex'), hands: humanHands } : undefined;
-  const code = await quiet(() => cmdRun({ input, ref, out, answers, humanHands, humanConfirm, noAsk: true, noPreview: true, noVision: true, maxRefine: 10, body: 'teen' }));
+  const code = await quiet(() => cmdRun({ input, ref, out, answers, humanHands, humanConfirm, noAsk: true, noPreview: true, noVision: true, maxRefine: 10, body: 'teen', handKind: 'bare' }));
   return { code, template: await json<Answers>(join(out, 'answers.template.json')) };
 }

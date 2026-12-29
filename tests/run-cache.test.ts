@@ -16,7 +16,7 @@ async function again(o: RunOptions): Promise<{ code: number; out: { cached?: boo
 test('입력이 안 바뀌면 cached로 재사용하고, 체형이 바뀌거나 --no-cache면 다시 계산한다', async () => {
   const first = await runSeen({});
   assert.ok(first.report, '보고서가 있어야 한다');
-  const base: RunOptions = { input: first.sheet, out: first.dir, answers: first.answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen' };
+  const base: RunOptions = { input: first.sheet, out: first.dir, answers: first.answers, noAsk: true, noPreview: true, noVision: true, maxRefine: 40, body: 'teen', handKind: 'bare' };
   const hit = await again(base);
   assert.equal(hit.code, first.code);
   assert.equal(hit.out.cached, true, '같은 입력이면 재사용해야 한다');

@@ -27,7 +27,7 @@ async function rig(base: string, name: string, opts: PuppetOptions, o: { preview
   const sheet = join(base, 'in', `${name}_parts.png`), ref = join(base, 'in', `${name}_ref.png`), dir = join(base, 'out', name), ans = join(base, 'in', `${name}.json`);
   await writePng(sheet, drawPuppetSheet(opts)); await writePng(ref, drawPuppetReference(opts, {}));
   await writeFile(ans, JSON.stringify({ checks: { ...(await lookNames(LOOKS_OK, sheet, ref)), ...(o.seen ? await eyeNames(SEEN, sheet, ref) : {}) } }));
-await cli('run', sheet, '--ref', ref, '--answers', ans, '--out', dir, '--name', name, '--no-ask', '--no-vision', '--max-refine', '10', '--body', 'teen', ...(o.preview ? [] : ['--no-preview']));
+await cli('run', sheet, '--ref', ref, '--answers', ans, '--out', dir, '--name', name, '--no-ask', '--no-vision', '--max-refine', '10', '--body', 'teen', '--hand-kind', 'bare', ...(o.preview ? [] : ['--no-preview']));
   assert.ok(await exists(join(dir, 'report.json')), `${name}: run이 결과를 내야 한다`);
   return dir;
 }
@@ -100,7 +100,7 @@ test('묶음: 리깅하지 않고 멈춘 결과도 까닭과 기준 그림이 �
 test('묶음: 방향이나 소품에 답이 필요해 멈춘 결과도 묶이고, 질문은 아직 없는 조립 그림을 가리키지 않는다', async () => {
   // 방향에 답하지 않은 인형은 뒷머리 자리도 함께 묻는데, 아직 조립한 그림이 없다.
   const sheet = join(base, 'in', 'bare_parts.png'), ref = join(base, 'in', 'bare_ref.png'), d = join(base, 'out', 'asking');
-  assert.equal((await cli('run', sheet, '--ref', ref, '--out', d, '--no-vision', '--no-preview', '--body', 'teen')).code, EXIT.NEEDS_INPUT);
+  assert.equal((await cli('run', sheet, '--ref', ref, '--out', d, '--no-vision', '--no-preview', '--body', 'teen', '--hand-kind', 'bare')).code, EXIT.NEEDS_INPUT);
   for (const q of (JSON.parse(await readFile(join(d, 'questions.json'), 'utf8')) as { questions: Array<{ id: string; show: string }> }).questions) assert.ok(await exists(join(d, q.show)), `${q.id}: ${q.show}`);
   assert.equal((await cli('bundle', d)).code, EXIT.OK);
   assert.deepEqual(beforeRig([{ show: 'candidates/1/poses.webp' }, { show: 'debug/hands.webp' }] as Question[]).map(q => q.show), ['debug/reference.webp', 'debug/hands.webp']);
